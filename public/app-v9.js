@@ -2030,6 +2030,30 @@
         }
 
 
+
+        // Domestic / confederation country from slug (never leave as International)
+        if (slug.startsWith('gab.')) { country = 'Gabon'; if (!name || /international/i.test(name)) name = name || 'Gabon Championnat'; }
+        if (slug.startsWith('gib.')) { country = 'Gibraltar'; if (/gibraltar/i.test(name || '')) name = 'Gibraltar National League'; }
+        if (slug.startsWith('caf.') || slug.startsWith('afr.') || /confederation\s*cup/i.test(name || '')) {
+            country = 'Africa';
+            if (/confederation/i.test(name || '') || slug.includes('confed') || slug === 'afr.1') {
+                // Normalize dual titles: Africa Confederation Cup → CAF Confederation Cup
+                let stage = '';
+                const stageM = String(name || '').match(/:\s*(.+)$/);
+                if (stageM) stage = stageM[1].trim();
+                name = stage ? `CAF Confederation Cup: ${stage}` : 'CAF Confederation Cup';
+                if (!slug.startsWith('caf.')) slug = 'caf.confed';
+            }
+        }
+        // "Scotland Scottish Cup" → Scottish Cup
+        if ((slug === 'scottish.cup' || slug === 'sco.cup' || /scottish\s+cup/i.test(name || '')) && /scotland/i.test(country || name || '')) {
+            country = 'Scotland';
+            const stageM = String(name || '').match(/:\s*(.+)$/);
+            name = stageM ? `Scottish Cup: ${stageM[1].trim()}` : 'Scottish Cup';
+            if (!slug || slug === 'other') slug = 'sco.cup';
+        }
+        if (slug.startsWith('sco.')) country = country || 'Scotland';
+
         // Canonical display names: collapse dual provider labels into one section title
         {
             const nm = String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
