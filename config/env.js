@@ -39,7 +39,8 @@ function loadEnvConfig() {
     FRONTEND_URL: process.env.FRONTEND_URL || process.env.PUBLIC_SITE_URL || `http://localhost:${process.env.PORT || 3050}`,
 
     // Database
-    MONGODB_URL: process.env.MONGODB_URL || 'mongodb://localhost:27017/soccer',
+    MONGODB_URL: process.env.MONGODB_URL || 'mongodb://localhost:27017/scores',
+    MONGODB_DB_NAME: process.env.MONGODB_DB_NAME || 'scores',
     // Canonical calendar for boards / "today" (must match dailyBoardCache WAT)
     SERVER_TIMEZONE: process.env.SERVER_TIMEZONE || process.env.TZ || 'Africa/Lagos',
     SERVER_UTC_OFFSET_HOURS: parseFloat(process.env.SERVER_UTC_OFFSET_HOURS || '1'),

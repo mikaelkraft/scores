@@ -3231,6 +3231,7 @@
                 if (statusParam && statusParam !== 'all') {
                     url += `&status=${encodeURIComponent(statusParam)}`;
                 }
+                const fixturesFetchOpts = { timeoutMs: 12000 };
 
                 let matches = [];
 
@@ -3273,7 +3274,7 @@
                 } else if (dateParam === 'today' && (statusParam === 'all' || !statusParam || statusParam === 'live')) {
                     // Board can be empty for a few seconds while Azure/instance warms — retry before showing empty
                     const loadToday = async () => {
-                        const fixturesRes = await fetchJson(url).catch(() => ({}));
+                        const fixturesRes = await fetchJson(url, fixturesFetchOpts).catch(() => ({}));
                         return fixturesRes.matches || fixturesRes.fixtures || [];
                     };
                     if (initialLive && Array.isArray(initialLive) && initialLive.length > 0) {
@@ -3284,7 +3285,7 @@
                         matches = await loadToday();
                         // Soft retries: empty board during cold start / rebuild
                         if (!matches.length && !background) {
-                            for (const delay of [1200, 2500, 4000]) {
+                            for (const delay of [800, 1800]) {
                                 if (thisReqId !== fixturesFetchSeq) return;
                                 await new Promise(r => setTimeout(r, delay));
                                 matches = await loadToday();
@@ -3293,13 +3294,13 @@
                         }
                     }
                 } else {
-                    const data = await fetchJson(url).catch(() => ({}));
+                    const data = await fetchJson(url, fixturesFetchOpts).catch(() => ({}));
                     matches = data.matches || data.fixtures || [];
                     if (!matches.length && dateParam === 'today' && !background) {
-                        for (const delay of [1200, 2500]) {
+                        for (const delay of [800, 1800]) {
                             if (thisReqId !== fixturesFetchSeq) return;
                             await new Promise(r => setTimeout(r, delay));
-                            const retry = await fetchJson(url).catch(() => ({}));
+                            const retry = await fetchJson(url, fixturesFetchOpts).catch(() => ({}));
                             matches = retry.matches || retry.fixtures || [];
                             if (matches.length) break;
                         }
@@ -3362,11 +3363,15 @@
                 renderAllLeaguesGrouped([...groupsMap.values()], { background });
             } catch (error) {
                 if (thisReqId === fixturesFetchSeq) {
+                    if (elements['fixtures-list']) elements['fixtures-list'].innerHTML = '';
                     if (elements['fixtures-empty']) elements['fixtures-empty'].hidden = false;
                     showToast(`Unable to load all fixtures: ${error.message}`);
                 }
             } finally {
-                if (!background && thisReqId === fixturesFetchSeq) setLoading('fixtures', false);
+                // Always clear loading for this request id so skeleton cannot stick forever
+                if (!background && thisReqId === fixturesFetchSeq) {
+                    setLoading('fixtures', false);
+                }
                 if (thisReqId === fixturesFetchSeq) inFlightAllFixturesPromise = null;
             }
         })();
@@ -3381,6 +3386,8 @@
         const fixturesContainer = elements['fixtures-list'];
         if (fixturesContainer) {
             fixturesContainer.style.minHeight = '';
+            // Drop skeleton placeholders before paint (prevents infinite skeleton UI)
+            if (!background) fixturesContainer.replaceChildren();
         }
 
         let totalCount = 0;
