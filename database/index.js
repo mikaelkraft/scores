@@ -13,20 +13,27 @@ const MONGODB_CONFIG = isProd ? {
     options: {
         useNewUrlParser: true,
         useUnifiedTopology: true,
-        maxPoolSize: 20,
-        minPoolSize: 2,
-        serverSelectionTimeoutMS: 15000,
-        socketTimeoutMS: 45000,
+        // Smaller pool + shorter selection = fail fast to board cache instead of hanging Azure
+        maxPoolSize: Number(process.env.MONGO_MAX_POOL || 12),
+        minPoolSize: Number(process.env.MONGO_MIN_POOL || 1),
+        maxIdleTimeMS: 30000,
+        serverSelectionTimeoutMS: Number(process.env.MONGO_SERVER_SELECTION_MS || 8000),
+        socketTimeoutMS: Number(process.env.MONGO_SOCKET_TIMEOUT_MS || 30000),
+        connectTimeoutMS: Number(process.env.MONGO_CONNECT_TIMEOUT_MS || 10000),
+        heartbeatFrequencyMS: 15000,
+        retryWrites: true,
+        // Prefer board/RAM paths when Atlas is slow (M0 / remote drive latency)
     }
 } : {
     url: process.env.MONGODB_URL || 'mongodb://localhost:27017/soccer',
     options: {
         useNewUrlParser: true,
         useUnifiedTopology: true,
-        maxPoolSize: 20,
-        minPoolSize: 2,
-        serverSelectionTimeoutMS: 15000,
-        socketTimeoutMS: 45000,
+        maxPoolSize: 10,
+        minPoolSize: 1,
+        serverSelectionTimeoutMS: 8000,
+        socketTimeoutMS: 30000,
+        connectTimeoutMS: 10000,
     }
 };
 

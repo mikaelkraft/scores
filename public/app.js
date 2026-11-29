@@ -188,6 +188,36 @@
     };
 
     let currentTimezone = localStorage.getItem('norra_timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    // Server board calendar is always WAT (Africa/Lagos). Kickoff *display* uses currentTimezone (user local).
+    const BOARD_TIMEZONE = 'Africa/Lagos';
+    function getBoardDateParts(ms = Date.now()) {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: BOARD_TIMEZONE,
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', hour12: false
+        }).formatToParts(new Date(ms));
+        const get = (t) => parts.find(p => p.type === t)?.value;
+        return {
+            y: get('year'),
+            m: get('month'),
+            d: get('day'),
+            key: `${get('year')}${get('month')}${get('day')}`,
+            iso: `${get('year')}-${get('month')}-${get('day')}`
+        };
+    }
+    function boardTodayIso() { return getBoardDateParts().iso; }
+    function boardTodayKey() { return getBoardDateParts().key; }
+
+    function dateParamFromOffset(offset = state.selectedDayOffset) {
+        const o = Number(offset) || 0;
+        if (o === 0) return 'today';
+        if (o === -1) return 'yesterday';
+        if (o === 1) return 'tomorrow';
+        // Explicit calendar day on the board timezone
+        const base = getBoardDateParts(Date.now() + o * 86400000);
+        return base.iso;
+    }
+
 
     const elements = Object.fromEntries([
         'service-status', 'stat-competitions', 'stat-matches', 'stat-events',
@@ -257,12 +287,23 @@
     function formatTime(value) {
         const date = new Date(value);
         if (Number.isNaN(date.getTime())) return '—';
+        // Always show kickoff in the viewer's local (or chosen) timezone
         return new Intl.DateTimeFormat('en-GB', {
             timeZone: currentTimezone,
             hour: '2-digit',
             minute: '2-digit',
             hour12: false
         }).format(date);
+    }
+    function formatTimeWithZone(value) {
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '—';
+        const t = formatTime(value);
+        try {
+            const z = new Intl.DateTimeFormat('en-GB', { timeZone: currentTimezone, timeZoneName: 'short' })
+                .formatToParts(date).find(p => p.type === 'timeZoneName')?.value || '';
+            return z ? `${t} ${z}` : t;
+        } catch { return t; }
     }
 
     function isoDateInput(date) {
@@ -274,8 +315,8 @@
 
     function setInitialFixtureWindow() {
         state.selectedDayOffset = 0;
-        const today = new Date();
-        const iso = isoDateInput(today);
+        // Align picker with server board day (WAT), not the browser's local midnight
+        const iso = boardTodayIso();
         state.selectedDateStr = iso;
         if (elements['date-from']) elements['date-from'].value = iso;
         if (elements['date-to']) elements['date-to'].value = iso;
@@ -3162,11 +3203,11 @@
         inFlightAllFixturesPromise = (async () => {
             try {
                 // Determine date param
-                let dateParam = 'today';
-                if (state.selectedDayOffset === -1) dateParam = 'yesterday';
-                else if (state.selectedDayOffset === 1) dateParam = 'tomorrow';
-                else if (state.selectedDayOffset === 0) dateParam = 'today';
-                else if (state.selectedDateStr) dateParam = state.selectedDateStr;
+                let dateParam = dateParamFromOffset(state.selectedDayOffset);
+                if (state.selectedDayOffset !== 0 && state.selectedDayOffset !== -1 && state.selectedDayOffset !== 1
+                    && state.selectedDateStr) {
+                    dateParam = state.selectedDateStr;
+                }
 
                 const isFavorites = state.currentStatus === 'favorites' || Boolean(favoritesOnly);
                 const statusParam = isFavorites ? 'all' : (state.currentStatus || 'all');
