@@ -2463,13 +2463,13 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const slimMatchSelect = 'source.event_id source.provider source.uid source.livescore_id league_slug name short_name date scoreboard_date status.state status.name status.description status.detail status.short_detail status.clock status.period status.completed status.suspended home.source_id home.name home.display_name home.abbreviation home.logo home.score home.winner away.source_id away.name away.display_name away.abbreviation away.logo away.score away.winner note';
 
         let [totalCount, priorityMatches, generalMatches, storedLeagues] = await Promise.all([
-            SoccerMatch.countDocuments(filter).maxTimeMS(6000).catch(() => 0),
+            SoccerMatch.countDocuments(filter).maxTimeMS(5000).catch(() => 0),
             needsPriorityMerge
                 ? SoccerMatch.find({ ...filter, league_slug: { $in: PRIORITY_GUARANTEED_LEAGUES } })
                     .select(slimMatchSelect)
                     .sort({ date: 1 })
                     .limit(400)
-                    .maxTimeMS(8000)
+                    .maxTimeMS(6000)
                     .lean()
                     .catch(() => [])
                 : Promise.resolve([]),

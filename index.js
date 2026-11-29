@@ -1,6 +1,10 @@
 // Load environment configuration
 const { loadEnvConfig, config } = require('./config/env');
 const nodeEnv = loadEnvConfig();
+// Board + "today" calendar is WAT — keep process TZ aligned unless operator overrides
+if (!process.env.TZ) {
+    process.env.TZ = (config && config.SERVER_TIMEZONE) || 'Africa/Lagos';
+}
 
 const express = require('express');
 const path = require('path');

@@ -40,6 +40,9 @@ function loadEnvConfig() {
 
     // Database
     MONGODB_URL: process.env.MONGODB_URL || 'mongodb://localhost:27017/soccer',
+    // Canonical calendar for boards / "today" (must match dailyBoardCache WAT)
+    SERVER_TIMEZONE: process.env.SERVER_TIMEZONE || process.env.TZ || 'Africa/Lagos',
+    SERVER_UTC_OFFSET_HOURS: parseFloat(process.env.SERVER_UTC_OFFSET_HOURS || '1'),
 
     // Admin & Auth
     ADMIN_USERNAME: process.env.ADMIN_USERNAME || 'admin',
