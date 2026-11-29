@@ -47,10 +47,10 @@ router.get(['/api/v1/ads', '/api/ads/active', '/api/v1/settings/public'], option
                 isAdFree: true,
                 announcement: settings.announcementActive ? settings.announcement : '',
                 branding: {
-                    siteTitle: settings.siteTitle,
-                    tagline: settings.tagline,
-                    headerLogoUrl: settings.headerLogoUrl,
-                    footerLogoUrl: settings.footerLogoUrl,
+                    siteTitle: settings.siteTitle || 'Scores by Norra AI',
+                    tagline: settings.tagline || 'Real-Time Global Football Scores, Stats & Commercial Sports API',
+                    headerLogoUrl: settings.headerLogoUrl || '',
+                    footerLogoUrl: settings.footerLogoUrl || '',
                     faviconUrl: settings.faviconUrl || ''
                 },
                 ads: {
@@ -93,10 +93,10 @@ router.get(['/api/v1/ads', '/api/ads/active', '/api/v1/settings/public'], option
             isAdFree: false,
             announcement: settings.announcementActive ? settings.announcement : '',
             branding: {
-                siteTitle: settings.siteTitle,
-                tagline: settings.tagline,
-                headerLogoUrl: settings.headerLogoUrl,
-                footerLogoUrl: settings.footerLogoUrl,
+                siteTitle: settings.siteTitle || 'Scores by Norra AI',
+                tagline: settings.tagline || 'Real-Time Global Football Scores, Stats & Commercial Sports API',
+                headerLogoUrl: settings.headerLogoUrl || '',
+                footerLogoUrl: settings.footerLogoUrl || '',
                 faviconUrl: settings.faviconUrl || ''
             },
             ads: {
