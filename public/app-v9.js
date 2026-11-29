@@ -3197,7 +3197,23 @@
         if (!background) {
             inFlightAllFixturesPromise = null;
             setLoading('fixtures', true);
-            if (elements['fixtures-list']) elements['fixtures-list'].replaceChildren();
+            if (elements['fixtures-empty']) elements['fixtures-empty'].hidden = true;
+            if (elements['fixtures-list']) {
+                // Paint skeleton rows immediately so the board is never a blank white panel
+                elements['fixtures-list'].innerHTML = `
+                    <div class="fs-league-section skel-league" aria-hidden="true">
+                        <div class="fs-league-header"><div class="skel-line" style="width:40%;height:14px;border-radius:6px;"></div></div>
+                        <div class="skel-match-row"><div class="skel-circle"></div><div class="skel-line skel-team"></div><div class="skel-line skel-score"></div></div>
+                        <div class="skel-match-row"><div class="skel-circle"></div><div class="skel-line skel-team"></div><div class="skel-line skel-score"></div></div>
+                        <div class="skel-match-row"><div class="skel-circle"></div><div class="skel-line skel-team"></div><div class="skel-line skel-score"></div></div>
+                        <div class="skel-match-row"><div class="skel-circle"></div><div class="skel-line skel-team"></div><div class="skel-line skel-score"></div></div>
+                    </div>
+                    <div class="fs-league-section skel-league" aria-hidden="true">
+                        <div class="fs-league-header"><div class="skel-line" style="width:35%;height:14px;border-radius:6px;"></div></div>
+                        <div class="skel-match-row"><div class="skel-circle"></div><div class="skel-line skel-team"></div><div class="skel-line skel-score"></div></div>
+                        <div class="skel-match-row"><div class="skel-circle"></div><div class="skel-line skel-team"></div><div class="skel-line skel-score"></div></div>
+                    </div>`;
+            }
         }
 
         inFlightAllFixturesPromise = (async () => {
