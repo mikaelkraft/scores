@@ -263,20 +263,27 @@ function formatDateKey(d = new Date()) {
     return `${y}${m}${day}`;
 }
 
+/** Board + fixtures "today" follow WAT (UTC+1), matching dailyBoardCache.getWatDateKey */
 function parseDateParam(val) {
-    if (!val) return formatDateKey();
+    if (!val) return (typeof dailyBoardCache !== 'undefined' && dailyBoardCache.getWatDateKey)
+        ? dailyBoardCache.getWatDateKey()
+        : formatDateKey();
     const clean = String(val).trim().toLowerCase();
-    const now = new Date();
-    if (clean === 'today') return formatDateKey(now);
+    const now = Date.now();
+    if (clean === 'today') {
+        return (typeof dailyBoardCache !== 'undefined' && dailyBoardCache.getWatDateKey)
+            ? dailyBoardCache.getWatDateKey(now)
+            : formatDateKey(new Date(now));
+    }
     if (clean === 'yesterday') {
-        const y = new Date(now);
-        y.setUTCDate(y.getUTCDate() - 1);
-        return formatDateKey(y);
+        return (typeof dailyBoardCache !== 'undefined' && dailyBoardCache.getWatDateKey)
+            ? dailyBoardCache.getWatDateKey(now - 86400000)
+            : formatDateKey(new Date(now - 86400000));
     }
     if (clean === 'tomorrow') {
-        const t = new Date(now);
-        t.setUTCDate(t.getUTCDate() + 1);
-        return formatDateKey(t);
+        return (typeof dailyBoardCache !== 'undefined' && dailyBoardCache.getWatDateKey)
+            ? dailyBoardCache.getWatDateKey(now + 86400000)
+            : formatDateKey(new Date(now + 86400000));
     }
     // Handle YYYY-MM-DD
     if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
@@ -683,6 +690,92 @@ function recordRecentFinishedMatch(m) {
             if (++removed >= overflow) break;
         }
     }
+}
+
+
+/** Pull missing top-flight fixtures from ESPN scoreboard and merge into a match list (non-blocking, short timeout). */
+async function supplementTopLeaguesFromEspn(matches, dateKey) {
+    const list = Array.isArray(matches) ? matches.slice() : [];
+    const TOP = ['esp.1', 'eng.1', 'ger.1', 'ita.1', 'fra.1', 'uefa.champions', 'uefa.europa', 'ned.1', 'por.1', 'tur.1'];
+    const bySlug = new Map();
+    for (const m of list) {
+        const s = String(m.league?.slug || m.league_slug || '').toLowerCase();
+        bySlug.set(s, (bySlug.get(s) || 0) + 1);
+    }
+    const need = TOP.filter(s => (bySlug.get(s) || 0) < 3);
+    if (!need.length) return list;
+
+    const dates = [String(dateKey || '').replace(/-/g, '')];
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+        await Promise.all(need.map(async (slug) => {
+            try {
+                const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${dates[0]}`;
+                const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'NorraScores/1.0' } });
+                if (!res.ok) return;
+                const data = await res.json();
+                const events = data.events || [];
+                for (const ev of events) {
+                    const comp = (ev.competitions || [])[0] || {};
+                    const competitors = comp.competitors || [];
+                    const home = competitors.find(c => c.homeAway === 'home') || competitors[0] || {};
+                    const away = competitors.find(c => c.homeAway === 'away') || competitors[1] || {};
+                    const hName = home.team?.displayName || home.team?.name || '';
+                    const aName = away.team?.displayName || away.team?.name || '';
+                    if (!hName || !aName) continue;
+                    const id = String(ev.id || comp.id || `${slug}-${hName}-${aName}`);
+                    const exists = list.some(m => {
+                        if (String(m.id) === id || String(m.source?.event_id) === id) return true;
+                        const mh = normalizeTeamName(m.home?.name || m.home?.displayName || '');
+                        const ma = normalizeTeamName(m.away?.name || m.away?.displayName || '');
+                        return mh && ma && mh === normalizeTeamName(hName) && ma === normalizeTeamName(aName);
+                    });
+                    if (exists) continue;
+                    const st = (comp.status || ev.status || {}).type || {};
+                    const state = st.state || 'pre';
+                    list.push({
+                        id,
+                        uid: ev.uid || id,
+                        date: comp.date || ev.date,
+                        scoreboardDate: dates[0],
+                        scoreboard_date: dates[0],
+                        name: ev.name || `${hName} vs ${aName}`,
+                        shortName: ev.shortName || '',
+                        status: {
+                            state,
+                            detail: st.detail || st.description || '',
+                            clock: (comp.status || {}).displayClock || st.detail || '',
+                            completed: Boolean(st.completed),
+                            isLive: state === 'in'
+                        },
+                        home: {
+                            name: hName,
+                            displayName: hName,
+                            logo: home.team?.logo || '',
+                            score: home.score != null ? Number(home.score) : null
+                        },
+                        away: {
+                            name: aName,
+                            displayName: aName,
+                            logo: away.team?.logo || '',
+                            score: away.score != null ? Number(away.score) : null
+                        },
+                        league: {
+                            slug,
+                            name: data.leagues?.[0]?.name || slug,
+                            country: inferMatchCountry({ league_slug: slug, league: { slug } })
+                        },
+                        league_slug: slug,
+                        source: { provider: 'espn', event_id: id, espn_id: id }
+                    });
+                }
+            } catch (_) { /* skip league */ }
+        }));
+    } finally {
+        clearTimeout(timer);
+    }
+    return list;
 }
 
 async function fetchFreshWorldwideLiveMatches() {
@@ -2124,16 +2217,30 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
     const cacheTtlMs = (isQueryingToday || isLiveFilter) ? 10000 : 120000;
 
     // Instant render-ready RAM board hit for single-date all-leagues queries (eliminates repeat Atlas M0 roundtrips)
+    const leagueFilter = String(req.query.league || 'all').toLowerCase();
     const canUseDailyBoard = !req.query.from && !req.query.to && !req.query.team &&
-        (!req.query.league || req.query.league === 'all') &&
         !isFreePlanRestricted(req.apiKey);
     const dailyBoardDateKey = req.query.date ? parseDateParam(req.query.date) : todayUtcKey;
     if (canUseDailyBoard && dailyBoardDateKey) {
-        const ready = dailyBoardCache.getReadyBoard(dailyBoardDateKey, { status: req.query.status || 'all' });
+        const ready = dailyBoardCache.getReadyBoard(dailyBoardDateKey, { status: req.query.status || 'all' })
+            || dailyBoardCache.getReadyBoard(dailyBoardCache.getWatDateKey(), { status: req.query.status || 'all' });
         if (ready && ready.matches && ready.matches.length > 0) {
-            const safeReadyMatches = isLiveFilter
+            let safeReadyMatches = isLiveFilter
                 ? ready.matches.filter(m => isActivelyLiveMatch(m, now))
-                : ready.matches.filter(m => doesMatchBelongToDate(m, dailyBoardDateKey, { nowMs: now, isToday: isQueryingToday }));
+                : ready.matches.filter(m => doesMatchBelongToDate(m, dailyBoardDateKey, { nowMs: now, isToday: isQueryingToday })
+                    || doesMatchBelongToDate(m, dailyBoardCache.getWatDateKey(), { nowMs: now, isToday: true }));
+            // Soft: if date filter wiped a full board for "today", keep board rows
+            if (!safeReadyMatches.length && isQueryingToday && ready.matches.length) {
+                safeReadyMatches = isLiveFilter
+                    ? ready.matches.filter(m => isActivelyLiveMatch(m, now))
+                    : ready.matches.slice();
+            }
+            if (leagueFilter && leagueFilter !== 'all') {
+                safeReadyMatches = safeReadyMatches.filter(m => {
+                    const s = String(m.league?.slug || m.league_slug || '').toLowerCase();
+                    return s === leagueFilter || s.startsWith(leagueFilter + '.') || leagueFilter.startsWith(s);
+                });
+            }
             if (safeReadyMatches.length > 0) {
                 if (ready.hasLive || isLiveFilter || isQueryingToday) {
                     res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -2141,18 +2248,34 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 } else {
                     res.set('Cache-Control', 'public, max-age=30');
                 }
+                let boardMatches = safeReadyMatches;
+                // Fill gaps for top leagues from ESPN (e.g. missing La Liga kickoffs)
+                if (isQueryingToday && !isLiveFilter) {
+                    try {
+                        boardMatches = await Promise.race([
+                            supplementTopLeaguesFromEspn(boardMatches, dailyBoardDateKey),
+                            new Promise(r => setTimeout(() => r(boardMatches), 5000))
+                        ]);
+                        if (leagueFilter && leagueFilter !== 'all') {
+                            boardMatches = boardMatches.filter(m => {
+                                const s = String(m.league?.slug || m.league_slug || '').toLowerCase();
+                                return s === leagueFilter || s.startsWith(leagueFilter + '.');
+                            });
+                        }
+                    } catch (_) { /* keep board */ }
+                }
                 const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
                 const limitNum = Math.min(2000, Math.max(1, parseInt(req.query.limit, 10) || 500));
                 const startIdx = (pageNum - 1) * limitNum;
-                const pagedMatches = safeReadyMatches.slice(startIdx, startIdx + limitNum);
+                const pagedMatches = boardMatches.slice(startIdx, startIdx + limitNum);
                 return res.json({
                     status: 'success',
                     meta: {
-                        totalMatches: safeReadyMatches.length,
+                        totalMatches: boardMatches.length,
                         count: pagedMatches.length,
                         page: pageNum,
                         pageSize: limitNum,
-                        totalPages: Math.ceil(safeReadyMatches.length / limitNum) || 1,
+                        totalPages: Math.ceil(boardMatches.length / limitNum) || 1,
                         filters: { date: req.query.date, from: req.query.from, to: req.query.to, league: req.query.league || 'all', status: req.query.status || 'all', team: req.query.team },
                         isAdFree: Boolean(req.isAdFree),
                         cachedBoard: true,
@@ -2329,9 +2452,11 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         }
 
         const PRIORITY_GUARANTEED_LEAGUES = [
-            'uefa.champions', 'uefa.europa', 'uefa.europa.conf',
-            'eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1',
-            'nga.1', 'ned.1', 'por.1', 'bra.1', 'arg.1', 'ksa.1', 'usa.1', 'mex.1', 'tur.1', 'bel.1', 'sco.1', 'rus.1', 'col.1'
+            'uefa.champions', 'uefa.europa', 'uefa.europa.conf', 'caf.champions', 'caf.confed',
+            'eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'eng.2', 'esp.2', 'ita.2', 'ger.2', 'fra.2',
+            'nga.1', 'ned.1', 'por.1', 'bra.1', 'arg.1', 'ksa.1', 'usa.1', 'mex.1', 'tur.1', 'bel.1', 'sco.1', 'rus.1', 'col.1',
+            'mne.1', 'uzb.1', 'srb.1', 'hrv.1', 'cze.1', 'gre.1', 'sui.1', 'aut.1', 'den.1', 'swe.1', 'nor.1',
+            'jpn.1', 'kor.1', 'chn.1', 'aus.1', 'rsa.1', 'egy.1', 'mar.1', 'tun.1', 'gha.1', 'ken.1'
         ];
         const needsPriorityMerge = (!league || league === 'all') && !isFreePlanRestricted(req.apiKey);
 
@@ -2343,8 +2468,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 ? SoccerMatch.find({ ...filter, league_slug: { $in: PRIORITY_GUARANTEED_LEAGUES } })
                     .select(slimMatchSelect)
                     .sort({ date: 1 })
-                    .limit(250)
-                    .maxTimeMS(6000)
+                    .limit(400)
+                    .maxTimeMS(8000)
                     .lean()
                     .catch(() => [])
                 : Promise.resolve([]),
