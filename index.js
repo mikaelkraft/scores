@@ -83,6 +83,16 @@ const shouldSkipRateLimit = (req) => {
     return false;
 };
 
+const rateLimitKeyGenerator = (req) => {
+    // Azure / proxies sometimes yield "ip:port" which express-rate-limit rejects
+    const raw = String(req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+    const host = raw.replace(/^\[|\]$/g, '');
+    // Strip :port for IPv4; keep IPv6 as-is when bracketed
+    if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(host)) return host.split(':')[0];
+    return host || 'unknown';
+};
 const baseLimiter = rateLimit({
     windowMs: config.RATE_LIMIT_WINDOW,
     max: config.RATE_LIMIT_MAX,
@@ -93,6 +103,7 @@ const baseLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    keyGenerator: rateLimitKeyGenerator,
     skip: shouldSkipRateLimit
 });
 const publicGetLimiter = rateLimit({
@@ -105,6 +116,7 @@ const publicGetLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    keyGenerator: rateLimitKeyGenerator,
     skip: shouldSkipRateLimit
 });
 app.use((req, res, next) => {
@@ -181,6 +193,7 @@ app.get(['/favicon.ico', '/favicon.svg', '/apple-touch-icon.png', '/apple-touch-
 
 // Crawlers, browsers and social scrapers expect these at the site root (fallback after custom branding).
 const ROOT_ASSETS = {
+    '/sw.js': 'sw.js',
     '/favicon.ico': 'favicon.ico',
     '/favicon.svg': 'favicon.svg',
     '/apple-touch-icon.png': 'apple-touch-icon.png',
@@ -195,6 +208,13 @@ for (const [route, file] of Object.entries(ROOT_ASSETS)) {
     });
 }
 
+// Icons referenced as /assets/icons/* (files live in public/assets/icons and public/icons)
+app.use('/assets/icons', express.static(path.join(__dirname, 'public', 'assets', 'icons'), {
+    maxAge: config.isProd ? '7d' : 0
+}));
+app.use('/icons', express.static(path.join(__dirname, 'public', 'icons'), {
+    maxAge: config.isProd ? '7d' : 0
+}));
 app.use('/assets', express.static(path.join(__dirname, 'public'), {
     index: false,
     maxAge: 0,

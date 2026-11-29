@@ -994,6 +994,27 @@ async function ensureFreshStandings(slug, maxAgeMs = 4 * 60 * 60 * 1000) {
 }
 
 
+async function safeBulkWrite(model, ops, label = 'bulkWrite') {
+    if (!ops || !ops.length) return null;
+    if (!mongoose.connection || mongoose.connection.readyState !== 1) {
+        console.warn(`[LiveSync] ${label} skipped — Mongo not connected`);
+        return null;
+    }
+    try {
+        return await model.bulkWrite(ops, { ordered: false, maxTimeMS: 12000 });
+    } catch (e) {
+        const msg = e?.message || String(e);
+        if (/timed out|ECONNRESET|ETIMEDOUT|server selection/i.test(msg)) {
+            console.warn(`[LiveSync] ${label} Mongo timeout (will retry next cycle): ${msg.slice(0, 120)}`);
+        } else if (/E11000/.test(msg)) {
+            // duplicate key — expected under concurrent providers
+        } else {
+            console.warn(`[LiveSync] ${label} notice:`, msg.slice(0, 180));
+        }
+        return null;
+    }
+}
+
 async function syncLeague(leagueDef) {
     const slug = leagueDef.slug;
     const now = new Date();
@@ -1245,7 +1266,7 @@ async function syncAllLeagues() {
     try {
         console.log(`⚡ [LiveSync] Ingesting match rounds and standings across ${TARGET_LEAGUES.length} premier leagues...`);
         const results = [];
-        const CONCURRENCY = 2; // Throttle concurrency to prevent socket & SNAT exhaustion
+        const CONCURRENCY = 1; // Serialize league writes — Atlas timeouts under concurrent SNAT/Azure
         for (let i = 0; i < TARGET_LEAGUES.length; i += CONCURRENCY) {
             const batch = TARGET_LEAGUES.slice(i, i + CONCURRENCY);
             const batchResults = await Promise.allSettled(batch.map(l => syncLeague(l)));
@@ -4501,7 +4522,7 @@ async function syncLiveScoreInPlay() {
         }
 
         if (matchBulkOps.length > 0) {
-            await SoccerMatch.bulkWrite(matchBulkOps, { ordered: false }).catch(e => console.warn('[LiveSync] bulkWrite matches notice:', e.message));
+            await safeBulkWrite(SoccerMatch, matchBulkOps, 'bulkWrite matches');
         }
         if (boardPatchUpdates.length > 0) {
             try {
@@ -4882,7 +4903,7 @@ async function syncLiveScoreboards() {
         }
 
         if (sbMatchOps.length > 0) {
-            await SoccerMatch.bulkWrite(sbMatchOps, { ordered: false }).catch(e => console.warn('[LiveSync] bulkWrite scoreboard notice:', e.message));
+            await safeBulkWrite(SoccerMatch, sbMatchOps, 'bulkWrite scoreboard');
         }
         if (sbBoardPatchUpdates.length > 0) {
             try {
