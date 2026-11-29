@@ -2222,14 +2222,13 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         !isFreePlanRestricted(req.apiKey);
     const dailyBoardDateKey = req.query.date ? parseDateParam(req.query.date) : todayUtcKey;
     if (canUseDailyBoard && dailyBoardDateKey) {
-        const ready = dailyBoardCache.getReadyBoard(dailyBoardDateKey, { status: req.query.status || 'all' })
-            || dailyBoardCache.getReadyBoard(dailyBoardCache.getWatDateKey(), { status: req.query.status || 'all' });
+        // Only the board for the *requested* date — never substitute today for yesterday/tomorrow
+        const ready = dailyBoardCache.getReadyBoard(dailyBoardDateKey, { status: req.query.status || 'all' });
         if (ready && ready.matches && ready.matches.length > 0) {
             let safeReadyMatches = isLiveFilter
                 ? ready.matches.filter(m => isActivelyLiveMatch(m, now))
-                : ready.matches.filter(m => doesMatchBelongToDate(m, dailyBoardDateKey, { nowMs: now, isToday: isQueryingToday })
-                    || doesMatchBelongToDate(m, dailyBoardCache.getWatDateKey(), { nowMs: now, isToday: true }));
-            // Soft: if date filter wiped a full board for "today", keep board rows
+                : ready.matches.filter(m => doesMatchBelongToDate(m, dailyBoardDateKey, { nowMs: now, isToday: isQueryingToday }));
+            // Soft: if date filter wiped a full board for "today" only, keep board rows
             if (!safeReadyMatches.length && isQueryingToday && ready.matches.length) {
                 safeReadyMatches = isLiveFilter
                     ? ready.matches.filter(m => isActivelyLiveMatch(m, now))
@@ -2254,7 +2253,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     try {
                         boardMatches = await Promise.race([
                             supplementTopLeaguesFromEspn(boardMatches, dailyBoardDateKey),
-                            new Promise(r => setTimeout(() => r(boardMatches), 5000))
+                            new Promise(r => setTimeout(() => r(boardMatches), 2000))
                         ]);
                         if (leagueFilter && leagueFilter !== 'all') {
                             boardMatches = boardMatches.filter(m => {
