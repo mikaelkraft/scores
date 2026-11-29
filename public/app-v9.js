@@ -3170,7 +3170,7 @@
 
                 const isFavorites = state.currentStatus === 'favorites' || Boolean(favoritesOnly);
                 const statusParam = isFavorites ? 'all' : (state.currentStatus || 'all');
-                let url = `/api/v1/football/fixtures?date=${encodeURIComponent(dateParam)}&limit=1200`;
+                let url = `/api/v1/football/fixtures?date=${encodeURIComponent(dateParam)}&limit=800`;
                 if (statusParam && statusParam !== 'all') {
                     url += `&status=${encodeURIComponent(statusParam)}`;
                 }
