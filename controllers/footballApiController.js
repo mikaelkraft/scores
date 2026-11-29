@@ -3712,7 +3712,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                 );
                 if (found) {
                     match = {
-                        _id: found._id || eventId,
+                        _id: found._id || undefined,
                         source: found.source || { event_id: eventId, provider: 'livescore' },
                         league_slug: found.league_slug || found.league?.slug || 'intl.friendly',
                         home: found.home || { name: 'Home', display_name: 'Home' },
@@ -3867,9 +3867,9 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
         };
 
         const excludeCurrentMatch = {
-            _id: { $ne: match._id },
-            ...(match.source?.event_id ? { 'source.event_id': { $ne: match.source.event_id } } : {}),
-            ...(eventId ? { 'source.event_id': { $ne: eventId } } : {})
+            ...(match._id && /^[0-9a-fA-F]{24}$/.test(String(match._id)) ? { _id: { $ne: match._id } } : {}),
+            ...(match.source?.event_id ? { 'source.event_id': { $ne: String(match.source.event_id) } } : {}),
+            ...(eventId ? { 'source.event_id': { $ne: String(eventId) } } : {})
         };
 
         const h2hExcludeFilter = isCurrentMatchFinished ? {} : excludeCurrentMatch;
