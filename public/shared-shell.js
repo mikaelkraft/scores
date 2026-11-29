@@ -54,10 +54,20 @@
     function applyBrandingAndPricing(cfg) {
         if (!cfg) return;
         var b = cfg.branding || {};
-        var title = b.siteTitle || b.brandName || '';
+        // After Mongo URL/user changes, branding can arrive empty — never wipe the shell to a blank legacy look
+        var title = b.siteTitle || b.brandName || cfg.siteTitle || 'Scores by Norra AI';
         var headerLogo = b.headerLogoUrl || b.logoUrl || b.siteLogoUrl || '';
         var footerLogo = b.footerLogoUrl || headerLogo || '';
         var favicon = b.faviconUrl || b.appleTouchIconUrl || '';
+        try {
+            if (headerLogo) localStorage.setItem('norra_header_logo', headerLogo);
+            if (footerLogo) localStorage.setItem('norra_footer_logo', footerLogo);
+            if (title) localStorage.setItem('norra_site_title', title);
+            // Recover logos from last good session if API returned empty (re-pointed DB)
+            if (!headerLogo) headerLogo = localStorage.getItem('norra_header_logo') || '';
+            if (!footerLogo) footerLogo = localStorage.getItem('norra_footer_logo') || headerLogo || '';
+            if (!b.siteTitle && localStorage.getItem('norra_site_title')) title = localStorage.getItem('norra_site_title');
+        } catch (e) {}
 
         var headerLogoImg = document.getElementById('header-logo-img');
         var headerBrandFallback = document.getElementById('header-brand-fallback');

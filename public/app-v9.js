@@ -4738,6 +4738,19 @@
 
         // Normalize provider clocks to match minutes (ESPN often sends seconds; some feeds use ms)
         const toMatchMinutes = (raw) => {
+            if (raw == null || raw === '') return 0;
+            if (typeof raw === 'string') {
+                const s = raw.trim();
+                // "45+2'", "90+3", "HT", "FT"
+                if (/^(HT|FT|AET|AP|NS|Final)/i.test(s)) return /HT/i.test(s) ? 45.5 : (/FT|Final|AET|AP/i.test(s) ? 90 : 0);
+                const plus = s.match(/^(\d{1,3})\s*\+\s*(\d{1,2})/);
+                if (plus) return parseInt(plus[1], 10) + Math.min(parseInt(plus[2], 10), 20) / 100;
+                const only = s.match(/(\d{1,3})/);
+                if (only) {
+                    const n = parseInt(only[1], 10);
+                    if (n > 0 && n <= 130) return n;
+                }
+            }
             const n = Number(raw);
             if (!Number.isFinite(n) || n <= 0) return 0;
             if (n <= 130) return Math.round(n * 100) / 100; // already minutes (allow 45.5 stoppage)
@@ -6316,9 +6329,14 @@
             const headerBallIcon = document.getElementById('header-ball-icon') || document.querySelector('.brand-icon');
             const headerBrandTitle = document.getElementById('header-brand-title') || document.querySelector('.brand-text strong');
 
+            const resolvedHeaderLogo = res.branding?.headerLogoUrl
+                || (function(){ try { return localStorage.getItem('norra_header_logo') || ''; } catch(e){ return ''; } })();
             if (res.branding?.headerLogoUrl) {
+                try { localStorage.setItem('norra_header_logo', res.branding.headerLogoUrl); } catch(e){}
+            }
+            if (resolvedHeaderLogo) {
                 if (headerLogoImg) {
-                    headerLogoImg.src = res.branding.headerLogoUrl;
+                    headerLogoImg.src = resolvedHeaderLogo;
                     headerLogoImg.alt = res.branding?.siteTitle || 'Norra Scores';
                     headerLogoImg.hidden = false;
                     headerLogoImg.style.display = 'block';
@@ -7102,7 +7120,10 @@
                         scoreDigits[1].classList.add('score-live');
                     }
                 }
-                const clock = m.status?.clock || m.status?.detail || 'Live';
+                let clock = m.status?.displayClock || m.status?.clock || m.status?.detail || 'Live';
+                // Normalize numeric clocks so board matches timeline (64 -> 64')
+                if (/^\d{1,3}$/.test(String(clock).trim())) clock = `${String(clock).trim()}'`;
+                else if (/^\d{1,3}\+\d{1,2}$/.test(String(clock).trim())) clock = `${String(clock).trim()}'`;
                 const statusCol = row.querySelector('.fs-col-status');
                 if (statusCol) {
                     const liveStatusEl = statusCol.querySelector('.fs-status-live');
