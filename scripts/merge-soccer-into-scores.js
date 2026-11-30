@@ -1,70 +1,109 @@
 /**
  * Merge Atlas DB `soccer` → `scores` (canonical).
  *
- * Usage (from repo root, with your Atlas URI — no need for /soccer or /scores path):
- *   MONGODB_URL="mongodb+srv://USER:PASS@norrascore.qgfc3rl.mongodb.net/" node scripts/merge-soccer-into-scores.js
+ * From the repo root (after npm install):
  *
- * Optional:
- *   SOURCE_DB=soccer TARGET_DB=scores DRY_RUN=1 node scripts/merge-soccer-into-scores.js
+ *   set MONGODB_URL=mongodb+srv://USER:PASS@norrascore.qgfc3rl.mongodb.net/
+ *   node scripts/merge-soccer-into-scores.js
  *
- * After a successful merge, set Azure:
- *   MONGODB_DB_NAME=scores
- *   MONGODB_URL=...mongodb.net/scores?retryWrites=true&w=majority
- * and restart the App Service. You can leave `soccer` as a backup or drop it later.
+ * Optional dry run:
+ *   set DRY_RUN=1
+ *   node scripts/merge-soccer-into-scores.js
+ *
+ * Then Azure: MONGODB_DB_NAME=scores and restart.
  */
 
-const { MongoClient } = require('mongodb');
+'use strict';
+
+const path = require('path');
+
+// Load .env if present (local)
+try {
+    require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+} catch (_) {}
+
+let mongoose;
+try {
+    mongoose = require('mongoose');
+} catch (e) {
+    console.error(`
+MODULE NOT FOUND: mongoose
+
+Run these from the scores repo root (folder that contains package.json):
+
+  cd path\\to\\scores
+  npm install
+  node scripts/merge-soccer-into-scores.js
+
+Do not run the script from a random folder without node_modules.
+`);
+    process.exit(1);
+}
 
 const URI = process.env.MONGODB_URL || process.env.MONGO_URL || '';
 const SOURCE_DB = process.env.SOURCE_DB || 'soccer';
 const TARGET_DB = process.env.TARGET_DB || 'scores';
 const DRY_RUN = process.env.DRY_RUN === '1' || process.env.DRY_RUN === 'true';
-const BATCH = Math.max(50, parseInt(process.env.BATCH_SIZE || '200', 10));
+const BATCH = Math.max(50, parseInt(process.env.BATCH_SIZE || '150', 10));
 
 if (!URI) {
-    console.error('Set MONGODB_URL to your Atlas connection string.');
+    console.error(`
+Set MONGODB_URL first, e.g. Windows CMD:
+
+  set MONGODB_URL=mongodb+srv://USER:PASS@norrascore.qgfc3rl.mongodb.net/
+  node scripts/merge-soccer-into-scores.js
+
+PowerShell:
+
+  $env:MONGODB_URL="mongodb+srv://USER:PASS@norrascore.qgfc3rl.mongodb.net/"
+  node scripts/merge-soccer-into-scores.js
+`);
     process.exit(1);
 }
 
 const COLLECTIONS = [
-    { name: 'soccer_matches', key: (d) => ({
-        'source.provider': d.source?.provider || 'upstream',
-        league_slug: d.league_slug,
-        'source.event_id': String(d.source?.event_id || '')
-    }), preferRicher: true },
-    { name: 'soccer_match_events', key: (d) => {
-        if (d.event_id && d.match_id) return { event_id: d.event_id, match_id: d.match_id };
-        if (d.source?.event_id) return { 'source.event_id': d.source.event_id, league_slug: d.league_slug };
-        return d._id ? { _id: d._id } : null;
-    }, preferRicher: true },
-    { name: 'soccer_leagues', key: (d) => ({ slug: d.slug }), preferRicher: true },
-    { name: 'soccer_clubs', key: (d) => {
-        if (d.source_id) return { source_id: d.source_id };
-        if (d.slug) return { slug: d.slug };
-        return d._id ? { _id: d._id } : null;
-    }, preferRicher: true },
-    { name: 'soccer_standings', key: (d) => ({
-        league_slug: d.league_slug,
-        season: d.season || d.season_year || d.year || ''
-    }), preferRicher: true },
-    { name: 'soccer_sync_states', key: (d) => ({ league_slug: d.league_slug }), preferRicher: true },
-    { name: 'api_keys', key: (d) => ({ key: d.key }), preferRicher: false },
-    { name: 'users', key: (d) => (d.email ? { email: String(d.email).toLowerCase() } : (d._id ? { _id: d._id } : null)), preferRicher: true },
-    { name: 'transactions', key: (d) => (d._id ? { _id: d._id } : null), preferRicher: false },
-    { name: 'site_settings', key: (d) => ({ key: d.key || 'global' }), preferRicher: true, mergeDeep: true }
+    { name: 'soccer_matches', keyFields: ['source.provider', 'league_slug', 'source.event_id'] },
+    { name: 'soccer_match_events', keyFields: null }, // by _id
+    { name: 'soccer_leagues', keyFields: ['slug'] },
+    { name: 'soccer_clubs', keyFields: null },
+    { name: 'soccer_standings', keyFields: ['league_slug', 'season'] },
+    { name: 'soccer_sync_states', keyFields: ['league_slug'] },
+    { name: 'api_keys', keyFields: ['key'] },
+    { name: 'users', keyFields: ['email'] },
+    { name: 'transactions', keyFields: null },
+    { name: 'site_settings', keyFields: ['key'], mergeDeep: true }
 ];
+
+function getPath(obj, dotted) {
+    return dotted.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+}
+
+function buildFilter(doc, keyFields) {
+    if (!keyFields) return doc._id ? { _id: doc._id } : null;
+    const filter = {};
+    for (const f of keyFields) {
+        let v = getPath(doc, f);
+        if (f === 'email' && v) v = String(v).toLowerCase();
+        if (f === 'source.provider') v = v || 'upstream';
+        if (f === 'key' && (doc.key == null || doc.key === '') && keyFields.length === 1) v = doc.key || 'global';
+        if (v == null || v === '') return null;
+        filter[f] = v;
+    }
+    // site_settings often single global doc
+    if (keyFields[0] === 'key' && filter.key == null) filter.key = 'global';
+    return filter;
+}
 
 function richness(doc) {
     if (!doc) return 0;
-    const json = JSON.stringify(doc);
-    let score = json.length;
-    if (doc.home?.logo) score += 50;
-    if (doc.away?.logo) score += 50;
-    if (doc.home?.score != null || doc.away?.score != null) score += 30;
-    if (doc.status?.clock || doc.status?.detail) score += 20;
-    if (doc.headerLogoUrl || doc.faviconUrl) score += 100;
-    if (Array.isArray(doc.key_events) && doc.key_events.length) score += doc.key_events.length * 5;
-    return score;
+    try {
+        return JSON.stringify(doc).length
+            + (doc.home?.logo ? 50 : 0)
+            + (doc.away?.logo ? 50 : 0)
+            + (doc.headerLogoUrl || doc.faviconUrl ? 100 : 0);
+    } catch {
+        return 0;
+    }
 }
 
 function mergeDeepPreferNonEmpty(target, source) {
@@ -72,10 +111,11 @@ function mergeDeepPreferNonEmpty(target, source) {
     for (const [k, v] of Object.entries(source || {})) {
         if (k === '_id') continue;
         const cur = out[k];
-        const empty = cur == null || cur === '' || (Array.isArray(cur) && !cur.length) || (typeof cur === 'object' && !Array.isArray(cur) && !Object.keys(cur || {}).length);
-        if (empty && v != null && v !== '') {
-            out[k] = v;
-        } else if (v && typeof v === 'object' && !Array.isArray(v) && typeof cur === 'object' && !Array.isArray(cur)) {
+        const empty = cur == null || cur === ''
+            || (Array.isArray(cur) && !cur.length)
+            || (typeof cur === 'object' && !Array.isArray(cur) && !Object.keys(cur || {}).length);
+        if (empty && v != null && v !== '') out[k] = v;
+        else if (v && typeof v === 'object' && !Array.isArray(v) && typeof cur === 'object' && cur && !Array.isArray(cur)) {
             out[k] = mergeDeepPreferNonEmpty(cur, v);
         } else if (Array.isArray(v) && v.length && (!Array.isArray(cur) || cur.length < v.length)) {
             out[k] = v;
@@ -84,137 +124,132 @@ function mergeDeepPreferNonEmpty(target, source) {
     return out;
 }
 
-async function mergeCollection(srcCol, dstCol, meta) {
+async function mergeCollection(srcDb, dstDb, meta) {
+    const srcCol = srcDb.collection(meta.name);
+    const dstCol = dstDb.collection(meta.name);
     const total = await srcCol.countDocuments();
-    console.log(`\n→ ${meta.name}: ${total} docs in ${SOURCE_DB}`);
-    if (!total) return { inserted: 0, updated: 0, skipped: 0, total: 0 };
+    console.log(`\n→ ${meta.name}: ${total} in ${SOURCE_DB}`);
+    if (!total) return { total: 0, written: 0, updated: 0, skipped: 0 };
 
     let inserted = 0, updated = 0, skipped = 0;
     const cursor = srcCol.find({}).batchSize(BATCH);
-    let batch = [];
 
-    const flush = async () => {
-        if (!batch.length) return;
-        if (DRY_RUN) {
-            skipped += batch.length;
-            batch = [];
-            return;
+    for await (const doc of cursor) {
+        const filter = buildFilter(doc, meta.keyFields);
+        if (!filter) {
+            skipped++;
+            continue;
         }
-        const ops = [];
-        for (const doc of batch) {
-            const filter = meta.key(doc);
-            if (!filter) {
-                skipped++;
-                continue;
-            }
-            // Never overwrite target _id with source _id on upsert filter unless key is _id
-            const { _id, ...rest } = doc;
+        if (DRY_RUN) {
+            skipped++;
+            continue;
+        }
+
+        const { _id, ...rest } = doc;
+        try {
             if (meta.mergeDeep) {
                 const existing = await dstCol.findOne(filter);
                 if (existing) {
                     const merged = mergeDeepPreferNonEmpty(existing, rest);
                     delete merged._id;
-                    ops.push({ updateOne: { filter, update: { $set: merged }, upsert: false } });
+                    await dstCol.updateOne({ _id: existing._id }, { $set: merged });
                     updated++;
                 } else {
-                    ops.push({ updateOne: { filter, update: { $setOnInsert: rest }, upsert: true } });
+                    await dstCol.updateOne(filter, { $setOnInsert: rest }, { upsert: true });
                     inserted++;
                 }
-            } else if (meta.preferRicher) {
+            } else if (meta.keyFields) {
                 const existing = await dstCol.findOne(filter);
                 if (!existing) {
-                    ops.push({ updateOne: { filter, update: { $setOnInsert: rest }, upsert: true } });
+                    await dstCol.updateOne(filter, { $setOnInsert: rest }, { upsert: true });
                     inserted++;
                 } else if (richness(rest) > richness(existing) * 1.05) {
-                    ops.push({ updateOne: { filter, update: { $set: rest }, upsert: false } });
+                    await dstCol.updateOne({ _id: existing._id }, { $set: rest });
                     updated++;
                 } else {
                     skipped++;
                 }
             } else {
-                ops.push({ updateOne: { filter, update: { $setOnInsert: rest }, upsert: true } });
-                // count roughly
+                await dstCol.updateOne({ _id }, { $setOnInsert: { _id, ...rest } }, { upsert: true });
                 inserted++;
             }
-        }
-        if (ops.length) {
-            try {
-                await dstCol.bulkWrite(ops, { ordered: false });
-            } catch (e) {
-                if (e.code !== 11000) console.warn(`  bulkWrite notice: ${e.message?.slice(0, 120)}`);
+        } catch (e) {
+            if (e.code !== 11000) {
+                // duplicate or transient — count skip
+                skipped++;
+            } else {
+                skipped++;
             }
         }
-        batch = [];
-    };
-
-    for await (const doc of cursor) {
-        batch.push(doc);
-        if (batch.length >= BATCH) await flush();
     }
-    await flush();
 
     const after = await dstCol.countDocuments();
-    console.log(`  done: ~inserted ${inserted}, updated ${updated}, skipped ${skipped}; ${TARGET_DB}.${meta.name} now ${after}`);
-    return { inserted, updated, skipped, total, after };
+    console.log(`  inserted≈${inserted} updated≈${updated} skipped≈${skipped} | ${TARGET_DB}.${meta.name}=${after}`);
+    return { total, inserted, updated, skipped, after };
 }
 
 async function main() {
-    console.log(`Merge ${SOURCE_DB} → ${TARGET_DB} ${DRY_RUN ? '(DRY RUN)' : ''}`);
-    console.log(`URI host: ${URI.replace(/\/\/.*@/, '//***@').slice(0, 80)}...`);
+    console.log(`Merge ${SOURCE_DB} → ${TARGET_DB}${DRY_RUN ? ' (DRY RUN)' : ''}`);
+    console.log('Connecting…');
 
-    const client = new MongoClient(URI, {
-        maxPoolSize: 5,
-        serverSelectionTimeoutMS: 20000
+    mongoose.set('strictQuery', false);
+    await mongoose.connect(URI, {
+        serverSelectionTimeoutMS: 25000,
+        connectTimeoutMS: 25000
+        // no dbName — we use connection.useDb for both
     });
-    await client.connect();
-    const src = client.db(SOURCE_DB);
-    const dst = client.db(TARGET_DB);
 
-    const srcCols = await src.listCollections().toArray();
-    const names = new Set(srcCols.map(c => c.name));
-    console.log(`Collections in ${SOURCE_DB}:`, [...names].join(', ') || '(none)');
+    const client = mongoose.connection.getClient();
+    const srcDb = client.db(SOURCE_DB);
+    const dstDb = client.db(TARGET_DB);
 
-    const summary = [];
+    const srcNames = (await srcDb.listCollections().toArray()).map(c => c.name);
+    console.log(`Source ${SOURCE_DB} collections: ${srcNames.join(', ') || '(none)'}`);
+
+    if (!srcNames.length) {
+        console.error(`No collections in ${SOURCE_DB}. Check SOURCE_DB name and Atlas access.`);
+        await mongoose.disconnect();
+        process.exit(1);
+    }
+
     for (const meta of COLLECTIONS) {
-        if (!names.has(meta.name)) {
+        if (!srcNames.includes(meta.name)) {
             console.log(`\n→ ${meta.name}: not in source, skip`);
             continue;
         }
-        const r = await mergeCollection(src.collection(meta.name), dst.collection(meta.name), meta);
-        summary.push({ collection: meta.name, ...r });
+        await mergeCollection(srcDb, dstDb, meta);
     }
 
-    // Any other collections not listed — copy missing docs by _id
-    for (const c of names) {
-        if (COLLECTIONS.some(m => m.name === c)) continue;
-        if (c.startsWith('system.')) continue;
-        console.log(`\n→ ${c}: extra collection — upsert by _id`);
-        const srcCol = src.collection(c);
-        const dstCol = dst.collection(c);
-        let n = 0;
+    for (const name of srcNames) {
+        if (COLLECTIONS.some(m => m.name === name) || name.startsWith('system.')) continue;
+        console.log(`\n→ ${name}: extra — copy by _id`);
         if (!DRY_RUN) {
-            for await (const doc of srcCol.find({})) {
+            let n = 0;
+            for await (const doc of srcDb.collection(name).find({})) {
                 const { _id, ...rest } = doc;
-                await dstCol.updateOne({ _id }, { $setOnInsert: { _id, ...rest } }, { upsert: true });
+                await dstDb.collection(name).updateOne({ _id }, { $setOnInsert: { _id, ...rest } }, { upsert: true });
                 n++;
             }
+            console.log(`  copied ${n}`);
         }
-        console.log(`  copied ~${n}`);
     }
 
-    console.log('\n=== Summary ===');
-    console.table(summary);
-    console.log(`\nNext steps:
-1. Azure: MONGODB_DB_NAME=scores
-2. Azure: MONGODB_URL=...mongodb.net/scores?retryWrites=true&w=majority
-3. Restart App Service
-4. Admin should show combined match/league counts
-5. Keep ${SOURCE_DB} as backup for a few days, then drop if satisfied`);
-
-    await client.close();
+    const matchCount = await dstDb.collection('soccer_matches').countDocuments();
+    const leagueCount = await dstDb.collection('soccer_leagues').countDocuments();
+    console.log(`\n=== Done ===`);
+    console.log(`${TARGET_DB}.soccer_matches = ${matchCount}`);
+    console.log(`${TARGET_DB}.soccer_leagues = ${leagueCount}`);
+    console.log(`
+Azure next:
+  MONGODB_DB_NAME=scores
+  MONGODB_URL=...mongodb.net/scores?retryWrites=true&w=majority
+  Restart App Service
+`);
+    await mongoose.disconnect();
 }
 
-main().catch((e) => {
+main().catch(async (e) => {
     console.error(e);
+    try { await mongoose.disconnect(); } catch (_) {}
     process.exit(1);
 });
