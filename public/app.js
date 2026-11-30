@@ -327,7 +327,16 @@
         if (bannerEl) {
             const fullDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
             const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-            bannerEl.textContent = `Today · ${fullDayNames[today.getDay()]}, ${monthNames[today.getMonth()]} ${today.getDate()}`;
+            // Use board (WAT) calendar day — `today` was never defined (showed garbage like "Nov 1")
+            let boardDay;
+            try {
+                const parts = getBoardDateParts();
+                boardDay = new Date(`${parts.y}-${parts.m}-${parts.d}T12:00:00`);
+            } catch (_) {
+                boardDay = new Date();
+            }
+            if (Number.isNaN(boardDay.getTime())) boardDay = new Date();
+            bannerEl.textContent = `Today · ${fullDayNames[boardDay.getDay()]}, ${monthNames[boardDay.getMonth()]} ${boardDay.getDate()}`;
         }
     }
 
@@ -1192,7 +1201,11 @@
         }
         const isLive = (ev.status?.state === 'in' || ev.status?.isLive) && !/FT|Final|NS|Sched|Upcoming/i.test(String(ev.status?.clock || '')) && String(ev.status?.clock || '').trim() !== "0'" && String(ev.status?.clock || '').trim() !== '0';
         if (isLive) dKey = 'live';
-        return pairKey + '_' + dKey;
+        // Include league so esp.1 Barcelona vs X is not collapsed with another competition same day
+        let lg = String(ev.league?.slug || ev.league_slug || '').toLowerCase().trim();
+        if (!lg || lg === 'other' || lg === 'w.other') lg = 'unk';
+        // Keep top-flight distinct from cups/friendlies (prevents Barca La Liga vanishing into weaker slug)
+        return pairKey + '_' + dKey + '_' + lg;
     }
 
 
@@ -7911,6 +7924,13 @@
         if (results[1].status === 'rejected' && elements['country-select']) {
             elements['country-select'].replaceChildren(new Option('Unable to load leagues', ''));
             showToast(`Unable to load the league catalog: ${results[1].reason.message}`);
+        }
+        // Always paint today's board on first visit (was only loading after Live/All click)
+        try {
+            await selectAllLeagues();
+        } catch (e) {
+            console.warn('[boot] selectAllLeagues', e);
+            try { await loadAllLeagueFixtures(); } catch (_) {}
         }
     }
 
