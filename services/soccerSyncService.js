@@ -1901,7 +1901,26 @@ function inferCountryFromTeamNames(homeName = '', awayName = '', currentSlug = '
     return `${best}.1`;
 }
 
+function looksLikeWrongCountryForSlug(slug, homeName, awayName, leagueName = '') {
+    const s = String(slug || '').toLowerCase();
+    const blob = `${homeName || ''} ${awayName || ''} ${leagueName || ''}`.toLowerCase();
+    if (s.startsWith('nor.') && /skopje|shkendija|shk[eë]ndija|bregalnica|sileks|renova|struga|rabotni|vardar|tetovo|haracine|haracin/i.test(blob)) {
+        return 'mkd.1';
+    }
+    if ((s.includes('conmebol') || /south america/i.test(leagueName || '')) &&
+        /wanderers|lerumo|orbit college|cape town|stellenbosch|kaizer|orlando pirates|mamelodi|maritzburg|chippa|golden arrows|amazulu|sekhukhune|richards bay|polokwane/i.test(blob)) {
+        return 'rsa.1';
+    }
+    if (s === 'tur.1' && /gemlik|sumerbey|aliaga|karabuk idman|idmanyurdu/i.test(blob) &&
+        !/galatasaray|fenerbahce|besiktas|beşiktaş|trabzonspor|basaksehir|başakşehir|kasimpasa|konyaspor|rizespor|gaziantep/i.test(blob)) {
+        return 'tur.lower';
+    }
+    return null;
+}
+
 function demoteIfNotTopFlight(slug, homeName, awayName, leagueName = '') {
+    const redirected = looksLikeWrongCountryForSlug(slug, homeName, awayName, leagueName);
+    if (redirected) return redirected;
     if (!slug || !/\.1$/.test(slug)) return slug;
     const sLower = String(slug).trim().toLowerCase();
     if (sLower.includes('.w.')) return slug;
