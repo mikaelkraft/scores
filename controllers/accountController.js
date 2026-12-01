@@ -308,9 +308,22 @@ async function authenticateGoogleCredential(credential) {
     } else {
         // New user registration via Google
         isNewUser = true;
+        const baseName = String(name || email.split('@')[0] || 'user')
+            .normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-zA-Z0-9]+/g, '')
+            .slice(0, 24) || 'user';
+        let username = baseName.toLowerCase();
+        // Ensure unique username
+        let n = 0;
+        while (await User.findOne({ username }).select('_id').lean()) {
+            n += 1;
+            username = `${baseName.toLowerCase().slice(0, 20)}${n}`;
+        }
         user = await User.create({
             email,
             fullName: name || '',
+            username,
             googleId,
             avatarUrl,
             authProvider: 'google',
@@ -815,8 +828,11 @@ router.get('/api/account/keys', requireUser, async (req, res) => {
             active: true
         }).sort({ createdAt: -1 }).lean();
 
+        // Master key is server-only env — never expose to free/starter/pro account UI
         const isNorraAdmin = req.user.role === 'admin';
-        const norraMasterKey = isNorraAdmin ? (config.NORRA_INTERNAL_API_KEY || (!config.isProd ? 'norra_live_master_internal_access_2026' : null)) : null;
+        const norraMasterKey = isNorraAdmin && config.NORRA_INTERNAL_API_KEY
+            ? config.NORRA_INTERNAL_API_KEY
+            : null;
 
         const sanitizedKeys = keys.map(k => ({
             _id: k._id,

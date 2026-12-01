@@ -936,7 +936,19 @@
     }
 
     const _cleanTeamNameCache = new Map();
+    function fixMojibakeTeamName(name) {
+        let s = String(name || '');
+        // Common Turkish club mojibake / replacement diamonds
+        s = s.replace(/Be[\uFFFD?]{1,2}ikta[\uFFFD?]{1,2}/gi, 'Beşiktaş')
+             .replace(/Be\uFFFD\uFFFDikta\uFFFD\uFFFD/gi, 'Beşiktaş')
+             .replace(/Fenerbah[\uFFFD?]e/gi, 'Fenerbahçe')
+             .replace(/G[\uFFFD?]ztepe/gi, 'Göztepe')
+             .replace(/\uFFFD/g, '');
+        try { s = s.normalize('NFC'); } catch (_) {}
+        return s;
+    }
     function cleanTeamNameForDedup(name) {
+        name = fixMojibakeTeamName(name);
         if (!name) return '';
         const rawKey = String(name);
         if (_cleanTeamNameCache.has(rawKey)) return _cleanTeamNameCache.get(rawKey);

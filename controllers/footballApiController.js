@@ -361,6 +361,15 @@ function inferMatchCountry(m) {
     const lgName = m.league?.name || m.league?.displayName || m.competition?.name || '';
     const lgCountry = m.league?.country || '';
     const txt = `${m.note || ''} ${m.name || ''} ${lgName} ${lgCountry} ${slug}`.toLowerCase();
+    // Domestic cups must not render as UN International
+    if (/dfb\s*pokal|german cup|ger\.cup|ger\.dfb/i.test(txt) || slug.startsWith('ger.cup')) return _normC('Germany') || 'Germany';
+    if (/fa cup|efl cup|carabao|eng\.cup|eng\.fa/i.test(txt)) return _normC('England') || 'England';
+    if (/copas? del rey|esp\.cup/i.test(txt)) return _normC('Spain') || 'Spain';
+    if (/coupe de france|fra\.cup/i.test(txt)) return _normC('France') || 'France';
+    if (/turkish cup|tur\.cup/i.test(txt)) return _normC('Turkey') || 'Turkey';
+    // UEFA women's qualifiers → Europe not a single host nation
+    if (/women.*world cup|wwc|uefa.*qualif|women.*euro/i.test(txt) && /uefa|europe/i.test(txt)) return 'Europe';
+    if (slug.startsWith('uefa.') && /women|w\./i.test(txt)) return 'Europe';
     // Descriptive slug / league-title countries (LiveScore often emits argentine.nacional.b etc.)
     if (/argentine|argentina|\barg\./.test(txt)) return 'Argentina';
     if (/colombian|colombia|\bcol\./.test(txt)) return 'Colombia';

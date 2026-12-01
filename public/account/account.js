@@ -640,7 +640,7 @@ async function loadKeys() {
                 const plan = (currentKey.plan || currentUser?.plan || 'free').toLowerCase();
                 statScope.textContent = plan === 'whitelabel' ? 'All Global & Domestic Leagues + Whitelabel Embeds' :
                                        (plan === 'pro' ? 'All Tier 1, 2, 3 Leagues + AI Predictions' :
-                                       (plan === 'starter' ? 'Top 25 World Leagues & Live Scores' : 'Top 10 World Leagues'));
+                                       (plan === 'starter' ? 'Top 25 World Leagues & Live Scores' : '3 leagues (EPL, La Liga, NPFL)'));
             }
 
             if (activeKeyCard) activeKeyCard.style.display = 'block';
@@ -653,13 +653,22 @@ async function loadKeys() {
             if (btnGenerate) btnGenerate.textContent = '🔑 Generate API Key';
         }
 
-        if (data.norraMasterKey) {
+        const masterCard = document.getElementById('norra-master-key-card')
+            || document.getElementById('admin-integration-card')
+            || document.querySelector('[data-admin-master-key]');
+        if (data.norraMasterKey && reqUserIsAdmin(data)) {
             const masterKeyEl = document.getElementById('display-norra-master-key');
             if (masterKeyEl) masterKeyEl.textContent = data.norraMasterKey;
+            if (masterCard) masterCard.style.display = '';
             const snippetEl = document.getElementById('norra-integration-snippet');
             if (snippetEl && snippetEl.textContent.includes('<NORRA_INTERNAL_API_KEY>')) {
                 snippetEl.textContent = snippetEl.textContent.replace('<NORRA_INTERNAL_API_KEY>', data.norraMasterKey);
             }
+        } else if (masterCard) {
+            masterCard.style.display = 'none';
+        }
+        function reqUserIsAdmin(payload) {
+            return payload && (payload.isAdmin || payload.role === 'admin' || currentUser?.role === 'admin');
         }
     } catch (err) {
         console.error('Failed to load keys:', err);
