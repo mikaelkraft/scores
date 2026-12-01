@@ -5053,6 +5053,7 @@ module.exports = {
     isReserveOrBTeamName,
     hasTopFlightClub,
     demoteIfNotTopFlight,
+    looksLikeWrongCountryForSlug,
     demoteToJuniorOrLowerTier,
     isSeniorTopLeagueSlug,
     syncLiveScoreStandingsForLeague,

@@ -11,6 +11,22 @@ const Transaction = require('../models/transaction');
 const SiteSetting = require('../models/siteSetting');
 const emailService = require('../services/emailService');
 const googleAuthService = require('../services/googleAuthService');
+
+// Per-user rate limit for API key minting (abuse protection)
+const keyActionHits = new Map();
+function keyActionRateLimit(userId, maxPerHour = 5) {
+    const id = String(userId || '');
+    const now = Date.now();
+    const windowMs = 60 * 60 * 1000;
+    let hits = keyActionHits.get(id) || [];
+    hits = hits.filter(t => now - t < windowMs);
+    if (hits.length >= maxPerHour) return false;
+    hits.push(now);
+    keyActionHits.set(id, hits);
+    return true;
+}
+
+
 const { requireUser, JWT_SECRET } = require('../middleware/auth');
 const { keyCache, PLAN_LIMITS } = require('../middleware/apiKeyAuth');
 const { config } = require('../config/env');
@@ -863,6 +879,9 @@ router.get('/api/account/keys', requireUser, async (req, res) => {
  */
 router.post('/api/account/keys/generate', requireUser, async (req, res) => {
     try {
+        if (!keyActionRateLimit(req.user._id, 5)) {
+            return res.status(429).json({ error: 'Too many API key operations. Try again in an hour.' });
+        }
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ error: 'User not found.' });
 
@@ -919,6 +938,9 @@ router.post('/api/account/keys/generate', requireUser, async (req, res) => {
  */
 router.post('/api/account/keys/regenerate', requireUser, async (req, res) => {
     try {
+        if (!keyActionRateLimit(req.user._id, 5)) {
+            return res.status(429).json({ error: 'Too many API key operations. Try again in an hour.' });
+        }
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ error: 'User not found.' });
 
