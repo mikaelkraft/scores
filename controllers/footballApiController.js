@@ -4835,6 +4835,7 @@ const TRAINING_DATA_CACHE_TTL_MS = 60 * 1000;
 const TRAINING_DATA_PROJECTION = 'source.event_id source.provider league_slug date scoreboard_date home.source_id home.name home.display_name home.score home.stats away.source_id away.name away.display_name away.score away.stats status.state status.detail status.clock status.completed venue.name venue.city venue.country odds key_events.scoringPlay key_events.redCard key_events.clockValue key_events.clock key_events.side key_events.homeAway key_events.team.side key_events.type.text key_events.text';
 
 router.get(['/training-data', '/analytics/training-data'], optionalApiKeyAuth, async (req, res) => {
+    if (!requireFeature(req, res, 'trainingData', 'Training data export')) return;
     try {
         const keyDoc = req.apiKey || null;
         const isInternalOrAdmin = keyDoc?.plan === 'internal' || keyDoc?.plan === 'admin';

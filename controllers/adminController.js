@@ -732,6 +732,132 @@ router.post('/api/admin/sync', requireAdmin, async (req, res) => {
     }
 });
 
+
+
+/**
+ * POST /api/admin/matches/reclassify-polluted
+ * Walk recent (or all) matches and re-apply demote/country rules for mis-filed leagues.
+ * Body: { limit?: number, dryRun?: boolean, days?: number }
+ */
+router.post('/api/admin/matches/reclassify-polluted', requireAdmin, async (req, res) => {
+    try {
+        const SoccerMatch = require('../models/soccerMatch');
+        const { demoteIfNotTopFlight, looksLikeWrongCountryForSlug, normalizeCountryName } =
+            require('../services/soccerSyncService');
+
+        const dryRun = Boolean(req.body?.dryRun);
+        const limit = Math.min(parseInt(req.body?.limit, 10) || 5000, 25000);
+        const days = Math.min(parseInt(req.body?.days, 10) || 120, 800);
+        const since = new Date(Date.now() - days * 86400000);
+
+        const cursor = SoccerMatch.find({
+            $or: [
+                { date: { $gte: since } },
+                { scoreboard_date: { $gte: since.toISOString().slice(0, 10).replace(/-/g, '') } }
+            ]
+        })
+            .select('_id league_slug home.name home.display_name away.name away.display_name note league')
+            .limit(limit)
+            .lean()
+            .cursor();
+
+        let scanned = 0;
+        let changed = 0;
+        const samples = [];
+
+        for await (const m of cursor) {
+            scanned += 1;
+            const h = m.home?.display_name || m.home?.name || '';
+            const a = m.away?.display_name || m.away?.name || '';
+            const note = m.note || m.league?.name || '';
+            const oldSlug = String(m.league_slug || '').toLowerCase();
+            let next = looksLikeWrongCountryForSlug
+                ? (looksLikeWrongCountryForSlug(oldSlug, h, a, note) || oldSlug)
+                : oldSlug;
+            if (typeof demoteIfNotTopFlight === 'function') {
+                next = demoteIfNotTopFlight(next, h, a, note) || next;
+            }
+            next = String(next || oldSlug).toLowerCase();
+            if (next && next !== oldSlug) {
+                changed += 1;
+                if (samples.length < 40) {
+                    samples.push({ id: String(m._id), from: oldSlug, to: next, home: h, away: a });
+                }
+                if (!dryRun) {
+                    const countryGuess = (next.split('.')[0] || '').toUpperCase();
+                    const countryMap = {
+                        mkd: 'North Macedonia', rsa: 'South Africa', tur: 'Turkey', nor: 'Norway',
+                        ger: 'Germany', eng: 'England', esp: 'Spain', fra: 'France'
+                    };
+                    const country = countryMap[next.split('.')[0]] || m.league?.country;
+                    await SoccerMatch.updateOne(
+                        { _id: m._id },
+                        {
+                            $set: {
+                                league_slug: next,
+                                'league.slug': next,
+                                ...(country ? { 'league.country': country } : {})
+                            }
+                        }
+                    );
+                }
+            }
+        }
+
+        return res.json({
+            success: true,
+            dryRun,
+            scanned,
+            changed,
+            days,
+            limit,
+            samples
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message || 'Reclassify failed' });
+    }
+});
+
+/**
+ * GET /api/admin/qa/league-pollution
+ * Quick sample of suspicious league/country combos for weekly ops review.
+ */
+router.get('/api/admin/qa/league-pollution', requireAdmin, async (req, res) => {
+    try {
+        const SoccerMatch = require('../models/soccerMatch');
+        const since = new Date(Date.now() - 14 * 86400000);
+        const suspects = await SoccerMatch.find({
+            date: { $gte: since },
+            $or: [
+                { league_slug: /^nor\.1$/i, 'home.name': /skopje|shkendija|sileks|bregalnica/i },
+                { league_slug: /conmebol|south.?america/i, 'home.name': /cape town|orbit college|lerumo|wanderers/i },
+                { league_slug: /^tur\.1$/i, 'home.name': /gemlik|sumerbey|aliaga|idmanyurdu/i }
+            ]
+        })
+            .select('league_slug home.name away.name date league.country league.name')
+            .limit(50)
+            .lean();
+
+        const bySlug = await SoccerMatch.aggregate([
+            { $match: { date: { $gte: since } } },
+            { $group: { _id: '$league_slug', n: { $sum: 1 } } },
+            { $sort: { n: -1 } },
+            { $limit: 40 }
+        ]);
+
+        return res.json({
+            success: true,
+            windowDays: 14,
+            remainingSuspects: suspects.length,
+            suspects,
+            topSlugs: bySlug
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message || 'QA failed' });
+    }
+});
+
+
 module.exports = app => {
     app.use(router);
 };
