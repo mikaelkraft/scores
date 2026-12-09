@@ -1895,21 +1895,89 @@ dialog.match-dialog::backdrop {
     align-items: center;
     padding: 0 8px;
 }
+.drawer-tabs-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border-subtle);
+}
 .drawer-tabs {
     display: flex;
     flex-wrap: nowrap;
     gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
     overflow-x: auto;
+    overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-x;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     padding-bottom: 8px;
-    margin-bottom: 18px;
-    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 0;
+    border-bottom: none;
 }
 .drawer-tabs::-webkit-scrollbar {
     display: none;
+}
+.drawer-tabs-nav {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    color: var(--text-main);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    margin-bottom: 6px;
+    transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    user-select: none;
+}
+.drawer-tabs-nav:hover:not(:disabled) {
+    background: var(--color-primary-subtle, rgba(59, 130, 246, 0.14));
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+.drawer-tabs-nav:disabled,
+.drawer-tabs-nav.is-hidden {
+    opacity: 0.25;
+    cursor: default;
+}
+/* Desktop mouse / fine-pointer: show thin scrollbar & keep nav arrows visible so all telemetry tabs are effortless to reach */
+@media (hover: hover) and (pointer: fine) {
+    .drawer-tabs {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border-strong, rgba(148, 163, 184, 0.45)) transparent;
+        padding-bottom: 6px;
+    }
+    .drawer-tabs::-webkit-scrollbar {
+        display: block;
+        height: 5px;
+    }
+    .drawer-tabs::-webkit-scrollbar-track {
+        background: transparent;
+    }
+    .drawer-tabs::-webkit-scrollbar-thumb {
+        background: var(--border-strong, rgba(148, 163, 184, 0.45));
+        border-radius: 9999px;
+    }
+    .drawer-tabs::-webkit-scrollbar-thumb:hover {
+        background: var(--color-primary);
+    }
+}
+/* Coarse touch pointers (mobile): rely on fluid swipe; hide arrows to save horizontal space */
+@media (hover: none) and (pointer: coarse) {
+    .drawer-tabs-nav {
+        display: none;
+    }
 }
 .drawer-tab {
     background: transparent;

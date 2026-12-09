@@ -42,10 +42,23 @@ function getBoardMatchTier(m) {
     const h = String(m?.home?.name || m?.home?.displayName || m?.home?.display_name || '').trim();
     const a = String(m?.away?.name || m?.away?.displayName || m?.away?.display_name || '').trim();
     const blob = `${h} ${a} ${slug} ${m?.league?.name || ''}`;
-    const isWomen = /\.w\.|\.w$/.test(slug) || /\b(women|woman|ladies|femenil|femenino|frauen|damen|vrouwen|wsl|nwsl|uwcl|wfc)\b|\(w\)|\bw\b$/i.test(blob);
-    const isTeamYouthOrB = (name) => /\b(u-?2[0-3]|u-?1[5-9]|youth|primavera|pl2|reserves?)\b/i.test(name) || /\s+(?:ii|b)$/i.test(name);
+    const isTeamWomen = (name) => /\(w\)|\bw\b$/i.test(name) || /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc)\b/i.test(name);
+    const isWomen = isTeamWomen(h) || isTeamWomen(a) || /\.w\.|\.w$|^w\./.test(slug) || /\b(women|woman|ladies|femenil|femenino|femenina|frauen|damen|vrouwen|wsl|nwsl|uwcl|wfc|liga\s+f)\b/i.test(blob);
+    const isTeamYouthOrB = (name) =>
+        /\b(u-?2[0-3]|u-?1[5-9]|youth|primavera|pl2|reserves?|development|academy|castilla|atl[eè]tic|fortuna|promesas|fabril|vetusta|filial|next\s+gen|futuro|b\s+team)\b/i.test(name) ||
+        /^jong\s+/i.test(name) ||
+        /\s+(?:ii|b|2)$/i.test(name) ||
+        /\((?:b|ii|res)\)/i.test(name);
     const isYouth = isTeamYouthOrB(h) || isTeamYouthOrB(a) || /\b(youth|u21|u20|u19|u18|u17|primavera)\b/.test(slug);
     return `${isWomen ? 'w' : 'm'}_${isYouth ? 'y' : 's'}`;
+}
+
+function areSlugsCompatibleForBoardPatch(slugA, slugB) {
+    const a = String(slugA || '').trim().toLowerCase();
+    const b = String(slugB || '').trim().toLowerCase();
+    if (!a || !b || a === b) return true;
+    if (isGenericSlug(a) || isGenericSlug(b)) return true;
+    return false;
 }
 
 function matchIdentityKeys(m) {
@@ -59,7 +72,19 @@ function matchIdentityKeys(m) {
     const a = String(m?.away?.name || m?.away?.displayName || m?.away?.display_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     if (h && a) {
         const tier = getBoardMatchTier(m);
-        keys.push(`pair:${[h, a].sort().join('_vs_')}_${tier}`);
+        const slug = String(m?.league?.slug || m?.league_slug || '').trim().toLowerCase();
+        const rawDate = m?.scoreboard_date || m?.scoreboardDate || (m?.date ? new Date(m.date).toISOString().slice(0, 10).replace(/-/g, '') : '');
+        const dKey = /^\d{8}$/.test(String(rawDate)) ? String(rawDate) : '';
+        if (dKey) {
+            if (slug && !isGenericSlug(slug)) {
+                keys.push(`pair:${h}_vs_${a}_${tier}_${slug}_${dKey}`);
+            }
+            keys.push(`pair:${h}_vs_${a}_${tier}_${dKey}`);
+        }
+        if (slug && !isGenericSlug(slug)) {
+            keys.push(`pair:${h}_vs_${a}_${tier}_${slug}`);
+        }
+        keys.push(`pair:${h}_vs_${a}_${tier}`);
     }
     return keys;
 }
@@ -260,6 +285,11 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
             const liveSlug = live.league?.slug || live.league_slug || '';
             const keepExistingLeague = !isGenericSlug(existingSlug) && (isGenericSlug(liveSlug) || existingSlug !== liveSlug);
 
+            const finalHScore = preventLiveRegression ? existing.home?.score : (live.home?.score ?? existing.home?.score);
+            const finalAScore = preventLiveRegression ? existing.away?.score : (live.away?.score ?? existing.away?.score);
+            const mergedFinished = preventLiveRegression ? exFinished : lvFinished;
+            const hasValidMergedScores = Number.isFinite(Number(finalHScore)) && Number.isFinite(Number(finalAScore));
+
             const merged = {
                 ...existing,
                 _missedLivePolls: 0,
@@ -275,12 +305,14 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
                     ...(existing.home || {}),
                     ...(live.home || {}),
                     ...(preventLiveRegression ? { score: existing.home.score } : {}),
+                    winner: mergedFinished && hasValidMergedScores ? Number(finalHScore) > Number(finalAScore) : false,
                     logo: existing.home?.logo || live.home?.logo || ''
                 },
                 away: {
                     ...(existing.away || {}),
                     ...(live.away || {}),
                     ...(preventLiveRegression ? { score: existing.away.score } : {}),
+                    winner: mergedFinished && hasValidMergedScores ? Number(finalAScore) > Number(finalHScore) : false,
                     logo: existing.away?.logo || live.away?.logo || ''
                 },
                 league: keepExistingLeague ? existing.league : (live.league || existing.league),
@@ -435,15 +467,29 @@ function patchMatchInBoards(matchUpdate, { authoritative = false } = {}) {
     let patched = false;
     for (const entry of boardsByDate.values()) {
         let idx = -1;
+        let matchedKey = '';
         for (const k of keys) {
             if (entry.indexByKey.has(k)) {
                 idx = entry.indexByKey.get(k);
+                matchedKey = k;
                 break;
             }
         }
         if (idx < 0) continue;
         const existing = entry.matches[idx];
         if (!existing) continue;
+
+        // When matched only by team pair (no exact ID match), guard against cross-day & cross-league collisions
+        if (matchedKey.startsWith('pair:')) {
+            const exSlug = existing.league?.slug || existing.league_slug || '';
+            const upSlug = matchUpdate.league?.slug || matchUpdate.league_slug || '';
+            if (!areSlugsCompatibleForBoardPatch(exSlug, upSlug)) continue;
+            const exTs = existing.date ? Date.parse(existing.date) : NaN;
+            const upTs = matchUpdate.date ? Date.parse(matchUpdate.date) : NaN;
+            if (Number.isFinite(exTs) && Number.isFinite(upTs) && Math.abs(exTs - upTs) > 36 * 3600 * 1000) {
+                continue;
+            }
+        }
 
         const exH = parseNumericScore(existing.home?.score);
         const exA = parseNumericScore(existing.away?.score);
@@ -476,6 +522,10 @@ function patchMatchInBoards(matchUpdate, { authoritative = false } = {}) {
             existing._autoFinalized && upFinished && upH !== null && upA !== null &&
             (isAuthoritative || upH !== exH || upA !== exA)
         );
+        const authoritativeFtCorrection = Boolean(
+            isAuthoritative && upFinished && upH !== null && upA !== null &&
+            (upH !== exH || upA !== exA)
+        );
         const scoreChangedOnFinish = Boolean(
             !exFinished && upFinished && upH !== null && upA !== null && (upH !== exH || upA !== exA)
         );
@@ -483,6 +533,7 @@ function patchMatchInBoards(matchUpdate, { authoritative = false } = {}) {
             upGoals > exGoals ||
             (exH === null || exA === null) ||
             canHealAutoFinalized ||
+            authoritativeFtCorrection ||
             scoreChangedOnFinish ||
             (canReviveFromFt && upGoals >= exGoals)
         );
@@ -598,8 +649,8 @@ function extractScoreFromKeyEvents(keyEvents = []) {
         }
     }
 
-    if (bestH >= 0 && bestA >= 0) return { home: bestH, away: bestA };
-    if (countedGoals > 0) return { home: homeGoals, away: awayGoals };
+    if (bestH >= 0 && bestA >= 0) return { home: bestH, away: bestA, hasExplicitSc: true };
+    if (countedGoals > 0) return { home: homeGoals, away: awayGoals, hasExplicitSc: false };
     return null;
 }
 
@@ -672,7 +723,17 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
     }
 
     const timelineScore = extractScoreFromKeyEvents(summary.keyEvents || comp.details || []);
-    if (timelineScore) {
+    const authoritativeCandidates = candidates.filter(c => c.home !== null && c.away !== null);
+    const lsExplicitFinalScore = candidates.find(c =>
+        c.source === 'livescore' && c.home !== null && c.away !== null && c.status.completed
+    );
+    // Only consider timeline-derived score if no authoritative scoreboard score exists,
+    // OR if timeline carries explicit provider running-score arrays (`Sc`) and LiveScore FT didn't explicitly contradict it.
+    // Prevents missed penalties / stray SportScore incidents from turning an authentic 0-0 into 0-1.
+    if (timelineScore && (
+        authoritativeCandidates.length === 0 ||
+        (timelineScore.hasExplicitSc && !lsExplicitFinalScore)
+    )) {
         candidates.push({
             source: 'timeline',
             status: { state: 'unknown', completed: false, isLive: false, clock: '', detail: '' },
@@ -719,21 +780,28 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
         };
     }
 
-    // 2. Resolve authoritative score (highest non-regressing score among non-pre candidates, or timeline floor)
+    // 2. Resolve authoritative score:
+    // If LiveScore explicitly reports a completed FT score (Tr1/Tr2), trust it over stale/corrupted higher scores;
+    // otherwise take the highest non-regressing score among authoritative candidates.
     let bestH = curH;
     let bestA = curA;
-    for (const c of candidates) {
-        if (c.home === null || c.away === null) continue;
-        if (bestH === null || bestA === null) {
-            bestH = c.home;
-            bestA = c.away;
-            continue;
-        }
-        const curTot = bestH + bestA;
-        const candTot = c.home + c.away;
-        if (candTot > curTot) {
-            bestH = c.home;
-            bestA = c.away;
+    if (lsExplicitFinalScore) {
+        bestH = lsExplicitFinalScore.home;
+        bestA = lsExplicitFinalScore.away;
+    } else {
+        for (const c of candidates) {
+            if (c.home === null || c.away === null) continue;
+            if (bestH === null || bestA === null) {
+                bestH = c.home;
+                bestA = c.away;
+                continue;
+            }
+            const curTot = bestH + bestA;
+            const candTot = c.home + c.away;
+            if (candTot > curTot) {
+                bestH = c.home;
+                bestA = c.away;
+            }
         }
     }
 
@@ -744,6 +812,9 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
         if (bestStatus.completed) {
             homeComp.winner = bestH > bestA;
             awayComp.winner = bestA > bestH;
+        } else {
+            homeComp.winner = false;
+            awayComp.winner = false;
         }
     }
 

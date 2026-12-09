@@ -70,6 +70,8 @@ const SoccerMatchSchema = new mongoose.Schema({
             trim: true
         },
         uid: { type: String, default: '' },
+        livescore_id: { type: String, default: '', trim: true },
+        espn_id: { type: String, default: '', trim: true },
         modified_at: Date
     },
     league_slug: {
