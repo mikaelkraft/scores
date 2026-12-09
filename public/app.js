@@ -1055,7 +1055,8 @@
             .replace(/\bmanta\s+f\.?c\.?\b/g, 'manta')
             .replace(/\bcd\s+sabadell\b/g, 'sabadell')
             .replace(/\breal\s+sociedad\s+(b|ii)\b/g, 'realsociedadb')
-            .replace(/\b(rc\s+)?celta(\s+vigo)?(\s+b|\s+fortuna)?\b/gi, 'celtab')
+            .replace(/\b(rc\s+)?celta(\s+vigo)?(\s+b|\s+fortuna)\b/gi, 'celtab')
+            .replace(/\b(rc\s+)?celta(\s+de)?\s+vigo\b/gi, 'celtavigo')
             .replace(/\b(cd\s+)?(ut\s+cajamarca|utc|u\.t\.c\.|univ(\.|ersidad)?\s+tecnica\s+de\s+cajamarca)\b/gi, 'utc')
             .replace(/\b(adt|asoc(\.|iacion)?\s+deportiva\s+tarma)\b/gi, 'adt')
             .replace(/\blos\s+chankas(\s+cyc)?\b/gi, 'loschankas')
@@ -1116,22 +1117,44 @@
         return s;
     }
 
+    function isGenericClientSlug(slug) {
+        const s = String(slug || '').trim().toLowerCase();
+        return !s || s === 'unk' || s === 'other' || s === 'w.other' || s === 'international' || s === 'all' || s === 'unknown' || s.endsWith('.lower');
+    }
+
+    function areClientSlugsCompatibleForDedup(slugA, slugB) {
+        const a = String(slugA || '').trim().toLowerCase();
+        const b = String(slugB || '').trim().toLowerCase();
+        if (!a || !b || a === b) return true;
+        if (isGenericClientSlug(a) || isGenericClientSlug(b)) return true;
+        return false;
+    }
+
     function signatureFuzzyMatch(sigA, sigB) {
-        // sig form: home_vs_away_date[_w][_youth]
+        // sig form: home_vs_away[_w][_youth]_date_league
         if (!sigA || !sigB || sigA === sigB) return sigA === sigB;
         const parse = (sig) => {
-            const parts = String(sig).split('_');
-            // last token may be date or youth; find _vs_
-            const m = String(sig).match(/^(.+)_vs_(.+?)_(\d{4}-\d{2}-\d{2}|\d{8}|live)(.*)$/);
-            if (m) return { h: m[1], a: m[2], d: m[3], rest: m[4] || '' };
-            return null;
+            const m = String(sig).match(/^(.+?)_vs_(.+?)_(\d{4}-\d{2}-\d{2}|\d{8}|live)(?:_(.*))?$/);
+            if (!m) return null;
+            let h = m[1];
+            let a = m[2];
+            const d = m[3];
+            const league = (m[4] || '').toLowerCase();
+            let isYouth = false;
+            let isWomen = false;
+            if (a.endsWith('_youth')) { isYouth = true; a = a.slice(0, -6); }
+            if (a.endsWith('_w')) { isWomen = true; a = a.slice(0, -2); }
+            if (league.includes('.w.') || league.startsWith('w.') || league.endsWith('.w')) isWomen = true;
+            if (/\b(youth|u23|u21|u20|u19|u18|u17|primavera)\b/.test(league)) isYouth = true;
+            return { h, a, d, league, isWomen, isYouth };
         };
         const A = parse(sigA);
         const B = parse(sigB);
         if (!A || !B) return false;
         if (A.d !== B.d) return false;
-        if (A.rest.includes('youth') !== B.rest.includes('youth')) return false;
-        if (A.rest.includes('_w') !== B.rest.includes('_w')) return false;
+        if (A.isYouth !== B.isYouth) return false;
+        if (A.isWomen !== B.isWomen) return false;
+        if (!areClientSlugsCompatibleForDedup(A.league, B.league)) return false;
         // teams match either orientation
         const sameWay = teamNamesFuzzyEqual(A.h, B.h) && teamNamesFuzzyEqual(A.a, B.a);
         const swapWay = teamNamesFuzzyEqual(A.h, B.a) && teamNamesFuzzyEqual(A.a, B.h);
@@ -1161,17 +1184,25 @@
 
     function getEventMatchTierClient(ev) {
         const { home, away } = competitorsFromEvent(ev);
-        const hName = home.team?.displayName || home.team?.name || ev.home?.name || '';
-        const aName = away.team?.displayName || away.team?.name || ev.away?.name || '';
-        const slug = ev.league?.slug || ev.league_slug || '';
-        const leagueName = ev.league?.name || ev.note || '';
+        const hName = String(home.team?.displayName || home.team?.name || ev.home?.name || '').trim();
+        const aName = String(away.team?.displayName || away.team?.name || ev.away?.name || '').trim();
+        const slug = String(ev.league?.slug || ev.league_slug || '').toLowerCase();
+        const leagueName = String(ev.league?.name || ev.note || '');
         const s = `${hName} ${aName} ${slug} ${leagueName}`.toLowerCase();
 
-        const isWomen = /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|w|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
+        const isTeamWomen = (name) => /\(w\)|\bw\b$/i.test(name) || /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc)\b/i.test(name);
+        const isWomen = isTeamWomen(hName) || isTeamWomen(aName) ||
+                        /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
                         s.includes('liga f') || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
                         s.includes('wchampions') || s.includes('weuro') || s.includes('wwc') || s.includes('arkema') ||
                         s.includes('.w.') || s.startsWith('w.') || s.endsWith('.w');
-        const isYouth = /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development)\b/i.test(s) ||
+        const isTeamReserveOrYouth = (name) =>
+            /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development|academy|castilla|atl[eè]tic|fortuna|promesas|fabril|vetusta|filial|next\s+gen|futuro|b\s+team)\b/i.test(name) ||
+            /^jong\s+/i.test(name) ||
+            /\s+(?:ii|b|2)$/i.test(name) ||
+            /\((?:b|ii|res)\)/i.test(name);
+        const isYouth = isTeamReserveOrYouth(hName) || isTeamReserveOrYouth(aName) ||
+                        /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development)\b/i.test(s) ||
                         s.includes('youth') || s.includes('u21') || s.includes('u23') || s.includes('u20') || s.includes('u19') || s.includes('u18') || s.includes('u17') || s.includes('primavera');
         return `${isWomen ? 'w' : 'm'}_${isYouth ? 'y' : 's'}`;
     }
@@ -1378,10 +1409,14 @@
             const mHName = cleanTeamNameForDedup(mH.team?.displayName || mH.team?.name || m.home?.name || '');
             const mAName = cleanTeamNameForDedup(mA.team?.displayName || mA.team?.name || m.away?.name || '');
             const mTime = m.date ? new Date(m.date).getTime() : 0;
+            const mSlug = String(m.league?.slug || m.league_slug || '').toLowerCase().trim();
+            const pairKeyScoped = (pairBase && !isGenericClientSlug(mSlug)) ? `${pairBase}__${mSlug}` : pairBase;
 
-            // 1. Check pairBase collapse (O(1) exact + bucketed fuzzy lookup — zero main-thread freeze)
+            // 1. Check pairBase collapse (O(1) exact + bucketed fuzzy lookup — zero main-thread freeze, league- & tier-safe)
             let matchedPairKey = null;
-            if (pairBase && pairMap.has(pairBase)) {
+            if (pairKeyScoped && pairMap.has(pairKeyScoped)) {
+                matchedPairKey = pairKeyScoped;
+            } else if (pairBase && pairMap.has(pairBase) && areClientSlugsCompatibleForDedup(mSlug, pairMap.get(pairBase)?.slug)) {
                 matchedPairKey = pairBase;
             } else if (pairBase) {
                 const candidateKeys = new Set();
@@ -1393,6 +1428,7 @@
                 for (const pKey of candidateKeys) {
                     const pEntry = pairMap.get(pKey);
                     if (!pEntry) continue;
+                    if (!areClientSlugsCompatibleForDedup(mSlug, pEntry.slug)) continue;
                     if (signatureFuzzyMatch(sig, pEntry.sig)) {
                         matchedPairKey = pKey;
                         break;
@@ -1422,15 +1458,17 @@
                     const secondary = score > existing.score ? exItem : m;
                     const merged = mergeMatches(winner, secondary);
                     const newScore = Math.max(existing.score, score);
-                    pairMap.set(matchedPairKey, { ...existing, item: merged, score: newScore });
+                    const mergedSlug = String(merged.league?.slug || merged.league_slug || existing.slug || mSlug || '').toLowerCase().trim();
+                    pairMap.set(matchedPairKey, { ...existing, item: merged, score: newScore, slug: mergedSlug });
                     seenMap.set(existing.sig, { item: merged, score: newScore });
                     continue;
                 }
             }
 
-            if (pairBase && !pairMap.has(pairBase)) {
-                pairMap.set(pairBase, { item: m, score, sig, tier: mTier, hName: mHName, aName: mAName, time: mTime });
-                addToBuckets(pairBase, mHName, mAName);
+            const pairMeta = { item: m, score, sig, tier: mTier, hName: mHName, aName: mAName, time: mTime, slug: mSlug };
+            if (pairKeyScoped && !pairMap.has(pairKeyScoped)) {
+                pairMap.set(pairKeyScoped, pairMeta);
+                addToBuckets(pairKeyScoped, mHName, mAName);
             }
 
             // 2. Signature match
@@ -1454,12 +1492,11 @@
                     const merged = mergeMatches(winner, secondary);
                     const newScore = Math.max(existing.score, score);
                     seenMap.set(matchedSig, { item: merged, score: newScore });
-                    if (pairBase) pairMap.set(pairBase, { item: merged, score: newScore, sig: matchedSig });
+                    if (pairKeyScoped) pairMap.set(pairKeyScoped, { ...pairMeta, item: merged, score: newScore, sig: matchedSig });
                     continue;
                 }
-                const entry = { item: m, score, sig };
-                seenMap.set(sig, entry);
-                if (pairBase) pairMap.set(pairBase, entry);
+                seenMap.set(sig, { item: m, score, sig });
+                if (pairKeyScoped) pairMap.set(pairKeyScoped, pairMeta);
             } else {
                 const existing = seenMap.get(sig);
                 const winner = score > existing.score ? m : existing.item;
@@ -1467,7 +1504,7 @@
                 const merged = mergeMatches(winner, secondary);
                 const newScore = Math.max(existing.score, score);
                 seenMap.set(sig, { item: merged, score: newScore });
-                if (pairBase) pairMap.set(pairBase, { item: merged, score: newScore, sig });
+                if (pairKeyScoped) pairMap.set(pairKeyScoped, { ...pairMeta, item: merged, score: newScore, sig });
             }
         }
         return Array.from(seenMap.values()).map(v => v.item);
@@ -5466,7 +5503,7 @@
                     <div id="h2h-extra-meetings" style="display:none;">
                         ${remaining.map(renderH2hItem).join('')}
                     </div>
-                    <button type="button" id="btn-toggle-h2h-all" onclick="(function(btn){var x=document.getElementById('h2h-extra-meetings');if(!x)return;var open=x.style.display!=='none';x.style.display=open?'none':'block';btn.textContent=open?'Show all ${uniqueMeetings.length} lifetime encounters (${remaining.length} more) ↓':'Show recent 5 only ↑';})(this)" style="display:block; width:100%; text-align:center; padding:9px 14px; background:var(--bg-surface-elevated); border:1px solid var(--border-subtle); border-radius:8px; font-size:12px; font-weight:600; color:var(--color-primary); cursor:pointer; margin-top:6px; transition:all 0.2s ease;">
+                    <button type="button" id="btn-toggle-h2h-all" onclick="(function(btn){var x=document.getElementById('h2h-extra-meetings');if(!x)return;var open=x.style.display!=='none';x.style.display=open?'none':'block';btn.textContent=open?'Show all ${uniqueMeetings.length} lifetime encounters (${remaining.length} more) ↓':'Show recent ${h2hShow} only ↑';})(this)" style="display:block; width:100%; text-align:center; padding:9px 14px; background:var(--bg-surface-elevated); border:1px solid var(--border-subtle); border-radius:8px; font-size:12px; font-weight:600; color:var(--color-primary); cursor:pointer; margin-top:6px; transition:all 0.2s ease;">
                         Show all ${uniqueMeetings.length} lifetime encounters (${remaining.length} more) ↓
                     </button>
                 `;
@@ -5716,13 +5753,17 @@
                     </div>
                 </section>
 
-                <div class="drawer-tabs">
-                    <button class="drawer-tab ${activeTab === 'timeline' ? 'active' : ''}" data-drawer-tab="timeline" type="button">Timeline &amp; Events</button>
-                    <button class="drawer-tab ${activeTab === 'stats' ? 'active' : ''}" data-drawer-tab="stats" type="button">Match Stats</button>
-                    <button class="drawer-tab ${activeTab === 'h2h' ? 'active' : ''}" data-drawer-tab="h2h" type="button">Head-to-Head</button>
-                    <button class="drawer-tab ${activeTab === 'lineups' ? 'active' : ''}" data-drawer-tab="lineups" type="button">Lineups &amp; Rosters</button>
-                    <button class="drawer-tab ${activeTab === 'info' ? 'active' : ''}" data-drawer-tab="info" type="button">Match Info</button>
-                    <button class="drawer-tab ${activeTab === 'predictions' ? 'active' : ''}" data-drawer-tab="predictions" type="button" style="color:var(--color-primary); font-weight:700;">🔮 AI Predictions</button>
+                <div class="drawer-tabs-wrap">
+                    <button class="drawer-tabs-nav prev" type="button" data-tabs-dir="-1" aria-label="Scroll tabs left" title="Scroll left">‹</button>
+                    <div class="drawer-tabs" role="tablist">
+                        <button class="drawer-tab ${activeTab === 'timeline' ? 'active' : ''}" data-drawer-tab="timeline" type="button" role="tab" aria-selected="${activeTab === 'timeline' ? 'true' : 'false'}">Timeline &amp; Events</button>
+                        <button class="drawer-tab ${activeTab === 'stats' ? 'active' : ''}" data-drawer-tab="stats" type="button" role="tab" aria-selected="${activeTab === 'stats' ? 'true' : 'false'}">Match Stats</button>
+                        <button class="drawer-tab ${activeTab === 'h2h' ? 'active' : ''}" data-drawer-tab="h2h" type="button" role="tab" aria-selected="${activeTab === 'h2h' ? 'true' : 'false'}">Head-to-Head</button>
+                        <button class="drawer-tab ${activeTab === 'lineups' ? 'active' : ''}" data-drawer-tab="lineups" type="button" role="tab" aria-selected="${activeTab === 'lineups' ? 'true' : 'false'}">Lineups &amp; Rosters</button>
+                        <button class="drawer-tab ${activeTab === 'info' ? 'active' : ''}" data-drawer-tab="info" type="button" role="tab" aria-selected="${activeTab === 'info' ? 'true' : 'false'}">Match Info</button>
+                        <button class="drawer-tab ${activeTab === 'predictions' ? 'active' : ''}" data-drawer-tab="predictions" type="button" role="tab" aria-selected="${activeTab === 'predictions' ? 'true' : 'false'}" style="color:var(--color-primary); font-weight:700;">🔮 AI Predictions</button>
+                    </div>
+                    <button class="drawer-tabs-nav next" type="button" data-tabs-dir="1" aria-label="Scroll tabs right" title="Scroll right">›</button>
                 </div>
 
                 <div id="drawer-tab-timeline" class="drawer-tab-content" ${activeTab === 'timeline' ? '' : 'hidden'}>
@@ -5749,12 +5790,69 @@
 
                 <div id="drawer-tab-stats" class="drawer-tab-content" ${activeTab === 'stats' ? '' : 'hidden'}>
                     ${(!hasStats || isPreMatch) ? `
-                        <div style="text-align:center; padding:36px 18px; background:var(--bg-canvas); border:1px solid var(--border-subtle); border-radius:10px;">
-                            <span class="empty-icon" style="font-size:36px; display:block; margin-bottom:12px;">${isPreMatch ? '⏳' : '📊'}</span>
-                            <h4 style="margin:0 0 8px; font-size:15px; font-weight:700; color:var(--text-main);">${isPreMatch ? 'Match Has Not Started' : 'Match Statistics Pending'}</h4>
-                            <p style="margin:0 0 8px; font-size:13px; color:var(--text-muted);">${isPreMatch ? `Kickoff scheduled for <strong>${formatTime(competition.date)}</strong> (${formatDate(competition.date, { year: false })}).` : 'Official match statistics (possession %, shots, corners, cards) have not been recorded yet.'}</p>
-                            <small style="color:var(--text-muted); display:block; max-width:420px; margin:0 auto; line-height:1.5;">${isPreMatch ? 'Live in-play figures activate once the match kicks off.' : 'Live telemetry displays once official match statistics are reported.'}</small>
+                        <div style="text-align:center; padding:22px 16px; background:var(--bg-canvas); border:1px solid var(--border-subtle); border-radius:10px; margin-bottom:14px;">
+                            <span class="empty-icon" style="font-size:28px; display:block; margin-bottom:8px;">${isPreMatch ? '⏳' : '📊'}</span>
+                            <h4 style="margin:0 0 6px; font-size:14px; font-weight:700; color:var(--text-main);">${isPreMatch ? 'Match Has Not Started' : 'Live In-Play Boxscore Unavailable'}</h4>
+                            <p style="margin:0; font-size:12.5px; color:var(--text-muted);">${isPreMatch ? `Kickoff scheduled for <strong>${formatTime(competition.date)}</strong> (${formatDate(competition.date, { year: false })}).` : 'Granular in-play stats (possession %, shots, corners) were not broadcast by the upstream feed for this match.'}</p>
                         </div>
+                        ${(homePredAnalytics?.matchesAnalyzed > 0 || awayPredAnalytics?.matchesAnalyzed > 0 || homeStanding || awayStanding) ? `
+                        <div style="background:var(--bg-canvas); border:1px solid var(--border-subtle); border-radius:10px; padding:14px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px;">
+                                <strong style="font-size:13px; color:var(--text-main);">📈 Season &amp; Form Statistical Profile</strong>
+                                <span style="font-size:10.5px; color:var(--text-muted);">${escapeHtml(home.team?.abbreviation || 'HOME')} vs ${escapeHtml(away.team?.abbreviation || 'AWAY')}</span>
+                            </div>
+                            <div style="display:grid; grid-template-columns:1fr auto 1fr; gap:8px 10px; align-items:center; font-size:12.5px;">
+                                ${(homeStanding || awayStanding) ? `
+                                    <strong style="color:#10b981; text-align:left;">${homeStanding ? `#${homeStanding.rank} (${homeStanding.points ?? '—'} pts)` : '—'}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Table Rank</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${awayStanding ? `#${awayStanding.rank} (${awayStanding.points ?? '—'} pts)` : '—'}</strong>
+                                ` : ''}
+                                ${(homeStanding?.wins != null || awayStanding?.wins != null) ? `
+                                    <strong style="color:#10b981; text-align:left;">${homeStanding?.wins != null ? `${homeStanding.wins}W-${homeStanding.draws ?? 0}D-${homeStanding.losses ?? 0}L` : '—'}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Season Record</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${awayStanding?.wins != null ? `${awayStanding.wins}W-${awayStanding.draws ?? 0}D-${awayStanding.losses ?? 0}L` : '—'}</strong>
+                                ` : ''}
+                                ${(homeStanding?.goalsFor != null || awayStanding?.goalsFor != null) ? `
+                                    <strong style="color:#10b981; text-align:left;">${homeStanding?.goalsFor != null ? `${homeStanding.goalsFor}:${homeStanding.goalsAgainst ?? 0}` : '—'}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Season GF : GA</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${awayStanding?.goalsFor != null ? `${awayStanding.goalsFor}:${awayStanding.goalsAgainst ?? 0}` : '—'}</strong>
+                                ` : ''}
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.pointsPerGame != null ? homePredAnalytics.pointsPerGame : (homeStanding?.ppg ?? '—')}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Points / Game</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.pointsPerGame != null ? awayPredAnalytics.pointsPerGame : (awayStanding?.ppg ?? '—')}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.goalsScoredAvg != null ? `${homePredAnalytics.goalsScoredAvg} / ${homePredAnalytics.goalsConcededAvg ?? '—'}` : (homeStanding?.gfAvg != null ? `${homeStanding.gfAvg} / ${homeStanding.gaAvg ?? '—'}` : '—')}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Goals For / Against</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.goalsScoredAvg != null ? `${awayPredAnalytics.goalsScoredAvg} / ${awayPredAnalytics.goalsConcededAvg ?? '—'}` : (awayStanding?.gfAvg != null ? `${awayStanding.gfAvg} / ${awayStanding.gaAvg ?? '—'}` : '—')}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.bttsRate != null ? homePredAnalytics.bttsRate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">BTTS Rate</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.bttsRate != null ? awayPredAnalytics.bttsRate + '%' : '—'}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.over15Rate != null ? homePredAnalytics.over15Rate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Over 1.5 Rate</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.over15Rate != null ? awayPredAnalytics.over15Rate + '%' : '—'}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.over25Rate != null ? homePredAnalytics.over25Rate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Over 2.5 Rate</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.over25Rate != null ? awayPredAnalytics.over25Rate + '%' : '—'}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.cleanSheetRate != null ? homePredAnalytics.cleanSheetRate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Clean Sheet %</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.cleanSheetRate != null ? awayPredAnalytics.cleanSheetRate + '%' : '—'}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.failedToScoreRate != null ? homePredAnalytics.failedToScoreRate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Failed to Score %</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.failedToScoreRate != null ? awayPredAnalytics.failedToScoreRate + '%' : '—'}</strong>
+
+                                ${(homePredAnalytics?.homeVenueSplit?.matches > 0 || awayPredAnalytics?.awayVenueSplit?.matches > 0) ? `
+                                    <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.homeVenueSplit?.matches > 0 ? `${homePredAnalytics.homeVenueSplit.wins}W-${homePredAnalytics.homeVenueSplit.draws}D-${homePredAnalytics.homeVenueSplit.losses}L` : '—'}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Home / Away Split</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.awayVenueSplit?.matches > 0 ? `${awayPredAnalytics.awayVenueSplit.wins}W-${awayPredAnalytics.awayVenueSplit.draws}D-${awayPredAnalytics.awayVenueSplit.losses}L` : '—'}</strong>
+                                ` : ''}
+                            </div>
+                        </div>
+                        ` : ''}
                     ` : `
                         <!-- Attacking Momentum & Pressure Gauge -->
                         <div class="momentum-gauge-card" style="${hasRealStats ? '' : 'display:none;'}">
@@ -5894,8 +5992,8 @@
 
                         <!-- Recent Encounters (Head-to-Head) -->
                         <h5 style="margin:20px 0 10px; font-size:13px; color:var(--text-main); display:flex; justify-content:space-between; align-items:center;">
-                            <span>Recent Encounters (Last ${Math.min(5, recentH2h.length)} Head-to-Head)</span>
-                            <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">Showing ${Math.min(5, recentH2h.length)} of ${totalLifetimeMeetings} recorded encounters</span>
+                            <span>Recent Encounters (Last ${Math.min(12, recentH2h.length)} Head-to-Head)</span>
+                            <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">Showing ${Math.min(12, recentH2h.length)} of ${totalLifetimeMeetings} recorded encounters</span>
                         </h5>
                         <div style="margin-bottom:24px;">${h2hMeetingsRows}</div>
 
@@ -6034,6 +6132,12 @@
                                             <div style="font-size:10px; color:var(--text-muted); margin-top:4px; text-transform:uppercase; letter-spacing:0.04em;">GD</div>
                                         </div>
                                     </div>
+                                    ${(homeStanding.wins != null || homeStanding.goalsFor != null) ? `
+                                        <div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border-subtle); display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);">
+                                            <span>${homeStanding.wins != null ? `${homeStanding.wins}W-${homeStanding.draws ?? 0}D-${homeStanding.losses ?? 0}L` : ''}</span>
+                                            <span>${homeStanding.goalsFor != null ? `GF ${homeStanding.goalsFor} : GA ${homeStanding.goalsAgainst ?? 0}` : ''}</span>
+                                        </div>
+                                    ` : ''}
                                 </div>
                             ` : ''}
                             ${awayStanding ? `
@@ -6057,6 +6161,12 @@
                                             <div style="font-size:10px; color:var(--text-muted); margin-top:4px; text-transform:uppercase; letter-spacing:0.04em;">GD</div>
                                         </div>
                                     </div>
+                                    ${(awayStanding.wins != null || awayStanding.goalsFor != null) ? `
+                                        <div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border-subtle); display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);">
+                                            <span>${awayStanding.wins != null ? `${awayStanding.wins}W-${awayStanding.draws ?? 0}D-${awayStanding.losses ?? 0}L` : ''}</span>
+                                            <span>${awayStanding.goalsFor != null ? `GF ${awayStanding.goalsFor} : GA ${awayStanding.goalsAgainst ?? 0}` : ''}</span>
+                                        </div>
+                                    ` : ''}
                                 </div>
                             ` : ''}
                         </div>
@@ -6115,7 +6225,12 @@
                             <div style="background:var(--bg-canvas); padding:10px 14px; border-radius:6px; border:1px solid var(--border-subtle);">
                                 <span style="color:var(--text-muted); display:block; font-size:11px; margin-bottom:2px;">Total Match Goals</span>
                                 <strong style="font-size:15px; color:var(--text-main);">${(predHints.over25Probability ?? 52) >= 50 ? 'Over 2.5 Goals' : 'Under 2.5 Goals'}</strong>
-                                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Over: ${predHints.over25Probability ?? 52}% &bull; Exp: ${predHints.expectedGoals ?? 2.5}</div>
+                                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">O1.5: ${predHints.over15Probability ?? '—'}% &bull; O2.5: ${predHints.over25Probability ?? 52}% &bull; O3.5: ${predHints.over35Probability ?? '—'}%</div>
+                            </div>
+                            <div style="background:var(--bg-canvas); padding:10px 14px; border-radius:6px; border:1px solid var(--border-subtle);">
+                                <span style="color:var(--text-muted); display:block; font-size:11px; margin-bottom:2px;">Predicted Score &amp; xG</span>
+                                <strong style="font-size:15px; color:var(--color-primary);">${escapeHtml(predHints.predictedScore || '—')}</strong>
+                                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">xG: ${predHints.homeExpectedGoals ?? '—'} vs ${predHints.awayExpectedGoals ?? '—'} (Tot: ${predHints.expectedGoals ?? 2.5})</div>
                             </div>
                             <div style="background:var(--bg-canvas); padding:10px 14px; border-radius:6px; border:1px solid var(--border-subtle);">
                                 <span style="color:var(--text-muted); display:block; font-size:11px; margin-bottom:2px;">Both Teams To Score (BTTS)</span>
@@ -6125,7 +6240,7 @@
                             <div style="background:var(--bg-canvas); padding:10px 14px; border-radius:6px; border:1px solid var(--border-subtle);">
                                 <span style="color:var(--text-muted); display:block; font-size:11px; margin-bottom:2px;">First Team to Score</span>
                                 <strong style="font-size:15px; color:var(--text-main);">${escapeHtml(predHints.firstTeamToScore || 'Balanced Odds')}</strong>
-                                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Based on early opening tempo</div>
+                                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Based on opening tempo &amp; xG</div>
                             </div>
                         </div>
 
@@ -6146,6 +6261,10 @@
                                 <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">BTTS Rate</span>
                                 <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.matchesAnalyzed > 0 && awayPredAnalytics.bttsRate != null ? awayPredAnalytics.bttsRate + '%' : '—'}</strong>
 
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.matchesAnalyzed > 0 && homePredAnalytics.over15Rate != null ? homePredAnalytics.over15Rate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Over 1.5 Rate</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.matchesAnalyzed > 0 && awayPredAnalytics.over15Rate != null ? awayPredAnalytics.over15Rate + '%' : '—'}</strong>
+
                                 <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.matchesAnalyzed > 0 && homePredAnalytics.over25Rate != null ? homePredAnalytics.over25Rate + '%' : '—'}</strong>
                                 <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Over 2.5 Rate</span>
                                 <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.matchesAnalyzed > 0 && awayPredAnalytics.over25Rate != null ? awayPredAnalytics.over25Rate + '%' : '—'}</strong>
@@ -6153,6 +6272,22 @@
                                 <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.matchesAnalyzed > 0 && homePredAnalytics.cleanSheetRate != null ? homePredAnalytics.cleanSheetRate + '%' : '—'}</strong>
                                 <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Clean Sheet %</span>
                                 <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.matchesAnalyzed > 0 && awayPredAnalytics.cleanSheetRate != null ? awayPredAnalytics.cleanSheetRate + '%' : '—'}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.matchesAnalyzed > 0 && homePredAnalytics.failedToScoreRate != null ? homePredAnalytics.failedToScoreRate + '%' : '—'}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Failed to Score %</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.matchesAnalyzed > 0 && awayPredAnalytics.failedToScoreRate != null ? awayPredAnalytics.failedToScoreRate + '%' : '—'}</strong>
+
+                                ${(homePredAnalytics?.recentStreak || awayPredAnalytics?.recentStreak) ? `
+                                    <strong style="color:#10b981; text-align:left;">${escapeHtml(homePredAnalytics?.recentStreak || '—')}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Current Streak</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${escapeHtml(awayPredAnalytics?.recentStreak || '—')}</strong>
+                                ` : ''}
+
+                                ${(homePredAnalytics?.homeVenueSplit?.matches > 0 || awayPredAnalytics?.awayVenueSplit?.matches > 0) ? `
+                                    <strong style="color:#10b981; text-align:left;">${homePredAnalytics?.homeVenueSplit?.matches > 0 ? `${homePredAnalytics.homeVenueSplit.wins}W-${homePredAnalytics.homeVenueSplit.draws}D-${homePredAnalytics.homeVenueSplit.losses}L` : '—'}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Home / Away Split</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.awayVenueSplit?.matches > 0 ? `${awayPredAnalytics.awayVenueSplit.wins}W-${awayPredAnalytics.awayVenueSplit.draws}D-${awayPredAnalytics.awayVenueSplit.losses}L` : '—'}</strong>
+                                ` : ''}
                             </div>
                         </div>
                         ` : ''}
@@ -6173,10 +6308,21 @@
             elements['dialog-content'].innerHTML = nextDialogHtml;
             elements['dialog-content'].dataset.lastHtmlLen = String(nextDialogHtml.length);
 
-            // Single delegated click listener on dialog-content so tab clicks never glitch or duplicate
+            // Single delegated click & desktop wheel listener on dialog-content so tab clicks & horizontal scroll work seamlessly on Desktop + Mobile
             if (!elements['dialog-content'].dataset.tabsDelegated) {
                 elements['dialog-content'].dataset.tabsDelegated = '1';
                 elements['dialog-content'].addEventListener('click', (e) => {
+                    const navBtn = e.target.closest('.drawer-tabs-nav');
+                    if (navBtn && elements['dialog-content'].contains(navBtn)) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const tabsEl = elements['dialog-content'].querySelector('.drawer-tabs');
+                        const dir = Number(navBtn.dataset.tabsDir || 1);
+                        if (tabsEl) {
+                            tabsEl.scrollBy({ left: dir * 180, behavior: 'smooth' });
+                        }
+                        return;
+                    }
                     const tabBtn = e.target.closest('.drawer-tab');
                     if (!tabBtn || !elements['dialog-content'].contains(tabBtn)) return;
                     e.preventDefault();
@@ -6184,17 +6330,48 @@
                     const target = tabBtn.dataset.drawerTab;
                     if (!target) return;
                     state.drawerActiveTab = target;
-                    elements['dialog-content'].querySelectorAll('.drawer-tab').forEach(b => b.classList.toggle('active', b === tabBtn));
+                    elements['dialog-content'].querySelectorAll('.drawer-tab').forEach(b => {
+                        const isAct = b === tabBtn;
+                        b.classList.toggle('active', isAct);
+                        b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+                    });
                     elements['dialog-content'].querySelectorAll('.drawer-tab-content').forEach(c => {
                         c.hidden = c.id !== `drawer-tab-${target}`;
                     });
+                    if (typeof tabBtn.scrollIntoView === 'function') {
+                        tabBtn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+                    }
                 });
+                // Desktop mouse-wheel vertical-to-horizontal scroll over the tab bar
+                elements['dialog-content'].addEventListener('wheel', (e) => {
+                    const tabsEl = e.target.closest('.drawer-tabs');
+                    if (!tabsEl || !elements['dialog-content'].contains(tabsEl)) return;
+                    if (tabsEl.scrollWidth <= tabsEl.clientWidth + 1) return;
+                    const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+                    if (delta !== 0) {
+                        e.preventDefault();
+                        tabsEl.scrollLeft += delta;
+                    }
+                }, { passive: false });
             }
 
-            // Restore horizontal tabs scroll position so drawer doesn't jerk back to start during live refresh
+            // Restore horizontal tabs scroll position & wire desktop nav button states
             const newTabs = elements['dialog-content'].querySelector('.drawer-tabs');
-            if (newTabs && prevTabsScrollLeft > 0) {
-                newTabs.scrollLeft = prevTabsScrollLeft;
+            if (newTabs) {
+                if (prevTabsScrollLeft > 0) {
+                    newTabs.scrollLeft = prevTabsScrollLeft;
+                }
+                const syncTabNavButtons = () => {
+                    const wrap = newTabs.closest('.drawer-tabs-wrap');
+                    if (!wrap) return;
+                    const prevBtn = wrap.querySelector('.drawer-tabs-nav.prev');
+                    const nextBtn = wrap.querySelector('.drawer-tabs-nav.next');
+                    const maxScroll = Math.max(0, newTabs.scrollWidth - newTabs.clientWidth);
+                    if (prevBtn) prevBtn.disabled = newTabs.scrollLeft <= 2;
+                    if (nextBtn) nextBtn.disabled = newTabs.scrollLeft >= maxScroll - 2;
+                };
+                newTabs.addEventListener('scroll', syncTabNavButtons, { passive: true });
+                requestAnimationFrame(syncTabNavButtons);
             }
 
             if (silent && prevScrollTop > 0) {

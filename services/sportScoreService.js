@@ -238,6 +238,7 @@ const TEAM_SLUG_ALIASES = {
     'st-etienne': ['as-saint-etienne', 'saint-etienne'],
     'saint-etienne': ['as-saint-etienne', 'saint-etienne'],
     'atletico': ['atletico-madrid'],
+    'atletico-de-madrid': ['atletico-madrid'],
     'atl-madrid': ['atletico-madrid'],
     'athletic': ['athletic-bilbao', 'athletic-club'],
     'athletic-club': ['athletic-bilbao', 'athletic-club'],
@@ -277,7 +278,44 @@ const TEAM_SLUG_ALIASES = {
     'az': ['az-alkmaar'],
     'twente': ['fc-twente'],
     'utrecht': ['fc-utrecht'],
-    'sparta-rotterdam': ['sparta-rotterdam']
+    'sparta-rotterdam': ['sparta-rotterdam'],
+    // Nigeria Premier Football League (NPFL) & African clubs
+    'enyimba': ['enyimba-fc', 'enyimba', 'enyimba-international'],
+    'enyimba-fc': ['enyimba-fc', 'enyimba'],
+    'enyimba-international': ['enyimba-fc', 'enyimba', 'enyimba-international'],
+    'rivers-united': ['rivers-united-fc', 'rivers-united'],
+    'rivers-utd': ['rivers-united-fc', 'rivers-united'],
+    'remo-stars': ['remo-stars-fc', 'remo-stars'],
+    'shooting-stars': ['shooting-stars-sc', 'shooting-stars', '3sc-shooting-stars'],
+    '3sc': ['shooting-stars-sc', 'shooting-stars'],
+    'enugu-rangers': ['enugu-rangers', 'rangers-international', 'rangers-international-fc'],
+    'rangers-international': ['rangers-international', 'enugu-rangers', 'rangers-international-fc'],
+    'rangers-intl': ['rangers-international', 'enugu-rangers'],
+    'kano-pillars': ['kano-pillars-fc', 'kano-pillars'],
+    'plateau-united': ['plateau-united-fc', 'plateau-united'],
+    'plateau-utd': ['plateau-united-fc', 'plateau-united'],
+    'kwara-united': ['kwara-united-fc', 'kwara-united'],
+    'kwara-utd': ['kwara-united-fc', 'kwara-united'],
+    'bendel-insurance': ['bendel-insurance-fc', 'bendel-insurance'],
+    'abia-warriors': ['abia-warriors-fc', 'abia-warriors'],
+    'el-kanemi-warriors': ['el-kanemi-warriors-fc', 'el-kanemi-warriors'],
+    'lobi-stars': ['lobi-stars-fc', 'lobi-stars'],
+    'heartland': ['heartland-fc', 'heartland-owerri', 'heartland'],
+    'sunshine-stars': ['sunshine-stars-fc', 'sunshine-stars'],
+    'katsina-united': ['katsina-united-fc', 'katsina-united'],
+    'katsina-utd': ['katsina-united-fc', 'katsina-united'],
+    'bayelsa-united': ['bayelsa-united-fc', 'bayelsa-united'],
+    'bayelsa-utd': ['bayelsa-united-fc', 'bayelsa-united'],
+    'akwa-united': ['akwa-united-fc', 'akwa-united'],
+    'akwa-utd': ['akwa-united-fc', 'akwa-united'],
+    'nasarawa-united': ['nasarawa-united-fc', 'nasarawa-united'],
+    'nasarawa-utd': ['nasarawa-united-fc', 'nasarawa-united'],
+    'niger-tornadoes': ['niger-tornadoes-fc', 'niger-tornadoes'],
+    'ikorodu-city': ['ikorodu-city-fc', 'ikorodu-city'],
+    'warri-wolves': ['warri-wolves-fc', 'warri-wolves'],
+    'wikki-tourists': ['wikki-tourists-fc', 'wikki-tourists'],
+    'barau': ['barau-fc', 'barau'],
+    'kun-khalifat': ['kun-khalifat-fc', 'kun-khalifat']
 };
 
 const matchDetailCache = new Map();
@@ -334,10 +372,51 @@ async function resolveVerifiedSportScoreSlug(teamName) {
 }
 
 /**
- * Fetch SportScore match detail (incidents, confirmed lineups, stats, logos) by team names or explicit slug.
+ * Validate that a SportScore match payload matches the expected kickoff date (within ±36h)
+ * and does not belong to an earlier/reverse meeting between the same two clubs.
  */
-async function fetchSportScoreMatchDetail({ homeName, awayName, slug } = {}) {
-    const cacheKey = slug || [normalizeKey(homeName), normalizeKey(awayName)].sort().join('::');
+function isSportScoreMatchDateCompatible(ssMatch, matchDate, maxDiffHours = 36) {
+    if (!ssMatch) return false;
+    if (!matchDate) return true;
+    const expectedTs = matchDate instanceof Date ? matchDate.getTime() : Date.parse(String(matchDate));
+    if (!Number.isFinite(expectedTs)) return true;
+    const rawTime = ssMatch.time || ssMatch.start_time || ssMatch.date || ssMatch.kickoff;
+    if (!rawTime) return true;
+    const ssTs = typeof rawTime === 'number'
+        ? (rawTime < 1e12 ? rawTime * 1000 : rawTime)
+        : Date.parse(String(rawTime));
+    if (!Number.isFinite(ssTs)) return true;
+    return Math.abs(ssTs - expectedTs) <= maxDiffHours * 3600 * 1000;
+}
+
+function isSportScoreOrientationCompatible(ssMatch, homeName, awayName) {
+    if (!ssMatch || !homeName || !awayName) return true;
+    const reqH = normalizeKey(homeName);
+    const reqA = normalizeKey(awayName);
+    const ssH = normalizeKey(ssMatch.home || '');
+    const ssA = normalizeKey(ssMatch.away || '');
+    if (!reqH || !reqA || !ssH || !ssA) return true;
+    const matchesKey = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a)));
+    const forward = matchesKey(reqH, ssH) && matchesKey(reqA, ssA);
+    const reversed = matchesKey(reqH, ssA) && matchesKey(reqA, ssH);
+    if (reversed && !forward) return false;
+    return forward || !reversed;
+}
+
+/**
+ * Fetch SportScore match detail (incidents, confirmed lineups, stats, logos) by team names or explicit slug.
+ * Validates match date (±36h) and home/away orientation so historical or reverse fixtures never poison a live/FT match.
+ */
+async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate } = {}) {
+    const dateBucket = matchDate
+        ? (() => {
+            const ts = matchDate instanceof Date ? matchDate.getTime() : Date.parse(String(matchDate));
+            return Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 10) : '';
+        })()
+        : '';
+    const cacheKey = slug
+        ? `${slug}::${dateBucket}`
+        : `${normalizeKey(homeName)}::${normalizeKey(awayName)}::${dateBucket}`;
     if (cacheKey && matchDetailCache.has(cacheKey)) {
         const entry = matchDetailCache.get(cacheKey);
         if (Date.now() - entry.ts < 5 * 60 * 1000) return entry.data;
@@ -346,35 +425,41 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug } = {}) {
     const candidates = [];
     if (slug) candidates.push(slug);
 
-    // 1. Search cached live/recent SportScore matches for exact URL slug first
+    // 1. Search cached live/recent SportScore matches for exact URL slug first (same orientation + date window)
     await ensureSportScoreCache();
     const hKey = normalizeKey(homeName);
     const aKey = normalizeKey(awayName);
     for (const m of cache.matches) {
+        if (!isSportScoreMatchDateCompatible(m, matchDate)) continue;
         const mh = normalizeKey(m.home);
         const ma = normalizeKey(m.away);
-        const same = (mh === hKey && ma === aKey) || (mh === aKey && ma === hKey)
+        const sameForward = (mh === hKey && ma === aKey)
             || (hKey && mh && (mh.includes(hKey) || hKey.includes(mh)) && aKey && ma && (ma.includes(aKey) || aKey.includes(ma)));
-        if (same && m.url) {
+        if (sameForward && m.url) {
             const parts = String(m.url).split('/').filter(Boolean);
             const idx = parts.indexOf('match');
             if (idx >= 0 && parts[idx + 1]) candidates.unshift(parts[idx + 1]);
         }
     }
 
-    // 2. Generate canonical slug combinations (handles "Brighton" -> "brighton-hove-albion", etc.)
+    // 2. Generate canonical forward slug combinations (never probe reversed away-vs-home slugs,
+    // which return earlier reverse fixtures and inject phantom goals onto 0-0 matches)
     if (homeName && awayName) {
-        const hVars = generateTeamSlugVariants(homeName).slice(0, 3);
-        const aVars = generateTeamSlugVariants(awayName).slice(0, 3);
+        const verifiedH = verifiedTeamSlugCache.get(hKey)?.slug;
+        const verifiedA = verifiedTeamSlugCache.get(aKey)?.slug;
+        if (verifiedH && verifiedA) {
+            candidates.push(`${verifiedH}-vs-${verifiedA}`);
+        }
+        const hVars = generateTeamSlugVariants(homeName).slice(0, 4);
+        const aVars = generateTeamSlugVariants(awayName).slice(0, 4);
         for (const hv of hVars) {
             for (const av of aVars) {
                 candidates.push(`${hv}-vs-${av}`);
-                candidates.push(`${av}-vs-${hv}`);
             }
         }
     }
 
-    const uniqueCandidates = Array.from(new Set(candidates.filter(Boolean))).slice(0, 8);
+    const uniqueCandidates = Array.from(new Set(candidates.filter(Boolean))).slice(0, 10);
     // Probe in small parallel batches for fast resolution
     for (let i = 0; i < uniqueCandidates.length; i += 4) {
         const batch = uniqueCandidates.slice(i, i + 4);
@@ -383,6 +468,8 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug } = {}) {
         );
         for (const data of results) {
             if (data?.match) {
+                if (!isSportScoreMatchDateCompatible(data.match, matchDate)) continue;
+                if (!isSportScoreOrientationCompatible(data.match, homeName, awayName)) continue;
                 indexLogosFromMatches([data.match]);
                 if (cacheKey) matchDetailCache.set(cacheKey, { ts: Date.now(), data: data.match });
                 return data.match;
@@ -443,16 +530,20 @@ async function fetchSportScoreTeamRecentMatches(teamName) {
     if (!key) return [];
     if (teamRecentCache.has(key)) {
         const entry = teamRecentCache.get(key);
-        if (Date.now() - entry.ts < 15 * 60 * 1000) return entry.data;
+        const ttl = (Array.isArray(entry.data) && entry.data.length > 0) ? 15 * 60 * 1000 : 3 * 60 * 1000;
+        if (Date.now() - entry.ts < ttl) return entry.data;
     }
 
-    const variants = generateTeamSlugVariants(teamName).slice(0, 4);
+    const cachedVerified = verifiedTeamSlugCache.get(key)?.slug;
+    const rawVariants = generateTeamSlugVariants(teamName).slice(0, 6);
+    const variants = Array.from(new Set([cachedVerified, ...rawVariants].filter(Boolean)));
     for (const slug of variants) {
         const data = await fetchJson(`${BASE}/api/widget/team/?sport=football&slug=${encodeURIComponent(slug)}`, 5000);
         if (data?.matches && Array.isArray(data.matches) && data.matches.length > 0) {
+            verifiedTeamSlugCache.set(key, { ts: Date.now(), slug });
             indexLogosFromMatches(data.matches);
             const finished = data.matches
-                .filter((m) => m && (m.status === 'finished' || /finished|ft/i.test(String(m.status_text || ''))) && m.home_score != null && m.away_score != null)
+                .filter((m) => m && (m.status === 'finished' || /finished|ended|ft|full.?time|aet|ap/i.test(String(m.status_text || m.status || ''))) && m.home_score != null && m.away_score != null)
                 .map((m) => ({
                     _id: m.url || `ss_${slug}_${m.time}`,
                     source: { provider: 'sportscore', event_id: m.url || `ss_${slug}_${m.time}` },
@@ -538,8 +629,19 @@ function generateTeamSlugVariants(name = '') {
         variants.add(clean.replace(/-and-/g, '-'));
     }
 
+    // Expand common abbreviations used across NPFL, African & UK feeds ("rivers-utd" -> "rivers-united", "rangers-intl" -> "rangers-international")
+    const expanded = clean
+        .replace(/(^|-)utd(?=-|$)/g, '$1united')
+        .replace(/(^|-)int-?l(?=-|$)/g, '$1international');
+    if (expanded && expanded !== clean) {
+        if (TEAM_SLUG_ALIASES[expanded]) {
+            for (const alias of TEAM_SLUG_ALIASES[expanded]) variants.add(alias);
+        }
+        variants.add(expanded);
+    }
+
     // Strip common FC/CF/CD/SC prefixes and suffixes
-    const stripped = clean
+    const stripped = expanded
         .replace(/^(fc|cf|cd|sc|afc|ac|as|rc|ud|sk|fk|ca)-/, '')
         .replace(/-(fc|cf|cd|sc|afc|ac|as|rc|ud|sk|fk|ca)$/, '');
     if (stripped && stripped !== clean) {
@@ -549,12 +651,16 @@ function generateTeamSlugVariants(name = '') {
         variants.add(stripped);
     }
 
-    // Try prepending "fc-" if not present
+    // Try prepending "fc-" and appending "-fc" / "-sc" (common for NPFL, African & European clubs on SportScore)
     if (!clean.startsWith('fc-')) {
         variants.add(`fc-${clean}`);
         if (stripped && stripped !== clean) {
             variants.add(`fc-${stripped}`);
         }
+    }
+    if (stripped && !stripped.endsWith('-fc') && !stripped.endsWith('-sc')) {
+        variants.add(`${stripped}-fc`);
+        variants.add(`${stripped}-sc`);
     }
 
     // Common German / European naming variants
@@ -874,5 +980,7 @@ module.exports = {
     lineupsToRosters,
     statisticsToBoxscore,
     generateTeamSlugVariants,
+    isSportScoreMatchDateCompatible,
+    isSportScoreOrientationCompatible,
     normalizeKey
 };

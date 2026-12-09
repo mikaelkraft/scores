@@ -3,6 +3,28 @@ const router = express.Router();
 const https = require('https');
 const zlib = require('zlib');
 const dailyBoardCache = require('../services/dailyBoardCache');
+const {
+    fetchSportScoreMatchDetail,
+    statisticsToBoxscore,
+    incidentsToTimelinePlays,
+    lineupsToRosters
+} = require('../services/sportScoreService');
+
+function extractLiveScoreIdFromMatch(match, fallbackEventId = '') {
+    const candidates = [
+        match?.source?.livescore_id,
+        String(match?.source?.uid || '').startsWith('ls:') ? String(match.source.uid).slice(3) : null,
+        String(match?.source?.provider || '').toLowerCase() === 'livescore' ? match?.source?.event_id : null,
+        /^ls[_:]/i.test(String(fallbackEventId || '')) ? String(fallbackEventId).replace(/^ls[_:]/i, '') : null,
+        fallbackEventId
+    ];
+    for (const c of candidates) {
+        if (!c) continue;
+        const clean = String(c).trim().replace(/^ls[_:]/i, '');
+        if (/^\d{5,9}$/.test(clean)) return clean;
+    }
+    return null;
+}
 
 function fetchJson(url) {
     return new Promise((resolve, reject) => {
@@ -561,14 +583,17 @@ async function sendSummary(req, res) {
         }
 
         const isMongoId = /^[0-9a-fA-F]{24}$/.test(req.eventId);
+        const cleanEventId = String(req.eventId || '').replace(/^ls[_:]/i, '');
+        const idVariants = Array.from(new Set([req.eventId, cleanEventId].filter(Boolean)));
         let [league, match] = await Promise.all([
             getLeague(req.params.league),
             SoccerMatch.findOne({
                 $or: [
-                    { 'source.event_id': req.eventId },
-                    { 'source.competition_id': req.eventId },
-                    { 'source.livescore_id': req.eventId },
-                    { 'source.espn_id': req.eventId },
+                    { 'source.event_id': { $in: idVariants } },
+                    { 'source.competition_id': { $in: idVariants } },
+                    { 'source.livescore_id': { $in: idVariants } },
+                    { 'source.espn_id': { $in: idVariants } },
+                    { 'source.uid': `ls:${cleanEventId}` },
                     ...(isMongoId ? [{ _id: req.eventId }] : [])
                 ]
             }).lean()
@@ -578,6 +603,45 @@ async function sendSummary(req, res) {
             if (!league || (match.league_slug && match.league_slug !== req.params.league)) {
                 const specificLeague = await getLeague(match.league_slug);
                 if (specificLeague) league = specificLeague;
+            }
+        }
+
+        if (!match) {
+            const boardHit = dailyBoardCache.findMatchInBoards(req.eventId) || (cleanEventId !== req.eventId ? dailyBoardCache.findMatchInBoards(cleanEventId) : null);
+            if (boardHit) {
+                const bSlug = boardHit.league?.slug || boardHit.league_slug || req.params.league || 'other';
+                match = {
+                    source: {
+                        provider: boardHit.source?.provider || (/^ls[_:]/i.test(req.eventId) ? 'livescore' : 'upstream'),
+                        event_id: String(boardHit.source?.event_id || cleanEventId || req.eventId),
+                        livescore_id: boardHit.source?.livescore_id || (/^ls[_:]/i.test(req.eventId) ? cleanEventId : ''),
+                        espn_id: boardHit.source?.espn_id || '',
+                        uid: boardHit.source?.uid || boardHit.uid || ''
+                    },
+                    league_slug: bSlug,
+                    date: boardHit.date ? new Date(boardHit.date) : new Date(),
+                    scoreboard_date: boardHit.scoreboard_date || boardHit.scoreboardDate || '',
+                    name: boardHit.name || `${boardHit.home?.displayName || boardHit.home?.name || 'Home'} vs ${boardHit.away?.displayName || boardHit.away?.name || 'Away'}`,
+                    note: boardHit.league?.name || boardHit.note || '',
+                    status: boardHit.status || { state: 'pre' },
+                    home: {
+                        source_id: boardHit.home?.id || boardHit.home?.source_id || '',
+                        name: boardHit.home?.name || boardHit.home?.displayName || 'Home',
+                        display_name: boardHit.home?.displayName || boardHit.home?.name || 'Home',
+                        logo: boardHit.home?.logo || '',
+                        score: boardHit.home?.score ?? 0,
+                        winner: Boolean(boardHit.home?.winner)
+                    },
+                    away: {
+                        source_id: boardHit.away?.id || boardHit.away?.source_id || '',
+                        name: boardHit.away?.name || boardHit.away?.displayName || 'Away',
+                        display_name: boardHit.away?.displayName || boardHit.away?.name || 'Away',
+                        logo: boardHit.away?.logo || '',
+                        score: boardHit.away?.score ?? 0,
+                        winner: Boolean(boardHit.away?.winner)
+                    }
+                };
+                if (!league) league = await getLeague(bSlug) || { slug: bSlug, name: boardHit.league?.name || 'Competition' };
             }
         }
 
@@ -603,7 +667,11 @@ async function sendSummary(req, res) {
         const summary = serializeSummary(match, league, availability);
 
         // Enrich with real-time match telemetry (boxscore stats, rosters, and keyEvents)
-        const queryEspnId = targetEspnId || (/^\d{6,}$/.test(req.eventId) ? req.eventId : null);
+        // NEVER query ESPN using a LiveScore event_id (numeric IDs collide across providers with unrelated historical games!)
+        const isLiveScorePrimary = String(match.source?.provider || '').toLowerCase() === 'livescore'
+            || /^ls[_:]/i.test(String(req.eventId || ''))
+            || /^ls:/i.test(String(match.source?.uid || ''));
+        const queryEspnId = targetEspnId || (!isLiveScorePrimary && /^\d{6,}$/.test(req.eventId) ? req.eventId : null);
         if (queryEspnId) {
             try {
                 const espnLeague = match.league_slug || req.params.league || 'all';
@@ -615,7 +683,24 @@ async function sendSummary(req, res) {
                     if (fallbackData) espnData = fallbackData;
                 }
 
-                if (espnData) {
+                // Verify ESPN response teams actually match our match before adopting header/boxscore (prevents numeric ID collisions)
+                let espnTeamsVerified = true;
+                if (espnData?.header?.competitions?.[0]?.competitors?.length >= 2) {
+                    const { areTeamNamesMatching } = require('../services/soccerSyncService');
+                    const eComps = espnData.header.competitions[0].competitors;
+                    const eH = eComps.find(c => c.homeAway === 'home') || eComps[0];
+                    const eA = eComps.find(c => c.homeAway === 'away') || eComps[1];
+                    const eHName = eH?.team?.displayName || eH?.team?.name || '';
+                    const eAName = eA?.team?.displayName || eA?.team?.name || '';
+                    const mHName = match.home?.display_name || match.home?.name || '';
+                    const mAName = match.away?.display_name || match.away?.name || '';
+                    if (eHName && eAName && mHName && mAName) {
+                        espnTeamsVerified = areTeamNamesMatching(eHName, mHName, match.league_slug, match.league_slug)
+                            && areTeamNamesMatching(eAName, mAName, match.league_slug, match.league_slug);
+                    }
+                }
+
+                if (espnData && espnTeamsVerified) {
                     if (espnData.boxscore?.teams?.length) {
                         summary.boxscore = espnData.boxscore;
                     }
@@ -648,7 +733,7 @@ async function sendSummary(req, res) {
             summary.boxscore?.teams?.[0]?.statistics?.length ||
             summary.boxscore?.teams?.[1]?.statistics?.length
         );
-        const isLiveScoreEvent = String(match.source?.provider || '').toLowerCase() === 'livescore'
+        const isLiveScoreEvent = isLiveScorePrimary
             || Boolean(match.source?.livescore_id)
             || String(match.source?.event_id || req.eventId).length <= 8;
 
@@ -656,8 +741,9 @@ async function sendSummary(req, res) {
         if (!hasStats || isLiveScoreEvent || !summary.keyEvents?.length || !summary.rosters?.length) {
             try {
                 const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
-                const lsId = match.source?.livescore_id || (String(match.source?.provider || '').toLowerCase() === 'livescore' ? match.source?.event_id : null) || req.eventId;
-                lsData = await fetchLiveScoreMatchDetails(lsId);
+                const lsId = extractLiveScoreIdFromMatch(match, req.eventId);
+                if (lsId) {
+                    lsData = await fetchLiveScoreMatchDetails(lsId);
                     if (lsData) {
                         if (lsData.boxscore && !hasStats) {
                             summary.boxscore = lsData.boxscore;
@@ -675,8 +761,46 @@ async function sendSummary(req, res) {
                             summary.gameInfo = lsData.gameInfo;
                         }
                     }
-                } catch {}
-            }
+                }
+            } catch {}
+        }
+
+        // Multi-provider SportScore enrichment (date- & orientation-validated) when stats/rosters/events are still sparse (crucial for NPFL & non-ESPN leagues)
+        const hasStatsAfterLs = Boolean(
+            summary.boxscore?.teams?.[0]?.statistics?.length ||
+            summary.boxscore?.teams?.[1]?.statistics?.length
+        );
+        if (!hasStatsAfterLs || !summary.rosters?.length || !summary.keyEvents?.length) {
+            try {
+                const hName = match.home?.display_name || match.home?.name || '';
+                const aName = match.away?.display_name || match.away?.name || '';
+                if (hName && aName) {
+                    const ssMatch = await Promise.race([
+                        fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date }),
+                        new Promise(r => setTimeout(() => r(null), 3000))
+                    ]);
+                    if (ssMatch) {
+                        if (!hasStatsAfterLs) {
+                            const ssBox = statisticsToBoxscore(ssMatch);
+                            if (ssBox?.teams?.length) summary.boxscore = ssBox;
+                        }
+                        if (!summary.rosters?.length && ssMatch.lineups) {
+                            const ssRosters = lineupsToRosters(ssMatch);
+                            if (ssRosters.length) summary.rosters = ssRosters;
+                        }
+                        if (!summary.keyEvents?.length) {
+                            const ssPlays = incidentsToTimelinePlays(ssMatch);
+                            if (ssPlays.length) {
+                                summary.keyEvents = ssPlays;
+                                if (summary.header?.competitions?.[0]) {
+                                    summary.header.competitions[0].details = ssPlays;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch {}
+        }
 
             // If neither provider broadcasted granular boxscore telemetry (e.g. youth matches, U17 WC, or lower domestic divisions),
             // preserve authentic empty statistics rather than synthesizing dummy figures (possession %, shots, corners)
@@ -886,11 +1010,22 @@ router.get('/:league/events/:eventId/plays', validateLeague, validateEvent, asyn
             valid: { $ne: false }
         };
 
-        const [league, match, normalizedCount] = await Promise.all([
+        const cleanPlayEventId = String(req.eventId || '').replace(/^ls[_:]/i, '');
+        const playIdVariants = Array.from(new Set([req.eventId, cleanPlayEventId].filter(Boolean)));
+        let [league, match, normalizedCount] = await Promise.all([
             getLeague(req.params.league),
-            SoccerMatch.findOne(filterForMatch(req.params.league, req.eventId), 'status key_events source').lean(),
+            SoccerMatch.findOne(filterForMatch(req.params.league, req.eventId), 'status key_events source home away date league_slug').lean(),
             SoccerMatchEvent.countDocuments(normalizedFilter)
         ]);
+        if (!match) {
+            match = await SoccerMatch.findOne({
+                $or: [
+                    { 'source.event_id': { $in: playIdVariants } },
+                    { 'source.livescore_id': { $in: playIdVariants } },
+                    { 'source.espn_id': { $in: playIdVariants } }
+                ]
+            }, 'status key_events source home away date league_slug').lean();
+        }
 
         if (!league) return res.status(404).json({ error: 'League not found' });
         if (!match) return res.status(404).json({ error: 'Match not found' });
@@ -936,8 +1071,22 @@ router.get('/:league/events/:eventId/plays', validateLeague, validateEvent, asyn
             if (!keyEvents.length) {
                 try {
                     const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
-                    const lsData = await fetchLiveScoreMatchDetails(match.source?.event_id || req.eventId);
-                    if (lsData?.keyEvents?.length) keyEvents = lsData.keyEvents;
+                    const lsId = extractLiveScoreIdFromMatch(match, req.eventId);
+                    if (lsId) {
+                        const lsData = await fetchLiveScoreMatchDetails(lsId);
+                        if (lsData?.keyEvents?.length) keyEvents = lsData.keyEvents;
+                    }
+                } catch {}
+            }
+            if (!keyEvents.length && match.home && match.away) {
+                try {
+                    const hName = match.home?.display_name || match.home?.name || '';
+                    const aName = match.away?.display_name || match.away?.name || '';
+                    if (hName && aName) {
+                        const ssMatch = await fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date });
+                        const ssPlays = ssMatch ? incidentsToTimelinePlays(ssMatch) : [];
+                        if (ssPlays.length) keyEvents = ssPlays;
+                    }
                 } catch {}
             }
             if (keyEvents.length) {

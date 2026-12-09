@@ -777,7 +777,6 @@ async function syncLeagueFromLiveScoreStages(leagueDef, stages, now = new Date()
                                 play_by_play_available: true,
                                 broadcasts: [],
                                 key_events: [],
-                                created_at: now,
                                 last_synced_at: now
                             },
                             $setOnInsert: { created_at: now }
@@ -797,17 +796,140 @@ async function syncLeagueFromLiveScoreStages(leagueDef, stages, now = new Date()
     return syncedCount;
 }
 
+const LIVESCORE_STAGE_FALLBACK_URLS = {
+    'nga.1': [
+        'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/nigeria/npfl/1',
+        'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/nigeria/professional-football-league/1',
+        'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/nigeria/premier-league/1'
+    ]
+};
+
+async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
+    const events = Array.isArray(stage?.Events) ? stage.Events : [];
+    if (!events.length) return 0;
+    const leagueDef = TARGET_LEAGUES.find(l => l.slug === slug) || { name: stage?.Snm || slug, country: stage?.Cnm || 'International' };
+    const country = stage?.Cnm || leagueDef.country || 'International';
+    // Keep up to the 120 most recent/upcoming season events to power form, H2H, and venue splits within Atlas M0 bounds
+    const recentSlice = events.slice(-120);
+    const ops = [];
+    for (const ev of recentSlice) {
+        if (!ev || !ev.Eid) continue;
+        const eid = String(ev.Eid);
+        const h = ev.T1?.[0] || {};
+        const a = ev.T2?.[0] || {};
+        const homeName = h.Nm || h.Abr || '';
+        const awayName = a.Nm || a.Abr || '';
+        if (!homeName || !awayName) continue;
+
+        const eps = String(ev.Eps || '').trim();
+        const isFinished = ev.Epr === 2 || /^(FT|AET|AP|Fin)$/i.test(eps);
+        const isPostponed = /^(Postp|Canc|Abd|Susp)/i.test(eps);
+        const isInPlay = !isFinished && !isPostponed && (ev.Epr === 1 || /^\d+['+]?$/.test(eps) || eps === 'HT');
+        const state = isInPlay ? 'in' : (isFinished || isPostponed) ? 'post' : 'pre';
+
+        const parsedDate = parseLiveScoreDate(ev.Esd) || now;
+        const scoreboardDate = formatDateToScoreboard(parsedDate);
+        const rawH = ev.Tr1;
+        const rawA = ev.Tr2;
+        const hasScores = rawH !== undefined && rawH !== null && rawH !== '' && rawA !== undefined && rawA !== null && rawA !== '';
+        const homeScore = hasScores ? Number(rawH) : 0;
+        const awayScore = hasScores ? Number(rawA) : 0;
+        const safeH = Number.isFinite(homeScore) ? homeScore : 0;
+        const safeA = Number.isFinite(awayScore) ? awayScore : 0;
+
+        const doc = {
+            source: {
+                provider: 'livescore',
+                event_id: eid,
+                livescore_id: eid,
+                competition_id: String(stage?.Sid || slug),
+                uid: `ls:${eid}`,
+                modified_at: now
+            },
+            league_slug: slug,
+            scoreboard_date: scoreboardDate,
+            date: parsedDate,
+            name: `${homeName} vs ${awayName}`,
+            short_name: `${h.Abr || homeName.slice(0, 3).toUpperCase()} vs ${a.Abr || awayName.slice(0, 3).toUpperCase()}`,
+            status: {
+                state,
+                name: isInPlay ? 'STATUS_IN_PROGRESS' : (isFinished ? 'STATUS_FINAL' : (isPostponed ? 'STATUS_POSTPONED' : 'STATUS_SCHEDULED')),
+                description: isInPlay ? 'In Progress' : (isFinished ? 'Full Time' : (isPostponed ? 'Postponed' : 'Scheduled')),
+                detail: isFinished ? 'FT' : (isPostponed ? 'Postp.' : (eps || 'NS')),
+                short_detail: isFinished ? 'FT' : (isPostponed ? 'Postp.' : (eps || 'NS')),
+                clock: isFinished ? 'FT' : (isPostponed ? 'Postp.' : (isInPlay ? (eps === 'HT' ? 'HT' : (eps.includes("'") ? eps : `${eps}'`)) : 'NS')),
+                clock_seconds: isFinished ? 5400 : 0,
+                period: isFinished ? 2 : (isInPlay ? 1 : 0),
+                completed: isFinished || isPostponed,
+                suspended: false
+            },
+            home: {
+                source_id: String(h.ID || `ls-h-${eid}`),
+                name: homeName,
+                display_name: homeName,
+                abbreviation: h.Abr || homeName.slice(0, 3).toUpperCase(),
+                logo: formatLiveScoreLogo(h.Img || h.ImgUrl || ''),
+                score: safeH,
+                winner: isFinished && safeH > safeA,
+                form: ''
+            },
+            away: {
+                source_id: String(a.ID || `ls-a-${eid}`),
+                name: awayName,
+                display_name: awayName,
+                abbreviation: a.Abr || awayName.slice(0, 3).toUpperCase(),
+                logo: formatLiveScoreLogo(a.Img || a.ImgUrl || ''),
+                score: safeA,
+                winner: isFinished && safeA > safeH,
+                form: ''
+            },
+            venue: stage?.Vnm ? { name: stage.Vnm, city: country, country } : undefined,
+            note: leagueDef.name || slug,
+            play_by_play_available: true,
+            last_synced_at: now
+        };
+
+        ops.push({
+            updateOne: {
+                filter: { 'source.provider': 'livescore', league_slug: slug, 'source.event_id': eid },
+                update: { $set: doc, $setOnInsert: { created_at: now } },
+                upsert: true
+            }
+        });
+    }
+    if (ops.length > 0) {
+        await safeBulkWrite(SoccerMatch, ops, `stage season events ${slug}`);
+    }
+    return ops.length;
+}
+
 async function syncLiveScoreStandingsForLeague(slug, now = new Date()) {
-    const stageUrl = LIVESCORE_STAGE_TABLE_MAP[slug];
-    if (!stageUrl) return 0;
+    const primaryUrl = LIVESCORE_STAGE_TABLE_MAP[slug];
+    const candidateUrls = LIVESCORE_STAGE_FALLBACK_URLS[slug] || (primaryUrl ? [primaryUrl] : []);
+    if (!candidateUrls.length) return 0;
     try {
-        const data = await fetchJson(stageUrl);
-        const tables = data?.Stages?.[0]?.LeagueTable?.L?.[0]?.Tables || [];
-        // Prefer overall table (most teams); skip pure home/away mini-tables
+        let data = null;
+        let stageObj = null;
         let teams = [];
-        for (const tb of tables) {
-            const list = tb?.team || [];
-            if (Array.isArray(list) && list.length > teams.length) teams = list;
+        for (const stageUrl of candidateUrls) {
+            const resp = await fetchJson(stageUrl).catch(() => null);
+            const st = resp?.Stages?.[0];
+            const tables = st?.LeagueTable?.L?.[0]?.Tables || [];
+            let bestTeams = [];
+            for (const tb of tables) {
+                const list = tb?.team || [];
+                if (Array.isArray(list) && list.length > bestTeams.length) bestTeams = list;
+            }
+            if (bestTeams.length > 0 || (Array.isArray(st?.Events) && st.Events.length > 0)) {
+                data = resp;
+                stageObj = st;
+                teams = bestTeams;
+                if (bestTeams.length > 0) break;
+            }
+        }
+        // Backfill season results/fixtures from stage payload (critical for NPFL & LiveScore-only leagues' form/H2H)
+        if (stageObj && Array.isArray(stageObj.Events) && stageObj.Events.length > 0 && (slug === 'nga.1' || !ESPN_STANDINGS_SLUGS.has(slug))) {
+            await ingestLiveScoreStageEvents(slug, stageObj, now).catch(() => {});
         }
         if (!Array.isArray(teams) || teams.length === 0) return 0;
 
@@ -1126,8 +1248,12 @@ async function syncLeague(leagueDef) {
         }
 
         if (targetDates.size > 0) {
-            // Sync up to 2 active match dates per league (current + upcoming round)
-            const dateList = Array.from(targetDates).slice(0, 2);
+            // Prioritize today and upcoming round dates (never starve today/upcoming behind 8-day-old dates)
+            const todayKeyStr = formatDateToScoreboard(now);
+            const sortedDates = Array.from(targetDates).sort();
+            const upcomingDates = sortedDates.filter(d => d >= todayKeyStr);
+            const pastDates = sortedDates.filter(d => d < todayKeyStr).reverse();
+            const dateList = [...upcomingDates.slice(0, 3), ...pastDates.slice(0, 1)].slice(0, 3);
             for (const dateKey of dateList) {
                 try {
                     const dateUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${dateKey}`;
@@ -1346,7 +1472,7 @@ function enforceCountryOnSlug(slug, countryName = '', leagueName = '') {
     const actual = slug ? String(slug).split('.')[0] : '';
     if (slug && actual === expected) {
         if (slug.endsWith('.1')) {
-            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|epl|super lig|eredivisie|primeira liga/i.test(leagueName);
+            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|npfl|epl|super lig|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership/i.test(leagueName);
             if (!isTopFlightKeyword && leagueName && !/division 1|1st division|top division|first division/i.test(leagueName)) {
                 return `${expected}.lower`;
             }
@@ -1479,7 +1605,7 @@ const TEAM_NAME_ALIASES = {
 /** Known first-division clubs — matches under .1 without a club on this list get demoted */
 const TOP_FLIGHT_CLUBS = {
     'ita.1': new Set(['inter','milan','ac milan','juventus','napoli','roma','as roma','lazio','atalanta','fiorentina','bologna','torino','genoa','cagliari','udinese','verona','hellas verona','empoli','monza','lecce','frosinone','sassuolo','como','parma','venezia','cremonese','pisa','salernitana','spezia','sampdoria','benevento','crotone','spal','chievo']),
-    'esp.1': new Set(['real madrid','barcelona','barca','atletico madrid','sevilla','real sociedad','villarreal','athletic bilbao','real betis','betis','osasuna','getafe','celta','celta vigo','levante','mallorca','girona','rayo vallecano','rayo','valencia','espanyol','alaves','deportivo alaves','elche','cadiz','granada','valladolid','leganes','las palmas','almeria','villarreal cf']),
+    'esp.1': new Set(['real madrid','barcelona','barca','atletico madrid','atletico de madrid','sevilla','real sociedad','villarreal','athletic bilbao','athletic club','real betis','betis','osasuna','getafe','celta','celta vigo','levante','mallorca','girona','rayo vallecano','rayo','valencia','espanyol','alaves','deportivo alaves','elche','cadiz','granada','valladolid','leganes','las palmas','almeria','villarreal cf','real oviedo','oviedo']),
     'eng.1': new Set(['arsenal','chelsea','liverpool','manchester city','manchester united','tottenham','newcastle','aston villa','brighton','west ham','crystal palace','fulham','brentford','wolves','wolverhampton','everton','nottingham forest','bournemouth','southampton','leicester','ipswich','burnley','sheffield united','luton','leeds','watford','norwich']),
     'ger.1': new Set(['bayern','dortmund','leverkusen','bayer leverkusen','rb leipzig','leipzig','stuttgart','eintracht frankfurt','frankfurt','wolfsburg','freiburg','hoffenheim','monchengladbach','gladbach','mainz','augsburg','werder bremen','bremen','union berlin','bochum','heidenheim','st pauli','holstein kiel','koln','cologne','hertha','schalke','schalke 04','hamburg','hamburger sv']),
     'fra.1': new Set(['psg','marseille','monaco','lyon','lille','nice','rennes','lens','strasbourg','nantes','montpellier','reims','toulouse','brest','angers','auxerre','le havre','saint etienne','st etienne','metz','clermont','lorient','troyes']),
@@ -1508,7 +1634,15 @@ function isReserveOrFeederClubName(rawName = '') {
 
 function normalizeRosterClubName(rawName = '') {
     if (!rawName) return '';
-    const base = applyTeamAlias(normalizeTeamName(rawName));
+    // Apply alias on spaced lowercase first (TEAM_NAME_ALIASES keys contain spaces like "atletico de madrid")
+    const spaced = String(rawName)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+    const aliased = applyTeamAlias(spaced);
+    const base = applyTeamAlias(normalizeTeamName(aliased));
     return String(base || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
 }
 
@@ -1828,8 +1962,8 @@ const TEAM_COUNTRY_HINTS = [
     [/hvidovre|aarfus|aarhus|fc copenhagen|brondby|midtjylland|nordsjaelland|randers|viborg|silkeborg|agf/i, 'den'],
     // Colombia
     [/america de cali|deportivo cali|atletico nacional|millonarios|independiente medellin|junior barranquilla|santa fe/i, 'col'],
-    // Nigeria
-    [/enugu rangers|rivers united|eyiimba|shooting stars|plateau united|remo stars|kwara united|bendel insurance|npfl/i, 'nga'],
+    // Nigeria (NPFL)
+    [/enugu rangers|rangers international|rivers united|rivers utd|enyimba|shooting stars|plateau united|plateau utd|remo stars|kwara united|kwara utd|bendel insurance|kano pillars|el-kanemi|abia warriors|lobi stars|heartland|sunshine stars|katsina united|katsina utd|bayelsa united|bayelsa utd|akwa united|akwa utd|nasarawa united|nasarawa utd|niger tornadoes|ikorodu city|warri wolves|wikki tourists|npfl/i, 'nga'],
     // Kosovo
     [/ballkani|drita|prishtina|llapi|gjilani|ferizaj|dukagjini|malisheva|suhareka|fush[eë] kosov[aë]|trep[cç]a/i, 'kvx'],
     // Austria lower / second tier
@@ -2602,7 +2736,8 @@ function formatLiveScoreLogo(img) {
 
 async function fetchLiveScoreMatchDetails(eventId) {
     if (!eventId) return null;
-    const eid = String(eventId).trim();
+    const eid = String(eventId).trim().replace(/^ls[_:]/i, '');
+    if (!eid) return null;
 
     try {
         const [statsData, incsData, lineupsData, infoData] = await Promise.all([
@@ -2679,6 +2814,13 @@ async function fetchLiveScoreMatchDetails(eventId) {
             }
         }
 
+        // Pre-extract authentic score from LiveScore incidents/info payloads so incident parsing can validate against Tr1/Tr2
+        const rawTr1 = incsData?.Tr1 ?? infoData?.Tr1;
+        const rawTr2 = incsData?.Tr2 ?? infoData?.Tr2;
+        const parsedAuthH = (rawTr1 !== undefined && rawTr1 !== null && rawTr1 !== '') ? Number(rawTr1) : NaN;
+        const parsedAuthA = (rawTr2 !== undefined && rawTr2 !== null && rawTr2 !== '') ? Number(rawTr2) : NaN;
+        const hasAuthScore = Number.isFinite(parsedAuthH) && Number.isFinite(parsedAuthA);
+
         // 2. Key events / match timeline (goals, cards, substitutions)
         if (incsData?.Incs) {
             const keyEvents = [];
@@ -2688,7 +2830,7 @@ async function fetchLiveScoreMatchDetails(eventId) {
                 const flattened = [];
                 for (const item of rawItems) {
                     if (Array.isArray(item.Incs) && item.Incs.length > 0) {
-                        const goalscorer = item.Incs.find(sub => sub.IT === 35 || sub.IT === 36 || sub.IT === 37 || sub.IT === 38 || sub.IT === 39) || item.Incs[0];
+                        const goalscorer = item.Incs.find(sub => sub.IT === 36 || sub.IT === 37 || sub.IT === 39 || sub.Sc) || item.Incs[0];
                         const assist = item.Incs.find(sub => sub.IT === 63);
                         flattened.push({
                             ...item,
@@ -2703,7 +2845,7 @@ async function fetchLiveScoreMatchDetails(eventId) {
 
                 for (const inc of flattened) {
                     const min = inc.Min || 0;
-                    const isHome = inc.Nm === 1;
+                    const side = inc.Nm === 1 ? 'home' : (inc.Nm === 2 ? 'away' : null);
                     let type = 'event';
                     let playerName = inc.Pn || inc.Fn ? `${inc.Fn || ''} ${inc.Ln || inc.Pn || ''}`.trim() : '';
                     let text = playerName || 'Event';
@@ -2712,8 +2854,15 @@ async function fetchLiveScoreMatchDetails(eventId) {
                     let redCard = false;
                     let substitution = false;
 
-                    // LiveScore IT: 35/36 goal, 38 penalty, 37 is unreliable (often regular goals) — only trust explicit OG text
-                    const isGoal = inc.IT === 35 || inc.IT === 36 || inc.IT === 37 || inc.IT === 38 || inc.IT === 39 || (inc.Sc && (!inc.IT || inc.IT === 36));
+                    // LiveScore IT codes: 36 = regular goal, 37 = penalty goal (sometimes regular goal), 38 = MISSED PENALTY (non-scoring!), 39 = own goal
+                    const isMissedPen = inc.IT === 38;
+                    const isGoal = !isMissedPen && (
+                        inc.IT === 36 ||
+                        inc.IT === 37 ||
+                        inc.IT === 39 ||
+                        (inc.IT === 35 && Array.isArray(inc.Sc) && inc.Sc.length >= 2) ||
+                        (Array.isArray(inc.Sc) && inc.Sc.length >= 2 && (!inc.IT || inc.IT === 36))
+                    );
                     // VAR / cancelled markers from nested incidents
                     const rawIncBlob = `${playerName} ${inc.Pn || ''} ${inc.Fn || ''} ${inc.Ln || ''} ${JSON.stringify(inc.Incs || [])}`.toLowerCase();
                     const isVarCancelled = /\b(disallowed|cancelled|canceled|overturned|no goal|var\s*cancels|goal\s*disallowed)\b/i.test(rawIncBlob)
@@ -2722,13 +2871,15 @@ async function fetchLiveScoreMatchDetails(eventId) {
                         type = 'VAR';
                         scoringPlay = false;
                         text = playerName ? `VAR: goal disallowed (${playerName})` : 'VAR: goal disallowed';
+                    } else if (isMissedPen) {
+                        type = 'Missed Penalty';
+                        scoringPlay = false;
+                        text = playerName ? `Missed Penalty: ${playerName}` : 'Missed Penalty';
                     } else if (isGoal) {
                         type = 'Goal';
                         scoringPlay = true;
-                        const isPen = inc.IT === 38;
-                        const isOg = /\b(own\s*goal|\(og\)|\bog\b)/i.test(rawIncBlob)
-                            || (inc.IT === 37 && /\b(og|own)\b/i.test(rawIncBlob));
-                        // Do NOT treat bare IT 37 as own goal — LS reuses it for normal goals
+                        const isPen = inc.IT === 37 && !/\b(og|own)\b/i.test(rawIncBlob);
+                        const isOg = inc.IT === 39 || /\b(own\s*goal|\(og\)|\bog\b)/i.test(rawIncBlob);
                         const label = isOg ? 'Own Goal' : (isPen ? 'Penalty' : 'Goal');
                         text = playerName ? `${label}! ${playerName}` : `${label}!`;
                         if (inc.assistName) text += ` (assist: ${inc.assistName})`;
@@ -2758,18 +2909,21 @@ async function fetchLiveScoreMatchDetails(eventId) {
                         Sc: Array.isArray(inc.Sc) ? inc.Sc : undefined,
                         text,
                         type: { text: type, type },
-                        team: { side: isHome ? 'home' : 'away' },
+                        team: side ? { side } : null,
                         athletesInvolved: playerName ? [{ displayName: playerName, shortName: inc.Ln || inc.Pn || playerName }] : []
                     });
                 }
             }
 
-            // Drop scoring events that exceed final scoreline (VAR overturns left in feed)
+            // Drop/demote scoring events that exceed authoritative Tr1/Tr2 or final Sc progression (VAR overturns & phantom incidents)
             if (keyEvents.length) {
-                let lastH = null, lastA = null;
-                for (const ke of keyEvents) {
-                    if (ke.scoringPlay && Array.isArray(ke.Sc) && ke.Sc.length >= 2) {
-                        lastH = Number(ke.Sc[0]); lastA = Number(ke.Sc[1]);
+                let lastH = hasAuthScore ? parsedAuthH : null;
+                let lastA = hasAuthScore ? parsedAuthA : null;
+                if (lastH == null || lastA == null) {
+                    for (const ke of keyEvents) {
+                        if (ke.scoringPlay && Array.isArray(ke.Sc) && ke.Sc.length >= 2) {
+                            lastH = Number(ke.Sc[0]); lastA = Number(ke.Sc[1]);
+                        }
                     }
                 }
                 if (lastH != null && lastA != null) {
@@ -2778,26 +2932,28 @@ async function fetchLiveScoreMatchDetails(eventId) {
                     for (const ke of keyEvents) {
                         if (ke.scoringPlay && Array.isArray(ke.Sc) && ke.Sc.length >= 2) {
                             const nh = Number(ke.Sc[0]), na = Number(ke.Sc[1]);
-                            // Skip goal events that regress or jump past final without matching progression
-                            if (nh + na < runH + runA) {
+                            // Skip goal events that regress or exceed authoritative final Tr1/Tr2
+                            if ((nh + na < runH + runA) || (hasAuthScore && (nh > lastH || na > lastA))) {
                                 ke.scoringPlay = false;
+                                ke.Sc = undefined;
                                 ke.type = { text: 'VAR', type: 'VAR' };
-                                ke.text = (ke.text || 'Goal').replace(/^Goal!?/i, 'VAR disallowed');
+                                ke.text = (ke.text || 'Goal').replace(/^(?:Goal|Penalty|Own Goal)!?/i, 'VAR disallowed');
                             } else {
                                 runH = nh; runA = na;
                             }
                         }
                         cleaned.push(ke);
                     }
-                    // If still more scoring markers than final total, demote extras from the end
+                    // If still more scoring markers than final total (including 0-0 draws), demote extras from the end
                     const finalTot = lastH + lastA;
                     let scored = cleaned.filter(k => k.scoringPlay).length;
                     if (scored > finalTot && finalTot >= 0) {
                         for (let i = cleaned.length - 1; i >= 0 && scored > finalTot; i--) {
                             if (cleaned[i].scoringPlay) {
                                 cleaned[i].scoringPlay = false;
+                                cleaned[i].Sc = undefined;
                                 cleaned[i].type = { text: 'VAR', type: 'VAR' };
-                                cleaned[i].text = String(cleaned[i].text || 'Goal').replace(/^Goal!?/i, 'VAR disallowed');
+                                cleaned[i].text = String(cleaned[i].text || 'Goal').replace(/^(?:Goal|Penalty|Own Goal)!?/i, 'VAR disallowed');
                                 scored--;
                             }
                         }
@@ -2811,14 +2967,8 @@ async function fetchLiveScoreMatchDetails(eventId) {
         }
 
         // 2b. Extract authentic score & status from LiveScore incidents/info payloads (or latest goal Sc)
-        const rawTr1 = incsData?.Tr1 ?? infoData?.Tr1;
-        const rawTr2 = incsData?.Tr2 ?? infoData?.Tr2;
-        if (rawTr1 !== undefined && rawTr1 !== null && rawTr1 !== '' && rawTr2 !== undefined && rawTr2 !== null && rawTr2 !== '') {
-            const hNum = Number(rawTr1);
-            const aNum = Number(rawTr2);
-            if (Number.isFinite(hNum) && Number.isFinite(aNum)) {
-                result.score = { home: hNum, away: aNum };
-            }
+        if (hasAuthScore) {
+            result.score = { home: parsedAuthH, away: parsedAuthA };
         } else if (Array.isArray(result.keyEvents) && result.keyEvents.length) {
             let bestH = -1;
             let bestA = -1;
@@ -3043,7 +3193,7 @@ async function syncInGameStats({ limit = 150, onlyLive = false, forceAll = false
                         const hName = m.home?.display_name || m.home?.name || '';
                         const aName = m.away?.display_name || m.away?.name || '';
                         if (hName && aName) {
-                            const ssMatch = await fetchSportScoreMatchDetail({ homeName: hName, awayName: aName });
+                            const ssMatch = await fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: m.date });
                             if (ssMatch) {
                                 if (!details) details = {};
                                 const ssBox = statisticsToBoxscore(ssMatch);
@@ -3200,12 +3350,15 @@ function isReserveOrBTeamName(name = '') {
 }
 
 function getTeamCategory(name = '', leagueSlug = '') {
-    const s = `${name} ${leagueSlug}`.toLowerCase();
-    const isWomen = /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|w|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
+    const cleanName = String(name || '').trim();
+    const s = `${cleanName} ${leagueSlug}`.toLowerCase();
+    const isWomen = /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
+                    /\bw\b$/i.test(cleanName) ||
                     s.includes('liga f') || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
                     s.includes('wchampions') || s.includes('weuro') || s.includes('wwc') || s.includes('arkema') ||
                     s.includes('.w.') || s.startsWith('w.') || s.endsWith('.w');
-    const isYouth = /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development)\b|\b(ii|b)\b$/i.test(s) ||
+    const isYouth = isReserveOrBTeamName(cleanName) ||
+                    /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development)\b/i.test(s) ||
                     s.includes('youth') || s.includes('u21') || s.includes('u23') || s.includes('u20') || s.includes('u19') || s.includes('u18') || s.includes('u17') || s.includes('primavera');
     return { isWomen, isYouth };
 }
@@ -3357,14 +3510,19 @@ function normalizeTeamName(name = '') {
         // Roman numerals / B-team markers (keep category separate via getTeamCategory)
         .replace(/\b(ii|iii|iv)\b/gi, ' ')
         .replace(/\s+[bB]$/g, ' ')
-        // Canonical club aliases
+        // Canonical club aliases & universal abbreviations (NPFL / African / UK "Utd" & "Int'l")
+        .replace(/\bwarri\s+wolves\b/g, 'warriwolves')
+        .replace(/\benugu\s+rangers\b|\brangers\s+int(?:ernational|'?l\.?)\b/g, 'enugurangers')
+        .replace(/\b3sc\b|\bshooting\s+stars\b/g, 'shootingstars')
         .replace(/\bman\s+utd\b|\bman\s+united\b|\bmanchester\s+utd\b/g, 'manchesterunited')
+        .replace(/\butd\.?\b/g, 'united')
+        .replace(/\bint'?l\.?\b/g, 'international')
         .replace(/\bman\s+city\b|\bmanchester\s+city\b/g, 'manchestercity')
         .replace(/\bspurs\b|\btottenham\s+hotspur\b/g, 'tottenham')
         .replace(/\bwolves\b|\bwolverhampton\s+wanderers\b/g, 'wolverhampton')
         .replace(/\bpsg\b|\bparis\s+sg\b|\bparis\s+saint-germain\b/g, 'parissaintgermain')
         .replace(/\batl[^\s]*tico\b/gi, 'atletico')
-        .replace(/\batletico\s+madrid\b|\batl\.\s*madrid\b/g, 'atleticomadrid')
+        .replace(/\batletico\s+(?:de\s+)?madrid\b|\batl\.\s*madrid\b/g, 'atleticomadrid')
         .replace(/\breal\s+madrid\b/g, 'realmadrid')
         .replace(/\bbayern\s+munich\b|\bbayern\s+munchen\b/g, 'bayernmunich')
         .replace(/\bdortmund\b|\bborussia\s+dortmund\b/g, 'borussiadortmund')
@@ -3404,8 +3562,9 @@ function normalizeTeamName(name = '') {
         .replace(/\bmanta\s+f\.?c\.?\b/g, 'manta')
         .replace(/\bcd\s+sabadell\b|\bsabadell\b/g, 'sabadell')
         .replace(/\breal\s+sociedad\s+(b|ii)\b/g, 'realsociedadb')
-        // Cross-provider aliases for Spanish & Peruvian clubs
-        .replace(/\b(rc\s+)?celta(\s+vigo)?(\s+b|\s+fortuna)?\b/g, 'celtab')
+        // Cross-provider aliases for Spanish & Peruvian clubs (keep senior Celta Vigo distinct from Celta B / Celta Fortuna)
+        .replace(/\b(rc\s+)?celta(\s+vigo)?(\s+b|\s+fortuna)\b/g, 'celtab')
+        .replace(/\b(rc\s+)?celta(\s+de)?\s+vigo\b/g, 'celtavigo')
         .replace(/\b(cd\s+)?(ut\s+cajamarca|utc|u\.t\.c\.|univ(\.|ersidad)?\s+tecnica\s+de\s+cajamarca)\b/g, 'utc')
         .replace(/\b(adt|asoc(\.|iacion)?\s+deportiva\s+tarma)\b/g, 'adt')
         .replace(/\blos\s+chankas(\s+cyc)?\b/g, 'loschankas')
@@ -3543,14 +3702,17 @@ async function findExistingMatch({ eventId, homeName, awayName, matchDate, score
  */
 async function resolveMatchEspnId(match, rawEventId = '') {
     if (!match) return null;
-    if (match.source?.espn_id && /^\d+$/.test(match.source.espn_id)) {
+    if (match.source?.espn_id && /^\d+$/.test(String(match.source.espn_id))) {
         return String(match.source.espn_id);
     }
+    const provider = String(match.source?.provider || '').toLowerCase();
     const currentEventId = String(match.source?.event_id || rawEventId || '');
-    if (/^\d{6,}$/.test(currentEventId)) {
+    // NEVER treat a LiveScore numeric event ID as an ESPN event ID — their 6-7 digit IDs collide with unrelated ESPN historical matches!
+    const isLiveScoreOrigin = provider === 'livescore' || /^ls[_:]/i.test(currentEventId) || /^ls:/i.test(String(match.source?.uid || ''));
+    if (!isLiveScoreOrigin && /^\d{6,}$/.test(currentEventId)) {
         return currentEventId;
     }
-    // Cross-provider lookup: find canonical ESPN match on same date with matching teams
+    // Cross-provider lookup: find canonical ESPN match on same date with matching teams & compatible tier
     if (match.date) {
         const hName = match.home?.name || match.home?.display_name || '';
         const aName = match.away?.name || match.away?.display_name || '';
@@ -3561,13 +3723,14 @@ async function resolveMatchEspnId(match, rawEventId = '') {
             const candidates = await SoccerMatch.find({
                 _id: { $ne: match._id },
                 date: { $gte: minDate, $lte: maxDate },
+                'source.provider': { $ne: 'livescore' },
                 'source.event_id': { $regex: /^\d{6,}$/ }
             }).lean();
             for (const cand of candidates) {
                 const candH = cand.home?.name || cand.home?.display_name || '';
                 const candA = cand.away?.name || cand.away?.display_name || '';
-                if ((areTeamNamesMatching(candH, hName) && areTeamNamesMatching(candA, aName)) ||
-                    (areTeamNamesMatching(candH, aName) && areTeamNamesMatching(candA, hName))) {
+                if (areTeamNamesMatching(candH, hName, cand.league_slug, match.league_slug) &&
+                    areTeamNamesMatching(candA, aName, cand.league_slug, match.league_slug)) {
                     const resolvedId = String(cand.source?.event_id);
                     SoccerMatch.updateOne({ _id: match._id }, { $set: { 'source.espn_id': resolvedId } }).catch(() => {});
                     return resolvedId;
@@ -4045,7 +4208,10 @@ async function cleanupStuckMatchesAndPurgeNcaa() {
             const teamsKey = [homeNorm, awayNorm].sort().join('_vs_');
             const rawD = m.scoreboard_date || (m.date ? m.date.toISOString().slice(0, 10) : '');
             const dateKey = String(rawD).replace(/[^0-9]/g, '').slice(0, 8);
-            const sig = `${teamsKey}_${dateKey}_${categoryKey}`;
+            const rawSlug = String(m.league_slug || '').trim().toLowerCase();
+            const isWeakSlug = !rawSlug || rawSlug === 'other' || rawSlug === 'w.other' || rawSlug === 'international' || rawSlug === 'all' || rawSlug.endsWith('.lower');
+            // Include canonical league slug so distinct competitions (e.g. esp.1 Barcelona vs esp.3 / ecu.1 / uefa.champions) are never deleted as duplicates
+            const sig = `${teamsKey}_${dateKey}_${categoryKey}_${isWeakSlug ? 'weak' : rawSlug}`;
 
             if (signatureMap.has(sig)) {
                 const primary = signatureMap.get(sig);
@@ -4150,10 +4316,10 @@ async function syncLiveScoreInPlay() {
             const a = normalizeTeamName(m.away?.name || m.away?.display_name || '');
             if (h && a) {
                 const tier = getMatchTier(m.home?.name || m.home?.display_name, m.away?.name || m.away?.display_name, m.league_slug);
+                const dKey = m.scoreboard_date || (m.date ? formatDateToScoreboard(new Date(m.date)) : '');
+                bySig.set(`${h}_vs_${a}_${m.league_slug}_${tier}_${dKey}`, m);
                 bySig.set(`${h}_vs_${a}_${m.league_slug}_${tier}`, m);
-                bySig.set(`${h}_vs_${a}_${tier}`, m);
-                bySig.set(`${a}_vs_${h}_${m.league_slug}_${tier}`, m);
-                bySig.set(`${a}_vs_${h}_${tier}`, m);
+                bySig.set(`${h}_vs_${a}_${tier}_${dKey}`, m);
             }
         }
 
@@ -4374,12 +4540,16 @@ async function syncLiveScoreInPlay() {
                 const homeCrest = formatLiveScoreLogo(h.Img || h.ImgUrl || h.logo || '');
                 const awayCrest = formatLiveScoreLogo(a.Img || a.ImgUrl || a.logo || '');
 
-                // Zero-latency in-memory lookup
+                // Zero-latency in-memory lookup (forward orientation + same date/league to prevent cross-competition or reverse-fixture collisions)
                 const hNorm = normalizeTeamName(homeName);
                 const aNorm = normalizeTeamName(awayName);
                 const tier = getMatchTier(homeName, awayName, matchSlug);
-                const sig = `${hNorm}_vs_${aNorm}_${tier}`;
-                const existingMatch = byEventId.get(eid) || bySig.get(`${hNorm}_vs_${aNorm}_${matchSlug}_${tier}`) || bySig.get(sig);
+                const isWeakIncoming = !matchSlug || matchSlug === 'other' || matchSlug === 'w.other' || matchSlug === 'international' || matchSlug.endsWith('.lower');
+                const exactSigMatch = bySig.get(`${hNorm}_vs_${aNorm}_${matchSlug}_${tier}_${scoreboardDate}`) || bySig.get(`${hNorm}_vs_${aNorm}_${matchSlug}_${tier}`);
+                const dateSigCandidate = bySig.get(`${hNorm}_vs_${aNorm}_${tier}_${scoreboardDate}`);
+                const isWeakCandidate = !dateSigCandidate?.league_slug || dateSigCandidate.league_slug === 'other' || dateSigCandidate.league_slug === 'w.other' || dateSigCandidate.league_slug === 'international' || dateSigCandidate.league_slug.endsWith('.lower');
+                const safeDateMatch = (dateSigCandidate && (isWeakIncoming || isWeakCandidate || dateSigCandidate.league_slug === matchSlug)) ? dateSigCandidate : null;
+                const existingMatch = byEventId.get(eid) || exactSigMatch || safeDateMatch;
 
                 // Never overwrite a legitimately completed match with an in-play or scheduled match,
                 // EXCEPT revive prematurely finalized matches inside the < 102m impossible-FT window or with higher live score (< 155m)
@@ -4524,13 +4694,12 @@ async function syncLiveScoreInPlay() {
                         play_by_play_available: true,
                         broadcasts: [],
                         key_events: [],
-                        created_at: now,
                         last_synced_at: now
                     };
 
                     matchBulkOps.push({
                         updateOne: {
-                            filter: { 'source.provider': 'livescore', 'source.event_id': eid, league_slug: targetSlug },
+                            filter: { 'source.provider': 'livescore', 'source.event_id': eid, league_slug: matchSlug },
                             update: { $set: matchDoc, $setOnInsert: { created_at: now } },
                             upsert: true
                         }
