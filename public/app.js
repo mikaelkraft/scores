@@ -4744,31 +4744,42 @@
     function parseTimelineClockMinute(raw, text = '') {
         if (raw === null || raw === undefined) raw = '';
         const str = String(raw).trim();
+        const combined = `${str} ${text || ''}`.toLowerCase();
+
+        // 0. Explicit kickoff / start-of-match milestones must stay at minute 0 (never misclassified as HT by "half")
+        if (/\b(first\s+half\s+begins?|1st\s+half\s+begins?|start\s+of\s+(?:the\s+)?(?:first|1st)\s+half|kick[\s-]?off|match\s+begins?|match\s+started)\b/i.test(combined)) {
+            return 0;
+        }
         // 1. Check for stoppage time like 45+2', 45+2, 90+4'
         const stoppageMatch = str.match(/^(\d{1,3})\s*\+\s*(\d{1,2})/);
         if (stoppageMatch) {
             return parseInt(stoppageMatch[1], 10) + (parseInt(stoppageMatch[2], 10) * 0.01);
         }
-        // 2. Check for regular minute like 45', 84
+        // 2. Check for regular minute like 45', 84 (allow 0' to fall through only if text names a later milestone)
         const minMatch = str.match(/^(\d{1,3})/);
         if (minMatch) {
-            return parseInt(minMatch[1], 10);
+            const parsed = parseInt(minMatch[1], 10);
+            if (parsed > 0 || !/\b(ht|half[\s-]?time|halftime|first\s+half\s+ends?|1st\s+half\s+ends?|second\s+half|2nd\s+half|full[\s-]?time|fulltime|ft|match\s+ends?)\b/i.test(combined)) {
+                return parsed;
+            }
         }
-        // 3. Named milestones
-        const lower = (str + ' ' + (text || '')).toLowerCase();
-        if (lower.includes('ht') || lower.includes('half') || lower.includes('halftime')) {
-            return 45.99;
-        }
-        if (lower.includes('ft') || lower.includes('full') || lower.includes('fulltime') || lower.includes('ended')) {
+        // 3. Named milestones (strict word boundaries; FT checked before HT so "Second Half ends" -> FT, not HT)
+        if (/\b(full[\s-]?time|fulltime|ft|match\s+ends?|match\s+ended|second\s+half\s+ends?|2nd\s+half\s+ends?|end\s+of\s+(?:the\s+)?(?:second|2nd)\s+half|final\s+whistle)\b/i.test(combined)) {
             return 999;
         }
-        // 4. Try extracting minute from text (e.g. "Goal (48')", "Substitution 84'", "45+2' yellow card")
+        if (/\b(second\s+half\s+begins?|2nd\s+half\s+begins?|start\s+of\s+(?:the\s+)?(?:second|2nd)\s+half)\b/i.test(combined)) {
+            return 45.995;
+        }
+        if (/\b(ht|half[\s-]?time|halftime|first\s+half\s+ends?|1st\s+half\s+ends?|end\s+of\s+(?:the\s+)?(?:first|1st)\s+half)\b/i.test(combined)) {
+            return 45.99;
+        }
+        // 4. Try extracting explicit minute from text (require prime ' or min/minute so score digits are never parsed as minutes)
         if (text) {
-            const textStoppage = String(text).match(/\b(\d{1,3})\s*\+\s*(\d{1,2})['’]?\b/);
+            const textStoppage = String(text).match(/\b(\d{1,3})\s*\+\s*(\d{1,2})['’]/);
             if (textStoppage) {
                 return parseInt(textStoppage[1], 10) + (parseInt(textStoppage[2], 10) * 0.01);
             }
-            const textMin = String(text).match(/\b(\d{1,3})['’]?\b/);
+            const textMin = String(text).match(/\b(\d{1,3})(?:['’]|\s*(?:min|minute)s?\b)/i);
             if (textMin) {
                 const m = parseInt(textMin[1], 10);
                 if (m <= 130) return m;
@@ -5136,6 +5147,8 @@
                     const exPlayer = (ex.athlete?.displayName || ex.athlete?.fullName || ex.player || '').trim().toLowerCase();
 
                     if (exKind === kind && (!side || !exSide || side === exSide)) {
+                        // Never fuzzy-collapse distinct playerless generic/milestone events (e.g. "First Half ends" vs "Second Half begins")
+                        if (kind === 'event' && !player && !exPlayer) continue;
                         const closeTime = Math.abs(exMin - minuteNum) <= 1.5;
                         const samePlayer = (player && exPlayer) ? (player.includes(exPlayer) || exPlayer.includes(player)) : (Boolean(player || exPlayer) ? (cleanCurText.includes(exPlayer) || cleanExText.includes(player)) : true);
                         if (closeTime && samePlayer) {
@@ -5185,7 +5198,12 @@
                     else if (kind.includes('end') || kind.includes('ft')) text = 'Full-time';
                     else text = player ? `Match incident — ${player}` : 'Match incident';
                 }
-                const displayMinute = String(event.clock || '').trim() || (event.clockValue === 45.99 ? 'HT' : (event.clockValue > 0 ? `${Math.round(event.clockValue)}'` : '—'));
+                const displayMinute = String(event.clock || '').trim()
+                    || (event.clockValue === 999 ? 'FT'
+                        : (event.clockValue === 45.995 ? "46'"
+                            : (event.clockValue === 45.99 ? 'HT'
+                                : (event.clockValue > 0 ? `${Math.round(event.clockValue)}'`
+                                    : (/\b(first\s+half\s+begins?|1st\s+half\s+begins?|kick[\s-]?off|match\s+begins?)\b/i.test(text) ? 'KO' : '—')))));
                 return `<div class="timeline-item">
                 <span class="timeline-minute">${escapeHtml(displayMinute)}</span>
                 ${eventBadge(event.kind)}

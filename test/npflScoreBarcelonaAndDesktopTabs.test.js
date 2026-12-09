@@ -283,3 +283,38 @@ test('Desktop telemetry modal tabs provide scroll arrows, wheel-to-horizontal sc
     const syncSrc = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
     assert.ok(syncSrc.includes('const isMissedPen = inc.IT === 38;'), 'LiveScore IT === 38 must be classified as Missed Penalty, not Goal');
 });
+
+test('Timeline parser keeps "First Half begins" at kickoff (0), never at HT (45.99), and orders all half/FT milestones accurately', () => {
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const startIdx = appJs.indexOf('function parseTimelineClockMinute(');
+    const endIdx = appJs.indexOf('function normalizeMatchEvent(');
+    assert.ok(startIdx > 0 && endIdx > startIdx, 'Must locate parseTimelineClockMinute in public/app.js');
+
+    const sandbox = { module: { exports: {} } };
+    vm.runInNewContext(`${appJs.slice(startIdx, endIdx)}\nmodule.exports = { parseTimelineClockMinute };`, sandbox);
+    const { parseTimelineClockMinute } = sandbox.module.exports;
+
+    // "First Half begins." must NEVER be placed at 45.99 (HT)
+    assert.equal(parseTimelineClockMinute('', 'First Half begins.'), 0);
+    assert.equal(parseTimelineClockMinute("0'", 'First Half begins.'), 0);
+    assert.equal(parseTimelineClockMinute('', 'Kickoff'), 0);
+
+    // Half-time / end of 1st half -> 45.99
+    assert.equal(parseTimelineClockMinute('', 'First Half ends, Arsenal 0, Chelsea 0.'), 45.99);
+    assert.equal(parseTimelineClockMinute('HT', 'Half Time'), 45.99);
+
+    // Second half begins sorts cleanly AFTER First Half ends
+    assert.equal(parseTimelineClockMinute('', 'Second Half begins.'), 45.995);
+    assert.ok(parseTimelineClockMinute('', 'Second Half begins.') > parseTimelineClockMinute('', 'First Half ends.'));
+
+    // Second Half ends / Match ends -> 999 (FT), NOT 45.99 (HT)
+    assert.equal(parseTimelineClockMinute('', 'Second Half ends, Arsenal 1, Chelsea 1.'), 999);
+    assert.equal(parseTimelineClockMinute('', 'Match ends, Arsenal 1, Chelsea 1.'), 999);
+
+    // Substring "ht" in player/team names (e.g. Wright, Brighton, right-footed) must NEVER trigger HT (45.99)
+    assert.equal(parseTimelineClockMinute('', 'Goal! Haji Wright right footed shot (18\')'), 18);
+    assert.equal(parseTimelineClockMinute('', 'Yellow Card: Brighton player'), 0);
+
+    // Distinct playerless milestone events must not fuzzy-collapse into each other
+    assert.ok(appJs.includes("if (kind === 'event' && !player && !exPlayer) continue;"), 'Playerless generic milestones must not fuzzy-collapse into each other');
+});
