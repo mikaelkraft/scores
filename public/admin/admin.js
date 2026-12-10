@@ -418,18 +418,11 @@ function collectPartnerAttributionsFromEditor() {
 function renderPartnersEditor(items) {
     const host = document.getElementById('partners-editor-list');
     if (!host) return;
-    const list = Array.isArray(items) && items.length ? items : [{
-        active: true,
-        category: 'Partner',
-        label: 'SportScore',
-        html: '<a href="https://sportscore.com/" rel="dofollow" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#0a1e3d;color:#fff;border-radius:50%;text-decoration:none;font:700 .78rem system-ui,sans-serif;">SS</a>',
-        linkUrl: 'https://sportscore.com/',
-        linkTitle: 'Powered by SportScore',
-        width: 28,
-        height: 28,
-        rel: 'dofollow',
-        openInNewTab: true
-    }];
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+        host.innerHTML = '<p style="color:var(--text-muted);font-size:12.5px;margin:0 0 8px;">No custom footer attributions configured. Click "+ Add Brand / Sponsor Logo" below to add one.</p>';
+        return;
+    }
     host.innerHTML = list.map((p) => {
         const esc = (s) => String(s || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
         const cat = p.category || 'Supported';
@@ -439,7 +432,7 @@ function renderPartnersEditor(items) {
                 <button type="button" class="btn-secondary" onclick="this.closest('.partner-row').remove()">Remove</button>
             </div>
             <div class="form-grid">
-                <div class="form-group"><label>Brand Label / Name</label><input class="partner-label" placeholder="e.g. Nike, SportyBet, SportScore" value="${esc(p.label)}"></div>
+                <div class="form-group"><label>Brand Label / Name</label><input class="partner-label" placeholder="e.g. Nike, SportyBet, Norra AI" value="${esc(p.label)}"></div>
                 <div class="form-group"><label>Type / Badge</label>
                     <select class="partner-category">
                         <option value="Supported" ${cat === 'Supported' ? 'selected' : ''}>Supported Brand</option>
@@ -466,26 +459,6 @@ function renderPartnersEditor(items) {
 function addPartnerRow() {
     const current = collectPartnerAttributionsFromEditor();
     current.push({ active: true, category: 'Sponsored', label: '', html: '', imageUrl: '', linkUrl: '', linkTitle: '', width: 28, height: 28, rel: 'nofollow sponsored', openInNewTab: true });
-    renderPartnersEditor(current);
-}
-
-function addSportScoreRow() {
-    const current = collectPartnerAttributionsFromEditor();
-    const hasSS = current.some(p => String(p.label || p.linkTitle || p.linkUrl).toLowerCase().includes('sportscore'));
-    if (!hasSS) {
-        current.push({
-            active: true,
-            category: 'Attribution',
-            label: 'SportScore',
-            html: '<a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#0a1e3d;color:#fff;border-radius:50%;text-decoration:none;font:700 .78rem system-ui,sans-serif;">SS</a>',
-            linkUrl: 'https://sportscore.com/',
-            linkTitle: 'Powered by SportScore',
-            width: 28,
-            height: 28,
-            rel: 'dofollow',
-            openInNewTab: true
-        });
-    }
     renderPartnersEditor(current);
 }
 

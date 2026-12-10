@@ -142,10 +142,21 @@ function setReadyBoard(dateKey, matches) {
 }
 
 function parseClockMinutes(m) {
-    const raw = String(m?.status?.clock || m?.status?.detail || '').trim();
-    if (/^(HT|Half\s*Time)$/i.test(raw)) return 45.5;
-    if (/90\+|9[0-9]|1[0-2][0-9]|AET|ET|Pen/i.test(raw)) return 90;
-    const match = raw.match(/(\d+)/);
+    const raw = (typeof m === 'string')
+        ? m.trim()
+        : String(m?.status?.clock || m?.status?.detail || '').trim();
+    if (!raw) return 0;
+    if (/^(FT|Full\s*Time|Final|AET|AP|Finished|Postp|Canc|Abd)/i.test(raw)) return 130;
+    if (/^(HT|Half[\s-]*Time|Halftime|Break)$/i.test(raw)) return 45.5;
+    if (/^(ET|Pen\.?|Penalties)$/i.test(raw)) return 105;
+    // Stoppage time: 45'+1' / 45+6' -> 45.01..45.30 (strictly < HT 45.5 < 46'); 90'+4' -> 90.04
+    const stopMatch = raw.match(/^(\d{1,3})['’]?\s*\+\s*(\d{1,2})['’]?$/);
+    if (stopMatch) {
+        const base = parseInt(stopMatch[1], 10);
+        const added = Math.min(parseInt(stopMatch[2], 10), 30);
+        return base + (added * 0.01);
+    }
+    const match = raw.match(/(\d{1,3})/);
     return match ? parseInt(match[1], 10) : 0;
 }
 
@@ -880,6 +891,7 @@ module.exports = {
     patchMatchesInBoards,
     reconcileSummaryWithBoardAndEvents,
     extractScoreFromKeyEvents,
+    parseClockMinutes,
     hasActiveMatchWindow,
     getNextWatSyncDelayMs,
     clearBoardCache

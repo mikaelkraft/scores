@@ -290,8 +290,8 @@
                 var activePartners = cfg.partnerAttributions.filter(function (p) {
                     return p && p.active !== false && p.enabled !== false && (p.html || p.label || p.name || p.imageUrl || p.logoUrl);
                 });
+                var row = partnersEl.querySelector('.footer-partners-row');
                 if (activePartners.length > 0) {
-                    var row = partnersEl.querySelector('.footer-partners-row');
                     if (row) {
                         row.innerHTML = activePartners.map(function (p) {
                             if (p.html && String(p.html).trim()) {
@@ -308,6 +308,11 @@
                         }).join('');
                     }
                     partnersEl.hidden = false;
+                    partnersEl.style.display = '';
+                } else {
+                    if (row) row.innerHTML = '';
+                    partnersEl.hidden = true;
+                    partnersEl.style.display = 'none';
                 }
             }
         }

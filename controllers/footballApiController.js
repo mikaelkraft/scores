@@ -21,7 +21,7 @@ const {
     statisticsToBoxscore
 } = require('../services/sportScoreService');
 
-const { optionalApiKeyAuth, assertLeagueAccess, getAllowedLeaguesForKey, PLAN_LIMITS, hasFeature, requireFeature, getPlanConfig } = require('../middleware/apiKeyAuth');
+const { optionalApiKeyAuth, assertLeagueAccess, getAllowedLeaguesForKey, PLAN_LIMITS, hasFeature, requireFeature, getPlanConfig, isWebClientRequest } = require('../middleware/apiKeyAuth');
 const dailyBoardCache = require('../services/dailyBoardCache');
 const { normalizeCountryName: normalizeCountryNameFn } = require('../services/soccerSyncService');
 const normalizeCountryName = normalizeCountryNameFn || ((x) => x);
@@ -1185,7 +1185,7 @@ async function fetchFreshWorldwideLiveMatches() {
     const byPair = new Map();
 
     const liveScoreOf = (m) => {
-        const clockN = parseInt(String(m.status?.clock || m.status?.detail || '').replace(/\D/g, ''), 10) || 0;
+        const clockN = dailyBoardCache.parseClockMinutes(m);
         return (
             (m.home?.logo ? 3 : 0) + (m.away?.logo ? 3 : 0) +
             (m.source?.provider === 'espn' ? 2 : 0) +
@@ -1224,10 +1224,10 @@ async function fetchFreshWorldwideLiveMatches() {
                 }
             }
             const secClock = secondary.status?.clock;
-            if (secClock && String(secClock).match(/\d|HT|ET/) && secClock !== "45'") {
+            if (secClock && String(secClock).match(/\d|HT|ET/i) && secClock !== "45'") {
                 const wClock = winner.status?.clock;
-                const wN = parseInt(String(wClock || '').replace(/\D/g, ''), 10) || 0;
-                const sN = parseInt(String(secClock || '').replace(/\D/g, ''), 10) || 0;
+                const wN = dailyBoardCache.parseClockMinutes(String(wClock || ''));
+                const sN = dailyBoardCache.parseClockMinutes(String(secClock || ''));
                 if (sN >= wN) {
                     winner.status = winner.status || {};
                     winner.status.clock = secClock;
@@ -1322,6 +1322,30 @@ async function fetchFreshWorldwideLiveMatches() {
 
     for (const m of candidateMatches) {
         if (!m) continue;
+        // Canonicalize split competition headers (Saudi Pro League, Chilean League Cup)
+        try {
+            const rawSlug = String(m.league?.slug || m.league_slug || '').toLowerCase().trim();
+            const rawName = String(m.league?.name || m.note || '').trim();
+            const rawCountry = String(m.league?.country || '').trim();
+            const blob = `${rawSlug} ${rawName} ${rawCountry}`.toLowerCase();
+            const isSaudiBlob = rawSlug.startsWith('ksa.') || rawSlug.startsWith('sau.') || rawCountry.toLowerCase().includes('saudi') || /\b(saudi|roshn)\b/.test(blob);
+            const isSaudiNonTop = /\b(cup|king|super\s*cup|yelo|first\s+division|1st\s+division|division\s*1|second\s+division|2nd\s+division|women|u-?2[0-3]|u-?1[5-9]|youth)\b/.test(blob) || /\.(2|3|4|cup|super_cup|w\.)/.test(rawSlug);
+            if (isSaudiBlob && !isSaudiNonTop && (rawSlug === 'ksa.1' || rawSlug === 'sau.1' || rawSlug === 'ksa.lower' || /\b(pro\s+league|professional\s+league|roshn|saudi\s+(?:arabian\s+)?(?:pro\s+|professional\s+)?league)\b/.test(blob))) {
+                m.league_slug = 'ksa.1';
+                if (m.league) {
+                    m.league.slug = 'ksa.1';
+                    m.league.name = 'Saudi Pro League';
+                    m.league.country = 'Saudi Arabia';
+                }
+            } else if ((rawSlug.startsWith('chi.') || rawCountry.toLowerCase() === 'chile' || /\b(chile|chilean|copa\s+de\s+la\s+liga)\b/.test(blob)) && (/\b(league\s*cup|copa\s+de\s+la\s+liga)\b/.test(blob) || rawSlug === 'chi.league_cup')) {
+                m.league_slug = 'chi.league_cup';
+                if (m.league) {
+                    m.league.slug = 'chi.league_cup';
+                    m.league.name = 'Chilean League Cup';
+                    m.league.country = 'Chile';
+                }
+            }
+        } catch (_) {}
         const id = String(m.id || m.uid || m.source?.event_id || m.source?.livescore_id || '').trim();
         const score = liveScoreOf(m);
         const pair = pairKeyOf(m);
@@ -2733,7 +2757,9 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 if (secIsLive && !winIsCompleted) {
                     const secClock = secondary.status?.clock;
                     const secDetail = secondary.status?.detail;
-                    if (secClock && isConcreteClock(secClock) && secClock !== "45'") {
+                    const winClockOrder = dailyBoardCache.parseClockMinutes(String(winner.status?.clock || winner.status?.detail || ''));
+                    const secClockOrder = dailyBoardCache.parseClockMinutes(String(secClock || secDetail || ''));
+                    if (secClock && isConcreteClock(secClock) && secClock !== "45'" && (!winIsLive || secClockOrder >= winClockOrder)) {
                         winner.status.clock = secClock;
                         if (secDetail && isConcreteClock(secDetail)) {
                             winner.status.detail = secDetail;
@@ -2939,8 +2965,9 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const looksWomenBlob = (s) => /\b(women|woman|femenil|femenino|ladies|wfc)\b|\sW\b|\(W\)/i.test(String(s || ''));
         const leagueFamily = (slug) => {
             let s = String(slug || '').toLowerCase();
-            // Alias El Salvador / duplicate competition ids
+            // Alias El Salvador / Saudi Pro League / duplicate competition ids
             if (/salvador|slv\./.test(s)) s = 'slv.1';
+            if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') s = 'ksa.1';
             // Keep gender in family key
             const women = /\.w\./.test(s) || /women|femenil/.test(s);
             s = s.replace(/\.w\./g, '.').replace(/\.w$/,'');
@@ -2967,7 +2994,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const softScore = (m) => {
             const hLogo = m.home?.logo || '';
             const aLogo = m.away?.logo || '';
-            const clock = parseInt(String(m.status?.clock || m.status?.detail || '').replace(/\D/g, ''), 10) || 0;
+            const clock = dailyBoardCache.parseClockMinutes(m);
             const hasScore = m.home?.score != null || m.away?.score != null;
             const isCompleted = m.status?.completed || m.status?.state === 'post' || /FT|Final|AET|AP/i.test(String(m.status?.detail || m.status?.clock || ''));
             const isLive = m.status?.isLive || m.status?.state === 'in';
@@ -2999,6 +3026,29 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     if (slug.endsWith('.w')) slug = slug.slice(0, -2) + '.1';
                     if (m.league) m.league.slug = slug;
                     m.league_slug = slug;
+                }
+                // Unify Saudi Pro League variants (sau.1, ksa.lower, Saudi Professional League, Roshn Saudi League) & Chilean League Cup
+                const lgNameLower = String(m.league?.name || m.note || '').toLowerCase();
+                const lgCountryLower = String(m.league?.country || '').toLowerCase();
+                const lgBlob = `${slug} ${lgNameLower} ${lgCountryLower}`.toLowerCase();
+                const isSaudiBlob = slug.startsWith('ksa.') || slug.startsWith('sau.') || lgCountryLower.includes('saudi') || /\b(saudi|roshn)\b/.test(lgNameLower);
+                const isSaudiNonTop = /\b(cup|king|super\s*cup|yelo|first\s+division|1st\s+division|division\s*1|second\s+division|2nd\s+division|women|u-?2[0-3]|u-?1[5-9]|youth)\b/.test(lgNameLower) || /\.(2|3|4|cup|super_cup|w\.)/.test(slug);
+                if (isSaudiBlob && !isSaudiNonTop && (slug === 'ksa.1' || slug === 'sau.1' || slug === 'ksa.lower' || /\b(pro\s+league|professional\s+league|roshn|saudi\s+(?:arabian\s+)?(?:pro\s+|professional\s+)?league)\b/.test(lgNameLower))) {
+                    slug = 'ksa.1';
+                    if (m.league) {
+                        m.league.slug = 'ksa.1';
+                        m.league.name = 'Saudi Pro League';
+                        m.league.country = 'Saudi Arabia';
+                    }
+                    m.league_slug = 'ksa.1';
+                } else if ((slug.startsWith('chi.') || lgCountryLower === 'chile' || /\b(chile|chilean|copa\s+de\s+la\s+liga)\b/.test(lgBlob)) && (/\b(league\s*cup|copa\s+de\s+la\s+liga)\b/.test(lgBlob) || slug === 'chi.league_cup')) {
+                    slug = 'chi.league_cup';
+                    if (m.league) {
+                        m.league.slug = 'chi.league_cup';
+                        m.league.name = 'Chilean League Cup';
+                        m.league.country = 'Chile';
+                    }
+                    m.league_slug = 'chi.league_cup';
                 }
                 // Demote mis-tagged lower-division clubs off top-flight boards (e.g. Turkish 1. Lig / 2. Lig out of tur.1)
                 const originalSlug = slug;
@@ -6030,14 +6080,53 @@ router.get('/sync-health', (req, res) => {
  */
 const apiMatchDetailsCache = new Map();
 
+function enforceMatchDetailPlan(payload, req, res) {
+    const keyDoc = req.apiKey || null;
+    if (!keyDoc || isWebClientRequest(req) || keyDoc.plan === 'admin' || keyDoc.plan === 'internal') {
+        return payload;
+    }
+    const leagueSlug = payload?.summary?.header?.league?.slug
+        || payload?.match?.header?.league?.slug
+        || payload?.summary?.league_slug
+        || '';
+    if (leagueSlug && !enforceLeaguePlan(req, res, leagueSlug)) {
+        return null;
+    }
+    const allowPlays = hasFeature(keyDoc, 'playByPlay');
+    const allowLineups = hasFeature(keyDoc, 'lineups');
+    const allowStats = hasFeature(keyDoc, 'stats');
+    if (allowPlays && allowLineups && allowStats) {
+        return payload;
+    }
+    const trimmedSummary = { ...(payload.summary || {}) };
+    if (!allowPlays) delete trimmedSummary.keyEvents;
+    if (!allowLineups) trimmedSummary.rosters = [];
+    if (!allowStats && trimmedSummary.boxscore?.teams) {
+        trimmedSummary.boxscore = {
+            ...trimmedSummary.boxscore,
+            teams: trimmedSummary.boxscore.teams.map(t => ({ ...t, statistics: [] }))
+        };
+    }
+    return {
+        ...payload,
+        match: trimmedSummary,
+        summary: trimmedSummary,
+        timeline: allowPlays ? (payload.timeline || []) : [],
+        telemetrySummary: allowStats ? payload.telemetrySummary : null,
+        tierNotice: `Your '${keyDoc.plan || 'free'}' plan returns match summary & scores. Upgrade to Starter ($10/mo) for play-by-play events, lineups & boxscore stats.`
+    };
+}
+
 router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
     if (!requireFeature(req, res, 'matchSummary', 'Match details')) return;
     try {
         const eventId = String(req.params.eventId).trim();
         const cached = apiMatchDetailsCache.get(eventId);
         if (cached && Date.now() < cached.expiresAt) {
+            const shaped = enforceMatchDetailPlan(cached.data, req, res);
+            if (!shaped) return;
             res.set('Cache-Control', `public, max-age=${cached.ttl}`);
-            return res.json(cached.data);
+            return res.json(shaped);
         }
 
         const isMongoId = /^[0-9a-fA-F]{24}$/.test(eventId);
@@ -6468,8 +6557,10 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
             ttl
         });
 
+        const shaped = enforceMatchDetailPlan(responsePayload, req, res);
+        if (!shaped) return;
         res.set('Cache-Control', `public, max-age=${ttl}`);
-        return res.json(responsePayload);
+        return res.json(shaped);
     } catch (err) {
         return res.status(500).json({ error: 'Failed to fetch match details: ' + err.message });
     }

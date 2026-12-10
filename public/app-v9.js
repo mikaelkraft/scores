@@ -735,6 +735,70 @@
         return s;
     }
 
+    function parseLiveClockRank(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return 0;
+        if (/^(FT|Full\s*Time|Final|AET|AP|Finished|Postp|Canc|Abd)/i.test(s)) return 130;
+        if (/^(HT|Half[\s-]*Time|Halftime|Break)$/i.test(s)) return 45.5;
+        if (/^(ET|Pen\.?|Penalties)$/i.test(s)) return 105;
+        const stop = s.match(/^(\d{1,3})['’]?\s*\+\s*(\d{1,2})['’]?$/);
+        if (stop) return parseInt(stop[1], 10) + Math.min(parseInt(stop[2], 10), 30) * 0.01;
+        const m = s.match(/(\d{1,3})/);
+        return m ? parseInt(m[1], 10) : 0;
+    }
+
+    function canonicalizeLeagueGroupKey(league) {
+        const rawSlug = String(league?.slug || '').toLowerCase().trim();
+        const rawName = String(league?.name || '').trim();
+        const rawCountry = String(league?.country || '').trim();
+        const blob = `${rawSlug} ${rawName} ${rawCountry}`.toLowerCase();
+
+        if (rawSlug.startsWith('fra.coupe')) {
+            league.slug = 'fra.coupe_de_france';
+            league.name = 'Coupe de France';
+            league.country = 'France';
+            return 'fra.coupe_de_france';
+        }
+        // Unify Chilean League Cup / Copa de la Liga & Copa Chile so group/stage games never split under multiple cup headers
+        const isChile = rawSlug.startsWith('chi.') || rawCountry.toLowerCase() === 'chile' || /\b(chile|chilean|copa\s+chile|copa\s+de\s+la\s+liga)\b/i.test(blob);
+        if (isChile && (/\b(league\s*cup|copa\s+de\s+la\s+liga)\b/i.test(blob) || rawSlug === 'chi.league_cup')) {
+            league.slug = 'chi.league_cup';
+            league.name = 'Chilean League Cup';
+            league.country = 'Chile';
+            return 'chi.league_cup';
+        }
+        if (isChile && (/\b(copa\s+chile|chile\s+cup)\b/i.test(blob) || rawSlug === 'chi.cup' || rawSlug === 'chi.copa_chi')) {
+            league.slug = 'chi.cup';
+            league.name = 'Copa Chile';
+            league.country = 'Chile';
+            return 'chi.cup';
+        }
+        // Unify Saudi Pro League variants (ksa.1, sau.1, ksa.lower, Roshn Saudi League, Saudi Professional League) under one header
+        const isSaudi = rawSlug.startsWith('ksa.') || rawSlug.startsWith('sau.') || rawCountry.toLowerCase().includes('saudi') || /\b(saudi|roshn)\b/i.test(blob);
+        const isSaudiNonTop = /\b(cup|king|super\s*cup|yelo|first\s+division|1st\s+division|division\s*1|second\s+division|2nd\s+division|women|u-?2[0-3]|u-?1[5-9]|youth)\b/i.test(blob) || /\.(2|3|4|cup|super_cup|w\.)/i.test(rawSlug);
+        if (isSaudi && !isSaudiNonTop && (rawSlug === 'ksa.1' || rawSlug === 'sau.1' || rawSlug === 'ksa.lower' || /\b(pro\s+league|professional\s+league|roshn|saudi\s+(?:arabian\s+)?(?:pro\s+|professional\s+)?league)\b/i.test(blob))) {
+            league.slug = 'ksa.1';
+            league.name = 'Saudi Pro League';
+            league.country = 'Saudi Arabia';
+            return 'ksa.1';
+        }
+
+        if (rawSlug && rawSlug !== 'w.other' && rawSlug !== 'other' && !rawSlug.endsWith('.lower')) {
+            return rawSlug;
+        }
+        // Strip group/zone/round stage suffixes (e.g. "League Cup - Group A" vs "League Cup - Group B") so same cup unifies under one header
+        const baseName = rawName
+            .replace(/\s*[-:–—]\s*(?:group|grupo|zone|zona|round|stage|fase|jornada|matchday|leg|play-?offs?|quarter-?finals?|semi-?finals?|final)\b.*$/i, '')
+            .replace(/\s+(?:group|grupo|zone|zona)\s+[a-z0-9]+$/i, '')
+            .trim() || rawName || 'other';
+        if (baseName && baseName !== rawName && /\b(cup|copa|pokal|coupe|coppa|trophy|shield)\b/i.test(baseName)) {
+            league.name = baseName;
+        }
+        const normCountry = rawCountry.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const normName = baseName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        return `league_${rawSlug || 'other'}_${normCountry ? normCountry + '_' : ''}${normName}`;
+    }
+
     function formatMatchClock(status, type = {}) {
         // Collect all potential clock sources in priority order:
         const candidates = [
@@ -1332,6 +1396,15 @@
                 if (winner.home && secondary.home?.winner !== undefined) winner.home.winner = secondary.home.winner;
                 if (winner.away && secondary.away?.winner !== undefined) winner.away.winner = secondary.away.winner;
             } else if ((secIsCompleted && winIsCompleted) || (secIsLive && winIsLive)) {
+                if (secIsLive && winIsLive) {
+                    const winClock = winner.status?.clock || winner.status?.detail;
+                    const secClock = secondary.status?.clock || secondary.status?.detail;
+                    if (isConcreteClock(secClock) && parseLiveClockRank(secClock) > parseLiveClockRank(winClock)) {
+                        if (!winner.status) winner.status = {};
+                        winner.status.clock = secClock;
+                        winner.status.detail = secondary.status?.detail || secClock;
+                    }
+                }
                 const winH = Number(winner.home?.score);
                 const winA = Number(winner.away?.score);
                 const secH = Number(secondary.home?.score ?? secondary.competitions?.[0]?.competitors?.[0]?.score);
@@ -3105,13 +3178,11 @@
                 return;
             }
 
-            // Group live matches by specific league (isolating distinct women & cup competitions)
+            // Group live matches by specific league (unifying same cup/competition across stages & providers)
             const groupsMap = new Map();
             for (const m of dedupedLive) {
                 const league = enrichLeagueMeta(m.league, m);
-                const groupKey = (league.slug && league.slug !== 'w.other' && league.slug !== 'other')
-                    ? league.slug
-                    : `league_${league.slug || 'other'}_${(league.name || 'other').toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+                const groupKey = canonicalizeLeagueGroupKey(league);
 
                 if (!groupsMap.has(groupKey)) {
                     groupsMap.set(groupKey, {
@@ -3493,15 +3564,7 @@
                 const groupsMap = new Map();
                 for (const m of dedupedMatches) {
                     const league = enrichLeagueMeta(m.league, m);
-                    let groupKey = (league.slug && league.slug !== 'w.other' && league.slug !== 'other')
-                        ? league.slug
-                        : `league_${league.slug || 'other'}_${(league.name || 'other').toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
-
-                    if (groupKey.startsWith('fra.coupe')) {
-                        groupKey = 'fra.coupe_de_france';
-                        league.name = 'Coupe de France';
-                        league.country = 'France';
-                    }
+                    const groupKey = canonicalizeLeagueGroupKey(league);
 
                     if (!groupsMap.has(groupKey)) {
                         groupsMap.set(groupKey, {
@@ -3598,7 +3661,7 @@
                 const hLogo = home.team?.logo || ev.home?.logo || '';
                 const isEspn = hLogo.includes('espncdn') || /^\d{6,}$/.test(String(ev.id));
                 const isSpecificLeague = league?.slug && league.slug !== 'other' && league.slug !== 'w.other';
-                const clockNum = parseInt(String(ev.status?.clock || ev.status?.detail || '').replace(/\D/g, ''), 10) || 0;
+                const clockNum = parseLiveClockRank(ev.status?.clock || ev.status?.detail || '');
                 const { home: hs, away: as_ } = competitorsFromEvent(ev);
                 const hasScore = (hs.score != null && hs.score !== '' && hs.score !== '-') || (as_?.score != null && as_?.score !== '');
                 const hasLogo = !!(hs.team?.logo || as_?.team?.logo);
@@ -6927,22 +6990,14 @@
     function renderFooterPartners(items, sectionTitle = '') {
         const host = document.getElementById('footer-partners');
         if (!host) return;
-        let list = Array.isArray(items) ? items.filter(p => p && p.active !== false) : [];
-        const hasSS = list.some(p => String(p.label || p.linkTitle || p.linkUrl).toLowerCase().includes('sportscore'));
-        if (!hasSS) {
-            list = [
-                ...list,
-                {
-                    active: true,
-                    category: 'Partner',
-                    label: 'SportScore',
-                    html: '<a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#0a1e3d;color:#fff;border-radius:50%;text-decoration:none;font:700 .78rem system-ui,sans-serif;">SS</a>',
-                    linkUrl: 'https://sportscore.com/',
-                    linkTitle: 'Powered by SportScore',
-                    rel: 'dofollow'
-                }
-            ];
+        const list = Array.isArray(items) ? items.filter(p => p && p.active !== false) : [];
+        if (!list.length) {
+            host.innerHTML = '';
+            host.hidden = true;
+            host.style.display = 'none';
+            return;
         }
+        host.style.display = '';
         const itemsHtml = list.map(p => {
             const w = Number(p.width) > 0 ? Number(p.width) : 28;
             const h = Number(p.height) > 0 ? Number(p.height) : 28;

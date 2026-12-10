@@ -1472,7 +1472,7 @@ function enforceCountryOnSlug(slug, countryName = '', leagueName = '') {
     const actual = slug ? String(slug).split('.')[0] : '';
     if (slug && actual === expected) {
         if (slug.endsWith('.1')) {
-            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|npfl|epl|super lig|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership/i.test(leagueName);
+            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|pro league|professional league|roshn|npfl|epl|super lig|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership/i.test(leagueName);
             if (!isTopFlightKeyword && leagueName && !/division 1|1st division|top division|first division/i.test(leagueName)) {
                 return `${expected}.lower`;
             }
@@ -2407,9 +2407,18 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         return 'per.1';
     }
 
-    // --- CHILE (Primera División Chile) ---
+    // --- CHILE (Primera División, Primera B, Copa Chile & Chilean League Cup) ---
     const isChile = country.includes('chile') || text.includes('colo-colo') || text.includes('universidad de chile') || scd.includes('chi.');
     if (isChile) {
+        if (/\b(league\s*cup|copa\s+de\s+la\s+liga)\b/i.test(text) || scd.includes('league_cup') || scd.includes('copa_de_la_liga')) {
+            return 'chi.league_cup';
+        }
+        if (/\b(copa\s+chile|chile\s+cup|\bcup\b|\bcopa\b)\b/i.test(text) || scd.includes('copa') || scd.includes('cup')) {
+            return 'chi.cup';
+        }
+        if (/\b(primera\s*b|ascenso|2nd|second)\b/i.test(text) || scd.includes('chi.2')) {
+            return 'chi.2';
+        }
         return 'chi.1';
     }
 
@@ -2460,8 +2469,11 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('mauritania') || text.includes('mrt.1')) return 'mrt.1';
 
     // --- MIDDLE EAST & ASIA ---
-    if (country.includes('saudi') || text.includes('roshn') || text.includes('ksa.1') || text.includes('al-hilal') || text.includes('al-nassr') || text.includes('al-ittihad')) {
+    const isSaudi = country.includes('saudi') || text.includes('saudi') || text.includes('roshn') || scd.includes('ksa.') || scd.includes('sau.') || text.includes('ksa.1') || text.includes('sau.1') || text.includes('al-hilal') || text.includes('al-nassr') || text.includes('al-ittihad');
+    if (isSaudi) {
+        if (text.includes('super cup')) return 'ksa.super_cup';
         if (text.includes('king') || text.includes('cup')) return 'ksa.cup';
+        if ((text.includes('yelo') || text.includes('ksa.2') || text.includes('sau.2') || /\b(first\s+division|1st\s+division|division\s*1|second\s+division|2nd\s+division)\b/i.test(text)) && !/\b(pro\s+league|professional\s+league|roshn)\b/i.test(text)) return 'ksa.2';
         return 'ksa.1';
     }
     if (country.includes('kuwait') || text.includes('kwt.1')) return 'kwt.1';

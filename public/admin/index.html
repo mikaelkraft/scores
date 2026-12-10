@@ -388,8 +388,8 @@
                 <div class="admin-card" style="margin-top: 20px; border: 1px dashed var(--border-subtle);">
                     <h3 style="margin-top:0;">Footer Supported &amp; Sponsored Brand Logos</h3>
                     <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 12px;">
-                        Manage brand logos displayed in the footer row (e.g. Supported By, Official Partners, Sponsored brands, and SportScore).
-                        Upload/link brand logos, configure click-through URLs, dimensions, and follow/nofollow tags. SportScore free tier requires a visible dofollow link.
+                        Manage custom brand logos &amp; attributions displayed in the footer row (e.g. Supported By, Official Partners, Sponsored brands).
+                        Upload/link brand logos, configure click-through URLs, dimensions, and follow/nofollow tags. Leave empty to hide the footer partner bar.
                     </p>
                     <div class="form-group" style="margin-bottom: 14px;">
                         <label for="setting-partner-section-title">Footer Row Label (leave blank to hide heading)</label>
@@ -398,7 +398,6 @@
                     <div id="partners-editor-list"></div>
                     <div style="display:flex; gap:10px; margin-top: 10px; flex-wrap:wrap;">
                         <button type="button" class="btn-secondary" onclick="addPartnerRow()">+ Add Brand / Sponsor Logo</button>
-                        <button type="button" class="btn-secondary" onclick="addSportScoreRow()">+ Ensure SportScore (SS)</button>
                     </div>
                 </div>
                 <div class="admin-card" style="margin-top: 20px; border: 1px dashed var(--border-subtle);">
@@ -1027,7 +1026,6 @@
             <div id="footer-partners" class="footer-partners" aria-label="Supported and sponsored partners">
                 <div class="footer-partners-heading" style="width:100%;text-align:center;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:8px;">Supported &amp; Sponsored</div>
                 <div class="footer-partners-row" style="display:inline-flex;align-items:center;justify-content:center;gap:12px 16px;flex-wrap:wrap;">
-                    <span class="footer-partner-item"><a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#0a1e3d;color:#fff;border-radius:50%;text-decoration:none;font:700 .78rem system-ui,sans-serif;">SS</a></span>
                     <span class="footer-partner-item"><a href="https://mynorra.xyz/" rel="dofollow" target="_blank" title="Powered by Norra AI" aria-label="Powered by Norra AI" style="display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:28px;line-height:28px;padding:0 12px;background:#1e40af;color:#fff;border-radius:14px;text-decoration:none;font:700 .78rem system-ui,sans-serif;white-space:nowrap;">Norra AI</a></span>
                 </div>
             </div>

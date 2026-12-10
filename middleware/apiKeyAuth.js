@@ -213,7 +213,7 @@ function requireFeature(req, res, featureName, label) {
     }
 
     // Public (no key) may use basic free features only
-    if (!keyDoc && ['h2h', 'predictions', 'bookingCodes', 'playByPlay', 'trainingData'].includes(featureName)) {
+    if (!keyDoc && ['h2h', 'predictions', 'bookingCodes', 'playByPlay', 'trainingData', 'webhooks'].includes(featureName)) {
         res.status(401).json({
             error: `${label || featureName} requires an API key on Starter or higher.`,
             upgradeUrl: '/pricing',
@@ -494,5 +494,6 @@ module.exports = {
     getAllowedLeaguesForKey,
     assertLeagueAccess,
     hasFeature,
-    requireFeature
+    requireFeature,
+    isWebClientRequest
 };

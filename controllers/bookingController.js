@@ -100,17 +100,25 @@ router.post('/api/v1/booking/convert', optionalApiKeyAuth, async (req, res) => {
         let quota = null;
 
         if (rawKey) {
-            const keyDoc = await ApiKey.findOne({ key: rawKey, active: true }).lean().catch(() => null);
+            const keyDoc = req.apiKey || req.apiKeyDoc || await ApiKey.findOne({ key: rawKey, active: true }).lean().catch(() => null);
             if (keyDoc) {
                 tier = keyDoc.plan || 'free';
-                if (tier === 'pro' || tier === 'whitelabel' || tier === 'admin') {
+                if (tier === 'pro' || tier === 'whitelabel' || tier === 'enterprise' || tier === 'admin' || tier === 'internal') {
                     quota = { allowed: true, limit: 'unlimited', remaining: 999999 };
                 } else if (tier === 'starter') {
                     // Starter tier: 500 conversions / day
                     quota = checkAndConsumeQuota(`key:${rawKey}`, 500);
                 } else {
-                    // Free Developer tier: 10 conversions / day
-                    quota = checkAndConsumeQuota(`key:${rawKey}`, 10);
+                    // Free Developer API keys do not include Booking Code Conversion (Starter+ feature per PLAN_LIMITS)
+                    return res.status(403).json({
+                        error: 'Booking code conversion is not included in the free developer plan. Upgrade to Starter ($10/mo) or higher to unlock.',
+                        plan: tier,
+                        feature: 'bookingCodes',
+                        upgradeRequired: true,
+                        requiredPlan: 'starter',
+                        upgradeUrl: '/pricing',
+                        plansUrl: '/api/plans'
+                    });
                 }
             }
         }

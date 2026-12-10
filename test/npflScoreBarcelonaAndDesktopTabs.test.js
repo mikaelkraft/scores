@@ -365,3 +365,155 @@ test('User Account Dashboard never exposes the Norra AI infinite master API key 
     assert.ok(accountCtrl.includes('rateLimitPerMinute: { $gt: 0 }'), 'GET /api/account/keys must exclude infinite (<=0) master keys');
     assert.ok(accountCtrl.includes('return res.json({ keys: sanitizedKeys, norraMasterKey: null })'), 'GET /api/account/keys must never return norraMasterKey');
 });
+
+test('45+ stoppage clocks (45\'+1\', 45+6\') always sort strictly below HT (45.5) and 2nd half (46\') so HT never gets stuck at 45+', () => {
+    const { parseClockMinutes } = require('../services/dailyBoardCache');
+
+    const c45 = parseClockMinutes("45'");
+    const c45p1 = parseClockMinutes("45'+1'");
+    const c45p6 = parseClockMinutes("45+6'");
+    const cHT = parseClockMinutes('HT');
+    const cHalfTime = parseClockMinutes('Half Time');
+    const c46 = parseClockMinutes("46'");
+    const c90p3 = parseClockMinutes("90'+3'");
+    const cFT = parseClockMinutes('FT');
+
+    assert.equal(c45, 45);
+    assert.ok(c45p1 > c45 && c45p1 < cHT, `45'+1' (${c45p1}) must be > 45 and < HT (${cHT})`);
+    assert.ok(c45p6 > c45p1 && c45p6 < cHT, `45+6' (${c45p6}) must be > 45'+1' (${c45p1}) and < HT (${cHT})`);
+    assert.equal(cHT, 45.5);
+    assert.equal(cHalfTime, 45.5);
+    assert.ok(c46 > cHT, `46' (${c46}) must be > HT (${cHT})`);
+    assert.ok(c90p3 > 90 && c90p3 < 91, `90'+3' (${c90p3}) must stay near 90, not 903`);
+    assert.ok(cFT > c90p3, `FT (${cFT}) must be > 90'+3' (${c90p3})`);
+
+    // Frontend parseLiveClockRank must follow the exact same ordering
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const startIdx = appJs.indexOf('function parseLiveClockRank(');
+    const endIdx = appJs.indexOf('function canonicalizeLeagueGroupKey(');
+    assert.ok(startIdx > 0 && endIdx > startIdx, 'Must locate parseLiveClockRank in public/app.js');
+    const sandbox = { module: { exports: {} } };
+    vm.runInNewContext(`${appJs.slice(startIdx, endIdx)}\nmodule.exports = { parseLiveClockRank };`, sandbox);
+    const { parseLiveClockRank } = sandbox.module.exports;
+
+    assert.ok(parseLiveClockRank("45'+1'") < parseLiveClockRank('HT'), 'Frontend 45\'+1\' must be < HT');
+    assert.ok(parseLiveClockRank("45+6'") < parseLiveClockRank('HT'), 'Frontend 45+6\' must be < HT');
+    assert.ok(parseLiveClockRank('HT') < parseLiveClockRank("46'"), 'Frontend HT must be < 46\'');
+
+    // Controller must use parseClockMinutes in liveScoreOf, mergeLive, and softScore
+    const ctrlJs = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+    assert.ok(ctrlJs.includes('const clockN = dailyBoardCache.parseClockMinutes(m);'), 'liveScoreOf must use parseClockMinutes');
+    assert.ok(ctrlJs.includes('const wN = dailyBoardCache.parseClockMinutes(String(wClock || \'\'));'), 'mergeLive must use parseClockMinutes');
+    assert.ok(ctrlJs.includes('const clock = dailyBoardCache.parseClockMinutes(m);'), 'softScore must use parseClockMinutes');
+});
+
+test('Footer removes hardcoded SportScore attribution while preserving custom Admin attributions and telemetry modal attribution', () => {
+    const adCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'adController.js'), 'utf8');
+    const siteModel = fs.readFileSync(path.join(ROOT, 'models', 'siteSetting.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+    const pricingHtml = fs.readFileSync(path.join(ROOT, 'public', 'pricing', 'index.html'), 'utf8');
+
+    // No hardcoded SportScore badge in footer HTML
+    assert.equal(indexHtml.includes('SportScore</span>'), false, 'index.html footer must not hardcode SportScore');
+    assert.equal(accountHtml.includes('SportScore</span>'), false, 'account/index.html footer must not hardcode SportScore');
+    assert.equal(pricingHtml.includes('SportScore</span>'), false, 'pricing/index.html footer must not hardcode SportScore');
+
+    // SiteSetting default must be empty array, allowing admin-added custom footer attributions
+    assert.ok(siteModel.includes('partnerAttributions: []'), 'SiteSetting.partnerAttributions must default to empty array');
+    assert.equal(adCtrl.includes('const hasSportScore ='), false, 'adController must not auto-inject SportScore into footer partners');
+
+    // Telemetry modal SportScore attribution must remain intact
+    assert.ok(appJs.includes('Powered by SportScore'), 'Telemetry modal must keep SportScore attribution');
+    assert.ok(appJs.includes('if (!list.length) {\n            host.innerHTML = \'\';'), 'renderFooterPartners must hide footer partners bar when admin list is empty');
+});
+
+test('Chilean League Cup and Saudi Pro League unify under single canonical headers across sync, API, and frontend', () => {
+    const { resolveLeagueSlug, enforceCountryOnSlug } = require('../services/soccerSyncService');
+
+    // Chilean League Cup vs Copa Chile vs Primera B vs Primera División
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Chilean League Cup - Group A', 'Chile'), 'Chile', 'Chilean League Cup - Group A'), 'chi.league_cup');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Copa de la Liga - Group B', 'Chile'), 'Chile', 'Copa de la Liga - Group B'), 'chi.league_cup');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Copa Chile', 'Chile'), 'Chile', 'Copa Chile'), 'chi.cup');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Primera B', 'Chile'), 'Chile', 'Primera B'), 'chi.2');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Primera División', 'Chile'), 'Chile', 'Primera División'), 'chi.1');
+
+    // Saudi Pro League variants must NEVER be demoted to ksa.lower
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Saudi Pro League', 'Saudi Arabia'), 'Saudi Arabia', 'Saudi Pro League'), 'ksa.1');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Saudi Professional League', 'Saudi Arabia'), 'Saudi Arabia', 'Saudi Professional League'), 'ksa.1');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Roshn Saudi League', 'Saudi Arabia'), 'Saudi Arabia', 'Roshn Saudi League'), 'ksa.1');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Saudi Pro League', 'Saudi Arabia', 'sau.1'), 'Saudi Arabia', 'Saudi Pro League'), 'ksa.1');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('King Cup', 'Saudi Arabia'), 'Saudi Arabia', 'King Cup'), 'ksa.cup');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Yelo League', 'Saudi Arabia'), 'Saudi Arabia', 'Yelo League'), 'ksa.2');
+
+    // Frontend canonicalizeLeagueGroupKey must collapse split Chile League Cup & Saudi Pro League headers
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const startIdx = appJs.indexOf('function canonicalizeLeagueGroupKey(');
+    const endIdx = appJs.indexOf('function formatMatchClock(');
+    assert.ok(startIdx > 0 && endIdx > startIdx, 'Must locate canonicalizeLeagueGroupKey in public/app.js');
+    const sandbox = { module: { exports: {} } };
+    vm.runInNewContext(`${appJs.slice(startIdx, endIdx)}\nmodule.exports = { canonicalizeLeagueGroupKey };`, sandbox);
+    const { canonicalizeLeagueGroupKey } = sandbox.module.exports;
+
+    const chiA = { slug: 'chi.lower', name: 'Chilean League Cup - Group A', country: 'Chile' };
+    const chiB = { slug: 'other', name: 'Copa de la Liga - Group B', country: 'Chile' };
+    assert.equal(canonicalizeLeagueGroupKey(chiA), 'chi.league_cup');
+    assert.equal(canonicalizeLeagueGroupKey(chiB), 'chi.league_cup');
+    assert.equal(chiA.name, 'Chilean League Cup');
+    assert.equal(chiB.name, 'Chilean League Cup');
+
+    const ksaA = { slug: 'ksa.1', name: 'Saudi Pro League', country: 'Saudi Arabia' };
+    const ksaB = { slug: 'sau.1', name: 'Saudi Professional League', country: 'Saudi Arabia' };
+    const ksaC = { slug: 'ksa.lower', name: 'Roshn Saudi League', country: 'Saudi Arabia' };
+    assert.equal(canonicalizeLeagueGroupKey(ksaA), 'ksa.1');
+    assert.equal(canonicalizeLeagueGroupKey(ksaB), 'ksa.1');
+    assert.equal(canonicalizeLeagueGroupKey(ksaC), 'ksa.1');
+    assert.equal(ksaB.name, 'Saudi Pro League');
+    assert.equal(ksaC.name, 'Saudi Pro League');
+});
+
+test('User Dashboard tabs wrap cleanly without horizontal cutoff and commercial API tiers enforce Free plan boundaries', async () => {
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+    const accountJs = fs.readFileSync(path.join(ROOT, 'public', 'account', 'account.js'), 'utf8');
+    const pricingHtml = fs.readFileSync(path.join(ROOT, 'public', 'pricing', 'index.html'), 'utf8');
+    const footballCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+
+    // Dashboard tabs wrap cleanly (no nowrap horizontal clip)
+    assert.ok(accountHtml.includes('flex-wrap: wrap;'), 'portal-nav must wrap cleanly instead of clipping tabs off-screen');
+    assert.ok(accountHtml.includes('grid-template-columns: repeat(2, minmax(0, 1fr));'), 'portal-nav mobile layout must use clean 2-column grid');
+    assert.ok(accountHtml.includes('id="sdk-plan-scope-banner"'), 'SDK Generator must display active plan scope banner');
+    assert.ok(accountHtml.includes('id="sdk-upgrade-warning"'), 'SDK Generator must display upgrade warning for locked endpoints');
+    assert.ok(accountJs.includes('/api/v1/football/live?league=eng.1'), 'SDK Generator must generate Free-tier scoped ?league=eng.1 snippets');
+
+    // Pricing matrix aligned with PLAN_LIMITS (Free = Summary & Scores only)
+    assert.ok(pricingHtml.includes('<td>Summary &amp; Scores only</td>'), 'Pricing matrix Free tier must show Summary & Scores only');
+
+    // Match detail endpoint enforces Free-tier league & summary-only scope for external developer keys
+    assert.ok(footballCtrl.includes('function enforceMatchDetailPlan('), 'footballApiController must enforce plan boundaries on /matches/:eventId');
+
+    // Booking converter rejects Free developer API keys with HTTP 403 while keeping anonymous web trial
+    const mountBookingRoutes = require('../controllers/bookingController');
+    let bookingRouter = null;
+    mountBookingRoutes({ use(r) { bookingRouter = r; } });
+    const convertLayer = bookingRouter.stack.find(l => l.route && l.route.path === '/api/v1/booking/convert' && l.route.methods.post);
+    assert.ok(convertLayer, 'Must locate POST /api/v1/booking/convert route handler on bookingController');
+    const convertHandler = convertLayer.route.stack[convertLayer.route.stack.length - 1].handle;
+    let capturedStatus = 200;
+    let capturedBody = null;
+    const fakeReq = {
+        body: { code: 'TEST123', fromBookmaker: 'sportybet', toBookmaker: 'bet9ja' },
+        apiKeyDoc: { plan: 'free', key: 'nsk_free_test_key' },
+        apiPlan: { features: { bookingCodes: false } },
+        headers: { 'x-api-key': 'nsk_free_test_key' },
+        ip: '127.0.0.1'
+    };
+    const fakeRes = {
+        status(code) { capturedStatus = code; return this; },
+        json(payload) { capturedBody = payload; return this; }
+    };
+    await convertHandler(fakeReq, fakeRes);
+    assert.equal(capturedStatus, 403, 'Free developer API key must receive HTTP 403 on booking/convert');
+    assert.equal(capturedBody?.upgradeRequired, true, 'Booking converter 403 must include upgradeRequired: true');
+    assert.equal(capturedBody?.requiredPlan, 'starter', 'Booking converter 403 must indicate requiredPlan: starter');
+});

@@ -334,14 +334,15 @@ function switchPortalTab(tabName) {
     if (targetTab) targetTab.style.display = 'block';
 
     const activeBtn = Array.from(document.querySelectorAll('.portal-tab-btn'))
-        .find(b => b.getAttribute('onclick')?.includes(tabName));
+        .find(b => b.dataset?.portalTab === tabName || b.getAttribute('onclick')?.includes(`'${tabName}'`));
     if (activeBtn) activeBtn.classList.add('active');
 
     if (tabName === 'profile') populateProfileTab();
     if (tabName === 'upgrade') loadUpgradePlans();
-    if (tabName === 'whitelabel') loadWhitelabelSnippets();
+    if (tabName === 'webhooks') syncAccountTierUi();
+    if (tabName === 'whitelabel') { syncAccountTierUi(); loadWhitelabelSnippets(); }
     if (tabName === 'invoices') loadInvoices();
-    if (tabName === 'sdks') updateSdkCodeSnippet();
+    if (tabName === 'sdks') { syncAccountTierUi(); updateSdkCodeSnippet(); }
 }
 
 function populateProfileTab() {
@@ -638,9 +639,9 @@ async function loadKeys() {
             const statScope = document.getElementById('stat-league-scope');
             if (statScope) {
                 const plan = (currentKey.plan || currentUser?.plan || 'free').toLowerCase();
-                statScope.textContent = plan === 'whitelabel' ? 'All Global & Domestic Leagues + Whitelabel Embeds' :
-                                       (plan === 'pro' ? 'All Tier 1, 2, 3 Leagues + AI Predictions' :
-                                       (plan === 'starter' ? 'Top 25 World Leagues & Live Scores' : '3 leagues (EPL, La Liga, NPFL)'));
+                statScope.textContent = (plan === 'whitelabel' || plan === 'enterprise') ? 'All 100+ World Leagues · Webhooks · Whitelabel Embeds' :
+                                       (plan === 'pro' ? 'All 100+ World Leagues · H2H · AI Predictions · ML Feed' :
+                                       (plan === 'starter' ? 'All 100+ World Leagues · Play-by-Play · Booking Hook' : '3 Free Leagues (eng.1, esp.1, nga.1) · Summary & Standings'));
             }
 
             if (activeKeyCard) activeKeyCard.style.display = 'block';
@@ -652,6 +653,8 @@ async function loadKeys() {
             if (btnRevoke) btnRevoke.style.display = 'none';
             if (btnGenerate) btnGenerate.textContent = '🔑 Generate API Key';
         }
+        syncAccountTierUi();
+        updateSdkCodeSnippet();
     } catch (err) {
         console.error('Failed to load keys:', err);
     }
@@ -1015,20 +1018,77 @@ function selectSdkLang(lang) {
     updateSdkCodeSnippet();
 }
 
+const ACCOUNT_PLAN_RANK = { free: 0, starter: 1, pro: 2, whitelabel: 3, enterprise: 3, admin: 4, internal: 4 };
+
+function getActiveAccountPlan() {
+    const raw = (typeof currentKey !== 'undefined' && currentKey?.plan)
+        || (typeof currentUser !== 'undefined' && currentUser?.plan)
+        || 'free';
+    return String(raw || 'free').toLowerCase();
+}
+
+function syncAccountTierUi() {
+    const plan = getActiveAccountPlan();
+    const rank = ACCOUNT_PLAN_RANK[plan] ?? 0;
+
+    const scopeTextEl = document.getElementById('sdk-plan-scope-text');
+    if (scopeTextEl) {
+        const labels = {
+            free: 'Active Tier: <strong style="color:var(--text-main);">Free Developer</strong> · 120 req/min · 3 Free Leagues: <code>eng.1</code>, <code>esp.1</code>, <code>nga.1</code>',
+            starter: 'Active Tier: <strong style="color:#60a5fa;">Starter Plan</strong> · 500 req/min · All 100+ Leagues · Play-by-Play, Lineups, Stats &amp; Booking Converter',
+            pro: 'Active Tier: <strong style="color:#34d399;">Pro Developer</strong> · 1,500 req/min · All 100+ Leagues · H2H, AI Predictions &amp; ML Training Data',
+            whitelabel: 'Active Tier: <strong style="color:#fbbf24;">Enterprise Whitelabel</strong> · 5,000 req/min · Full Access · Webhooks &amp; Custom Embeds',
+            enterprise: 'Active Tier: <strong style="color:#fbbf24;">Enterprise Whitelabel</strong> · 5,000 req/min · Full Access · Webhooks &amp; Custom Embeds',
+            admin: 'Active Tier: <strong style="color:#fbbf24;">Administrator</strong> · Unlimited Access'
+        };
+        scopeTextEl.innerHTML = labels[plan] || labels.free;
+    }
+
+    const whNotice = document.getElementById('webhook-tier-notice');
+    if (whNotice) whNotice.style.display = rank < 3 ? 'flex' : 'none';
+    const wlNotice = document.getElementById('whitelabel-tier-notice');
+    if (wlNotice) wlNotice.style.display = rank < 3 ? 'flex' : 'none';
+}
+
 function updateSdkCodeSnippet() {
     const endpointSelect = document.getElementById('sdk-endpoint-select');
     const endpoint = endpointSelect ? endpointSelect.value : 'live';
     const displayEl = document.getElementById('sdk-code-display');
     if (!displayEl) return;
 
+    const plan = getActiveAccountPlan();
+    const userRank = ACCOUNT_PLAN_RANK[plan] ?? 0;
+    const isFree = userRank === 0;
     const apiKey = (typeof revealedRawKey !== 'undefined' && revealedRawKey) || (typeof currentKey !== 'undefined' && currentKey?.key) || 'YOUR_API_KEY';
     const baseUrl = 'https://scores.mynorra.xyz';
+
+    // Show upgrade warning banner when the selected endpoint is above the user's active plan
+    const reqPlanMap = { live: 'free', fixtures: 'free', standings: 'free', match_summary: 'free', booking: 'starter', h2h: 'pro', predictions: 'pro', training: 'pro' };
+    const reqPlan = reqPlanMap[endpoint] || 'free';
+    const reqRank = ACCOUNT_PLAN_RANK[reqPlan] ?? 0;
+    const warnEl = document.getElementById('sdk-upgrade-warning');
+    const warnTextEl = document.getElementById('sdk-upgrade-warning-text');
+    if (warnEl) {
+        if (userRank < reqRank) {
+            const reqLabel = reqPlan === 'starter' ? 'Starter ($10/mo)' : 'Pro ($29/mo)';
+            if (warnTextEl) {
+                warnTextEl.innerHTML = `🔒 <strong>${reqLabel}+ required:</strong> Your current <strong>${plan}</strong> plan does not include this endpoint (requests return HTTP 403).`;
+            }
+            warnEl.style.display = 'flex';
+        } else {
+            warnEl.style.display = 'none';
+        }
+    }
+
+    const liveUrl = isFree ? `${baseUrl}/api/v1/football/live?league=eng.1` : `${baseUrl}/api/v1/football/live`;
+    const fixturesUrl = isFree ? `${baseUrl}/api/v1/football/fixtures?league=eng.1&date=today` : `${baseUrl}/api/v1/football/fixtures?date=today`;
+    const freeNote = isFree ? ' (Free tier: eng.1, esp.1, nga.1)' : ' (All 100+ leagues)';
 
     let code = '';
     if (endpoint === 'live') {
         if (currentSdkLang === 'nodejs') {
-            code = `// Node.js (v18+) - Real-time Live Matches & Telemetry
-const response = await fetch('${baseUrl}/api/v1/football/live', {
+            code = `// Node.js (v18+) - Live Scores${freeNote}
+const response = await fetch('${liveUrl}', {
   headers: {
     'x-api-key': '${apiKey}',
     'Accept': 'application/json'
@@ -1041,10 +1101,10 @@ data.live?.forEach(match => {
   console.log(\`[\${match.status?.clock || 'LIVE'}] \${match.home?.name} \${match.home?.score} - \${match.away?.score} \${match.away?.name}\`);
 });`;
         } else if (currentSdkLang === 'python') {
-            code = `# Python 3.8+ (requests) - Real-time Live Scores
+            code = `# Python 3.8+ (requests) - Live Scores${freeNote}
 import requests
 
-url = "${baseUrl}/api/v1/football/live"
+url = "${liveUrl}"
 headers = {
     "x-api-key": "${apiKey}",
     "Accept": "application/json"
@@ -1058,14 +1118,14 @@ for match in data.get("live", []):
     away = match.get("away", {})
     print(f"[{match.get('status', {}).get('clock', 'LIVE')}] {home.get('name')} {home.get('score')} - {away.get('score')} {away.get('name')}")`;
         } else if (currentSdkLang === 'curl') {
-            code = `# cURL - Global Live Scores
-curl -X GET "${baseUrl}/api/v1/football/live" \\
+            code = `# cURL - Live Scores${freeNote}
+curl -X GET "${liveUrl}" \\
   -H "x-api-key: ${apiKey}" \\
   -H "Accept: application/json"`;
         } else if (currentSdkLang === 'php') {
             code = `<?php
-// PHP cURL - Real-time Live Matches
-$ch = curl_init("${baseUrl}/api/v1/football/live");
+// PHP cURL - Live Scores${freeNote}
+$ch = curl_init("${liveUrl}");
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 curl_setopt($ch, CURLOPT_HTTPHEADER, [
     "x-api-key: ${apiKey}",
@@ -1081,37 +1141,154 @@ print_r($data);
         }
     } else if (endpoint === 'fixtures') {
         if (currentSdkLang === 'nodejs') {
-            code = `// Node.js - Multi-League Fixtures & Results
-const response = await fetch('${baseUrl}/api/v1/football/fixtures?date=today', {
+            code = `// Node.js - Fixtures & Results${freeNote}
+const response = await fetch('${fixturesUrl}', {
   headers: { 'x-api-key': '${apiKey}' }
 });
-const { fixtures } = await response.json();
-console.log('Today fixtures:', fixtures);`;
+const { matches } = await response.json();
+console.log('Today fixtures:', matches);`;
         } else if (currentSdkLang === 'python') {
-            code = `import requests
+            code = `# Python - Fixtures & Results${freeNote}
+import requests
 
 res = requests.get(
-    "${baseUrl}/api/v1/football/fixtures",
-    params={"date": "today"},
+    "${fixturesUrl}",
     headers={"x-api-key": "${apiKey}"}
 )
-fixtures = res.json().get("fixtures", [])
-print(f"Retrieved {len(fixtures)} matches for today.")`;
+matches = res.json().get("matches", [])
+print(f"Retrieved {len(matches)} matches for today.")`;
         } else if (currentSdkLang === 'curl') {
-            code = `curl -X GET "${baseUrl}/api/v1/football/fixtures?date=today" \\
+            code = `# cURL - Fixtures & Results${freeNote}
+curl -X GET "${fixturesUrl}" \\
   -H "x-api-key: ${apiKey}"`;
         } else if (currentSdkLang === 'php') {
             code = `<?php
-$ch = curl_init("${baseUrl}/api/v1/football/fixtures?date=today");
+// PHP - Fixtures & Results${freeNote}
+$ch = curl_init("${fixturesUrl}");
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-api-key: ${apiKey}"]);
-$fixtures = json_decode(curl_exec($ch), true);
+$data = json_decode(curl_exec($ch), true);
+curl_close($ch);
+print_r($data['matches'] ?? []);
+?>`;
+        }
+    } else if (endpoint === 'standings') {
+        const standingsUrl = `${baseUrl}/api/v1/football/standings/eng.1`;
+        if (currentSdkLang === 'nodejs') {
+            code = `// Node.js - League Standings${freeNote}
+const response = await fetch('${standingsUrl}', {
+  headers: { 'x-api-key': '${apiKey}' }
+});
+const data = await response.json();
+console.log('Standings table:', data.standings);`;
+        } else if (currentSdkLang === 'python') {
+            code = `# Python - League Standings${freeNote}
+import requests
+
+res = requests.get("${standingsUrl}", headers={"x-api-key": "${apiKey}"})
+print(res.json().get("standings", []))`;
+        } else if (currentSdkLang === 'curl') {
+            code = `# cURL - League Standings${freeNote}
+curl -X GET "${standingsUrl}" \\
+  -H "x-api-key: ${apiKey}"`;
+        } else if (currentSdkLang === 'php') {
+            code = `<?php
+$ch = curl_init("${standingsUrl}");
+curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-api-key: ${apiKey}"]);
+$standings = json_decode(curl_exec($ch), true);
+curl_close($ch);
+print_r($standings);
+?>`;
+        }
+    } else if (endpoint === 'match_summary') {
+        const matchNote = isFree ? ' (Free: scores & summary; Starter+: plays, lineups & stats)' : ' (Full summary, plays, lineups & stats)';
+        if (currentSdkLang === 'nodejs') {
+            code = `// Node.js - Match Summary${matchNote}
+const eventId = '700812';
+const response = await fetch(\`${baseUrl}/api/v1/football/matches/\${eventId}\`, {
+  headers: { 'x-api-key': '${apiKey}' }
+});
+const data = await response.json();
+console.log('Match:', data.match);`;
+        } else if (currentSdkLang === 'python') {
+            code = `# Python - Match Summary${matchNote}
+import requests
+
+res = requests.get("${baseUrl}/api/v1/football/matches/700812", headers={"x-api-key": "${apiKey}"})
+print(res.json().get("match"))`;
+        } else if (currentSdkLang === 'curl') {
+            code = `# cURL - Match Summary${matchNote}
+curl -X GET "${baseUrl}/api/v1/football/matches/700812" \\
+  -H "x-api-key: ${apiKey}"`;
+        } else if (currentSdkLang === 'php') {
+            code = `<?php
+$ch = curl_init("${baseUrl}/api/v1/football/matches/700812");
+curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-api-key: ${apiKey}"]);
+print_r(json_decode(curl_exec($ch), true));
+curl_close($ch);
+?>`;
+        }
+    } else if (endpoint === 'h2h') {
+        const h2hUrl = `${baseUrl}/api/v1/football/h2h/arsenal/chelsea`;
+        if (currentSdkLang === 'nodejs') {
+            code = `// Node.js - Head-to-Head History (Pro+ Plan)
+const response = await fetch('${h2hUrl}', {
+  headers: { 'x-api-key': '${apiKey}' }
+});
+const data = await response.json();
+console.log('H2H Summary:', data.summary);`;
+        } else if (currentSdkLang === 'python') {
+            code = `# Python - Head-to-Head History (Pro+ Plan)
+import requests
+
+res = requests.get("${h2hUrl}", headers={"x-api-key": "${apiKey}"})
+print(res.json().get("summary"))`;
+        } else if (currentSdkLang === 'curl') {
+            code = `# cURL - Head-to-Head History (Pro+ Plan)
+curl -X GET "${h2hUrl}" \\
+  -H "x-api-key: ${apiKey}"`;
+        } else if (currentSdkLang === 'php') {
+            code = `<?php
+$ch = curl_init("${h2hUrl}");
+curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-api-key: ${apiKey}"]);
+print_r(json_decode(curl_exec($ch), true));
+curl_close($ch);
+?>`;
+        }
+    } else if (endpoint === 'training') {
+        const tdUrl = `${baseUrl}/api/v1/football/training-data?league=eng.1&limit=100`;
+        if (currentSdkLang === 'nodejs') {
+            code = `// Node.js - ML Training Data Feed (Pro+ Plan)
+const response = await fetch('${tdUrl}', {
+  headers: { 'x-api-key': '${apiKey}' }
+});
+const data = await response.json();
+console.log('Samples:', data.samples?.length || 0);`;
+        } else if (currentSdkLang === 'python') {
+            code = `# Python - ML Training Data Feed (Pro+ Plan)
+import requests
+
+res = requests.get("${tdUrl}", headers={"x-api-key": "${apiKey}"})
+print(len(res.json().get("samples", [])))`;
+        } else if (currentSdkLang === 'curl') {
+            code = `# cURL - ML Training Data Feed (Pro+ Plan)
+curl -X GET "${tdUrl}" \\
+  -H "x-api-key: ${apiKey}"`;
+        } else if (currentSdkLang === 'php') {
+            code = `<?php
+$ch = curl_init("${tdUrl}");
+curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-api-key: ${apiKey}"]);
+print_r(json_decode(curl_exec($ch), true));
 curl_close($ch);
 ?>`;
         }
     } else if (endpoint === 'predictions') {
         if (currentSdkLang === 'nodejs') {
-            code = `// Node.js - Norra AI Match Outcome Probability & Historical Telemetry
+            code = `// Node.js - Norra AI Match Outcome Probability & Historical Telemetry (Pro+ Plan)
 const eventId = '700812';
 const response = await fetch(\`${baseUrl}/api/v1/football/predictions-context/\${eventId}\`, {
   headers: { 'x-api-key': '${apiKey}' }
@@ -1119,7 +1296,8 @@ const response = await fetch(\`${baseUrl}/api/v1/football/predictions-context/\$
 const pred = await response.json();
 console.log('Norra AI Hints:', pred.norraAiPredictionHints);`;
         } else if (currentSdkLang === 'python') {
-            code = `import requests
+            code = `# Python - Norra AI Predictions Context (Pro+ Plan)
+import requests
 
 event_id = "700812"
 res = requests.get(
@@ -1129,7 +1307,8 @@ res = requests.get(
 data = res.json()
 print("Predicted probabilities:", data.get("norraAiPredictionHints"))`;
         } else if (currentSdkLang === 'curl') {
-            code = `curl -X GET "${baseUrl}/api/v1/football/predictions-context/700812" \\
+            code = `# cURL - Norra AI Predictions Context (Pro+ Plan)
+curl -X GET "${baseUrl}/api/v1/football/predictions-context/700812" \\
   -H "x-api-key: ${apiKey}"`;
         } else if (currentSdkLang === 'php') {
             code = `<?php
@@ -1142,7 +1321,7 @@ curl_close($ch);
         }
     } else if (endpoint === 'booking') {
         if (currentSdkLang === 'nodejs') {
-            code = `// Node.js - Universal Bet Booking Code Converter
+            code = `// Node.js - Universal Bet Booking Code Converter (Starter+ Plan)
 const response = await fetch('${baseUrl}/api/v1/booking/convert', {
   method: 'POST',
   headers: {
@@ -1160,7 +1339,8 @@ const result = await response.json();
 console.log('Converted Code:', result.convertedCode);
 console.log('Direct Slip URL:', result.directUrl);`;
         } else if (currentSdkLang === 'python') {
-            code = `import requests
+            code = `# Python - Universal Bet Booking Code Converter (Starter+ Plan)
+import requests
 
 payload = {
     "sourceCode": "B9-1234567",
@@ -1175,7 +1355,8 @@ res = requests.post(
 )
 print("Conversion result:", res.json())`;
         } else if (currentSdkLang === 'curl') {
-            code = `curl -X POST "${baseUrl}/api/v1/booking/convert" \\
+            code = `# cURL - Universal Bet Booking Code Converter (Starter+ Plan)
+curl -X POST "${baseUrl}/api/v1/booking/convert" \\
   -H "Content-Type: application/json" \\
   -H "x-api-key: ${apiKey}" \\
   -d '{"sourceCode":"B9-1234567","fromBookmaker":"bet9ja","toBookmaker":"sportybet"}'`;

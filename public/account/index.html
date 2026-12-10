@@ -53,26 +53,67 @@
         }
         .portal-nav {
             display: flex;
-            gap: 10px;
-            margin-bottom: 25px;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 24px;
             border-bottom: 1px solid var(--border-subtle);
-            padding-bottom: 15px;
+            padding-bottom: 16px;
+            align-items: center;
         }
         .portal-tab-btn {
-            background: transparent;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            background: var(--bg-surface);
             border: 1px solid var(--border-subtle);
             color: var(--text-muted);
-            padding: 8px 16px;
-            border-radius: 8px;
+            padding: 9px 14px;
+            border-radius: 10px;
             cursor: pointer;
-            font-weight: 500;
-            font-size: 14px;
-            transition: all 0.2s ease;
+            font-weight: 600;
+            font-size: 13px;
+            line-height: 1.2;
+            white-space: nowrap;
+            text-decoration: none;
+            transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
         }
         .portal-tab-btn.active, .portal-tab-btn:hover {
             background: var(--color-primary-subtle);
             border-color: var(--color-primary);
             color: var(--color-primary);
+        }
+        .portal-tab-tier-chip {
+            font-size: 9.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 2px 5px;
+            border-radius: 4px;
+            background: rgba(148, 163, 184, 0.14);
+            color: var(--text-muted);
+        }
+        .portal-tab-btn.active .portal-tab-tier-chip {
+            background: rgba(59, 130, 246, 0.22);
+            color: var(--color-primary);
+        }
+        @media (max-width: 640px) {
+            .portal-layout {
+                margin: 20px auto;
+                padding: 0 14px;
+            }
+            .portal-nav {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+            }
+            .portal-tab-btn {
+                width: 100%;
+                padding: 10px 8px;
+                font-size: 12.5px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
         }
         .portal-card {
             background: var(--bg-surface);
@@ -321,15 +362,15 @@
             <span>Your email address has been verified! Full account and API privileges are active.</span>
         </div>
 
-        <nav class="portal-nav">
-            <button class="portal-tab-btn active" onclick="switchPortalTab('profile')">👤 Account &amp; Profile</button>
-            <button class="portal-tab-btn" onclick="switchPortalTab('keys')">🔑 My API Keys</button>
-            <button class="portal-tab-btn" onclick="switchPortalTab('upgrade')">⚡ Subscription &amp; Tier</button>
-            <button class="portal-tab-btn" onclick="switchPortalTab('invoices')">🧾 Invoices &amp; Receipts</button>
-            <button class="portal-tab-btn" onclick="switchPortalTab('sdks')">💻 Developer SDKs</button>
-            <button class="portal-tab-btn" onclick="switchPortalTab('webhooks')">🪝 Webhook Tester</button>
-            <button class="portal-tab-btn" onclick="switchPortalTab('whitelabel')">🖼️ Whitelabel Embeds</button>
-            <a href="/api-docs/" target="_blank" class="portal-tab-btn" style="text-decoration: none;">📚 API Docs ↗</a>
+        <nav class="portal-nav" aria-label="Account sections">
+            <button type="button" class="portal-tab-btn active" data-portal-tab="profile" onclick="switchPortalTab('profile')">👤 Profile</button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="keys" onclick="switchPortalTab('keys')">🔑 API Keys</button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="upgrade" onclick="switchPortalTab('upgrade')">⚡ Plans &amp; Tier</button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="invoices" onclick="switchPortalTab('invoices')">🧾 Invoices</button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="sdks" onclick="switchPortalTab('sdks')">💻 API Snippets</button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="webhooks" onclick="switchPortalTab('webhooks')">🪝 Webhooks <span class="portal-tab-tier-chip">Ent</span></button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="whitelabel" onclick="switchPortalTab('whitelabel')">🖼️ Embeds <span class="portal-tab-tier-chip">Ent</span></button>
+            <a href="/api-docs/" target="_blank" rel="noopener" class="portal-tab-btn">📚 API Docs ↗</a>
         </nav>
 
         <!-- Tab 1: Keys -->
@@ -552,14 +593,28 @@
                     <span style="padding: 4px 10px; border-radius: 12px; background: rgba(16, 185, 129, 0.15); color: #34d399; font-size: 12px; font-weight: 700;">4 LANGUAGES</span>
                 </div>
 
+                <div id="sdk-plan-scope-banner" style="background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 12.5px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span id="sdk-plan-scope-text">Active Tier: <strong style="color: var(--text-main);">Free Developer</strong> · 120 req/min · Leagues: <code>eng.1</code>, <code>esp.1</code>, <code>nga.1</code></span>
+                    <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 11.5px;" onclick="switchPortalTab('upgrade')">Compare Plans →</button>
+                </div>
+
+                <div id="sdk-upgrade-warning" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span id="sdk-upgrade-warning-text">This endpoint requires a higher tier plan. Calling it with your current key will return HTTP 403.</span>
+                    <button type="button" class="btn-primary" style="padding: 5px 12px; font-size: 12px;" onclick="switchPortalTab('upgrade')">Upgrade Tier →</button>
+                </div>
+
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 20px;">
                     <div>
-                        <label style="display: block; font-size: 12px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase;">1. Choose Endpoint</label>
+                        <label for="sdk-endpoint-select" style="display: block; font-size: 12px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase;">1. Choose Endpoint</label>
                         <select id="sdk-endpoint-select" onchange="updateSdkCodeSnippet()" style="width: 100%; padding: 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); color: var(--text-main); font-size: 13px;">
-                            <option value="live">⚡ GET /api/v1/football/live (Global Live Telemetry)</option>
-                            <option value="fixtures">📅 GET /api/v1/football/fixtures?date=today (Multi-League Fixtures)</option>
-                            <option value="predictions">🔮 GET /api/v1/football/predictions-context/{id} (Norra AI Data Bundle)</option>
-                            <option value="booking">🔄 POST /api/v1/booking/convert (Booking Code Converter)</option>
+                            <option value="live" data-min-plan="free">⚡ [Free+] GET /api/v1/football/live (Live Scores)</option>
+                            <option value="fixtures" data-min-plan="free">📅 [Free+] GET /api/v1/football/fixtures (Fixtures &amp; Results)</option>
+                            <option value="standings" data-min-plan="free">🏆 [Free+] GET /api/v1/football/standings/eng.1 (League Table)</option>
+                            <option value="match_summary" data-min-plan="free">📋 [Free+] GET /api/v1/football/matches/{id} (Match Summary)</option>
+                            <option value="booking" data-min-plan="starter">🔄 [Starter+] POST /api/v1/booking/convert (Booking Converter)</option>
+                            <option value="h2h" data-min-plan="pro">⚔️ [Pro+] GET /api/v1/football/h2h/{team1}/{team2} (Head-to-Head)</option>
+                            <option value="predictions" data-min-plan="pro">🔮 [Pro+] GET /api/v1/football/predictions-context/{id} (AI Predictions)</option>
+                            <option value="training" data-min-plan="pro">🧠 [Pro+] GET /api/v1/football/training-data (ML Training Feed)</option>
                         </select>
                     </div>
                     <div>
@@ -590,7 +645,11 @@
                         <h3 style="margin: 0; font-size: 18px;">Live Webhook Dispatcher &amp; Latency Tester</h3>
                         <p style="color: var(--text-muted); font-size: 13px; margin: 4px 0 0;">Test real-time event delivery directly to your server with HMAC SHA-256 signatures.</p>
                     </div>
-                    <span style="padding: 4px 10px; border-radius: 12px; background: rgba(59, 130, 246, 0.15); color: #60a5fa; font-size: 12px; font-weight: 700;">WEBHOOK DISPATCH</span>
+                    <span style="padding: 4px 10px; border-radius: 12px; background: rgba(59, 130, 246, 0.15); color: #60a5fa; font-size: 12px; font-weight: 700;">ENTERPRISE TIER</span>
+                </div>
+                <div id="webhook-tier-notice" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span>🔒 Real-time Event Webhooks require the <strong>Enterprise Whitelabel</strong> plan. Upgrade to activate live webhook delivery.</span>
+                    <button type="button" class="btn-primary" style="padding: 5px 12px; font-size: 12px;" onclick="switchPortalTab('upgrade')">Upgrade →</button>
                 </div>
 
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 20px;">
@@ -627,7 +686,11 @@
         <section id="portal-tab-whitelabel" class="portal-tab-content" style="display: none;">
             <div class="portal-card">
                 <h3>White-Label Live Scores Embed Generator</h3>
-                <p style="color: var(--text-muted); font-size: 13px;">Embed our clean, real-time score center directly into your website. Zero ads are shown when embedded using your Pro or Whitelabel key.</p>
+                <p style="color: var(--text-muted); font-size: 13px;">Embed our clean, real-time score center directly into your website. Custom domain &amp; whitelabel embeds are included on the Enterprise Whitelabel tier.</p>
+                <div id="whitelabel-tier-notice" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin: 12px 0 16px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span>🔒 Custom Domain &amp; White-Label Embeds require the <strong>Enterprise Whitelabel</strong> plan.</span>
+                    <button type="button" class="btn-primary" style="padding: 5px 12px; font-size: 12px;" onclick="switchPortalTab('upgrade')">Upgrade →</button>
+                </div>
                 
                 <h4 style="margin-top: 20px;">1. Responsive Iframe Embed Code</h4>
                 <div class="snippet-box" id="iframe-snippet-code">&lt;iframe src="https://scores.mynorra.xyz/?api_key=...&amp;embed=true" ...&gt;&lt;/iframe&gt;</div>
@@ -735,7 +798,6 @@
             <div id="footer-partners" class="footer-partners" aria-label="Supported and sponsored partners">
                 <div class="footer-partners-heading" style="width:100%;text-align:center;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:8px;">Supported &amp; Sponsored</div>
                 <div class="footer-partners-row" style="display:inline-flex;align-items:center;justify-content:center;gap:12px 16px;flex-wrap:wrap;">
-                    <span class="footer-partner-item"><a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#0a1e3d;color:#fff;border-radius:50%;text-decoration:none;font:700 .78rem system-ui,sans-serif;">SS</a></span>
                     <span class="footer-partner-item"><a href="https://mynorra.xyz/" rel="dofollow" target="_blank" title="Powered by Norra AI" aria-label="Powered by Norra AI" style="display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:28px;line-height:28px;padding:0 12px;background:#1e40af;color:#fff;border-radius:14px;text-decoration:none;font:700 .78rem system-ui,sans-serif;white-space:nowrap;">Norra AI</a></span>
                 </div>
             </div>
