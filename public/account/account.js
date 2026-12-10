@@ -652,24 +652,6 @@ async function loadKeys() {
             if (btnRevoke) btnRevoke.style.display = 'none';
             if (btnGenerate) btnGenerate.textContent = '🔑 Generate API Key';
         }
-
-        const masterCard = document.getElementById('norra-master-key-card')
-            || document.getElementById('admin-integration-card')
-            || document.querySelector('[data-admin-master-key]');
-        if (data.norraMasterKey && reqUserIsAdmin(data)) {
-            const masterKeyEl = document.getElementById('display-norra-master-key');
-            if (masterKeyEl) masterKeyEl.textContent = data.norraMasterKey;
-            if (masterCard) masterCard.style.display = '';
-            const snippetEl = document.getElementById('norra-integration-snippet');
-            if (snippetEl && snippetEl.textContent.includes('<NORRA_INTERNAL_API_KEY>')) {
-                snippetEl.textContent = snippetEl.textContent.replace('<NORRA_INTERNAL_API_KEY>', data.norraMasterKey);
-            }
-        } else if (masterCard) {
-            masterCard.style.display = 'none';
-        }
-        function reqUserIsAdmin(payload) {
-            return payload && (payload.isAdmin || payload.role === 'admin' || currentUser?.role === 'admin');
-        }
     } catch (err) {
         console.error('Failed to load keys:', err);
     }
@@ -769,18 +751,6 @@ function copyApiKey() {
     const keyToCopy = currentKey.rawKey || currentKey.key;
     navigator.clipboard.writeText(keyToCopy).then(() => {
         alert('API Key copied to clipboard!');
-    });
-}
-
-function copyMasterApiKey() {
-    const masterKeyEl = document.getElementById('display-norra-master-key');
-    const key = masterKeyEl ? masterKeyEl.textContent.trim() : '';
-    if (!key || key.startsWith('Configured via')) {
-        alert('Norra AI Master API Key is not configured on this account.');
-        return;
-    }
-    navigator.clipboard.writeText(key).then(() => {
-        alert('Norra AI Master API Key copied to clipboard!');
     });
 }
 

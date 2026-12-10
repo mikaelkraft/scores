@@ -1618,6 +1618,102 @@
         return 350;
     }
 
+    function getCanonicalCountryGroupKey(league = {}) {
+        const slug = String(league?.slug || '').toLowerCase().trim();
+        if (slug.startsWith('uefa.')) return 'Europe';
+        if (slug.startsWith('caf.')) return 'Africa';
+        if (slug.startsWith('conmebol.')) return 'South America';
+        if (slug.startsWith('concacaf.')) return 'North & Central America';
+        if (slug.startsWith('afc.')) return 'Asia';
+        if (slug.startsWith('fifa.') || slug.startsWith('intl.')) return 'International';
+        const raw = String(league?.country || '').trim();
+        if (!raw) return 'International';
+        const lower = raw.toLowerCase();
+        if (lower === 'united states' || lower === 'us' || lower === 'u.s.a.') return 'USA';
+        if ((lower === 'united kingdom' || lower === 'uk') && slug.startsWith('eng.')) return 'England';
+        return raw;
+    }
+
+    function getWithinCountryLeagueRank(league = {}) {
+        const slug = String(league?.slug || '').toLowerCase().trim();
+        const name = String(league?.name || '').toLowerCase();
+        const isContinental = /^(uefa|caf|conmebol|concacaf|afc|fifa|intl)\./.test(slug);
+        if (isContinental) {
+            return 1000 + getLeaguePriorityClient(slug);
+        }
+        const isYouth = /\b(u-?2[0-3]|u-?1[5-9]|youth|primavera|reserves?|academy)\b/.test(`${slug} ${name}`);
+        if (isYouth) return 200;
+        const isFriendly = /friendly|friendlies/.test(`${slug} ${name}`);
+        if (isFriendly) return 100;
+        const isWomen = slug.includes('.w.') || slug.startsWith('w.') || slug.endsWith('.w') || slug === 'usa.nwsl' ||
+            /\b(women|femenil|femenino|femenina|frauen|damen|vrouwen|wsl|nwsl|liga\s+f|arkema)\b/i.test(name);
+        if (isWomen) {
+            if (slug.endsWith('.1') || slug === 'usa.nwsl') return 500;
+            if (slug.endsWith('.2')) return 450;
+            return 400;
+        }
+        // Domestic senior men's leagues ordered strictly by division tier (1st -> 2nd -> 3rd -> 4th -> cups -> lower)
+        if (/\.1$/.test(slug)) return 1000;
+        if (/\.2$/.test(slug) || /\b(championship|segunda|serie b|s[eé]rie b|ligue 2|2\.?\s*bundesliga|eerste divisie|primera nacional|liga\s+2|2nd\s+division|second\s+division)\b/i.test(name)) return 900;
+        if (/\.3$/.test(slug) || /\b(league one|serie c|s[eé]rie c|primera federaci[oó]n|3\.?\s*liga|national 1)\b/i.test(name)) return 800;
+        if (/\.4$/.test(slug) || /\b(league two|serie d|s[eé]rie d|segunda federaci[oó]n)\b/i.test(name)) return 750;
+        if (/\b(league_cup|carabao|efl\s+cup|trophy|super_cup|supercopa|supercup|community\s+shield)\b/i.test(`${slug} ${name}`)) return 690;
+        if (/\b(fa|copa|cup|pokal|coupe|coppa|ta[cç]a|knvb|beker|kupa|kupasi)\b/i.test(`${slug} ${name}`)) return 710;
+        if (/\.(5|lower)$/.test(slug)) return 600;
+        return 550;
+    }
+
+    function compareWithinCountryLeagues(leagueA = {}, leagueB = {}) {
+        const rankA = getWithinCountryLeagueRank(leagueA);
+        const rankB = getWithinCountryLeagueRank(leagueB);
+        if (rankB !== rankA) return rankB - rankA;
+        const pA = getLeaguePriorityClient(leagueA?.slug);
+        const pB = getLeaguePriorityClient(leagueB?.slug);
+        if (pB !== pA) return pB - pA;
+        return String(leagueA?.name || '').localeCompare(String(leagueB?.name || ''));
+    }
+
+    function sortLeagueGroupsByCountry(groupedData = []) {
+        const COUNTRY_TIEBREAK = [
+            'Europe', 'England', 'Spain', 'Italy', 'Germany', 'France', 'Nigeria',
+            'Netherlands', 'Portugal', 'Brazil', 'Argentina', 'Saudi Arabia',
+            'Mexico', 'Turkey', 'Belgium', 'Scotland', 'USA', 'Colombia',
+            'Africa', 'South America', 'International'
+        ];
+        const byCountry = new Map();
+        for (const grp of (groupedData || [])) {
+            const cKey = getCanonicalCountryGroupKey(grp.league);
+            if (!byCountry.has(cKey)) byCountry.set(cKey, []);
+            byCountry.get(cKey).push(grp);
+        }
+
+        const countryBlocks = Array.from(byCountry.entries()).map(([country, items]) => {
+            const sortedItems = [...items].sort((a, b) => compareWithinCountryLeagues(a.league, b.league));
+            let maxPriority = 0;
+            for (const item of sortedItems) {
+                const p = getLeaguePriorityClient(item.league?.slug);
+                if (p > maxPriority) maxPriority = p;
+            }
+            return { country, items: sortedItems, maxPriority };
+        });
+
+        countryBlocks.sort((a, b) => {
+            if (b.maxPriority !== a.maxPriority) return b.maxPriority - a.maxPriority;
+            const idxA = COUNTRY_TIEBREAK.indexOf(a.country);
+            const idxB = COUNTRY_TIEBREAK.indexOf(b.country);
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return a.country.localeCompare(b.country, 'en');
+        });
+
+        const flattened = [];
+        for (const block of countryBlocks) {
+            for (const item of block.items) flattened.push(item);
+        }
+        return flattened;
+    }
+
     function enrichLeagueMeta(league, ev = null) {
         let slug = league?.slug || ev?.league_slug || 'other';
         let name = cleanCompetitionName(league?.name || ev?.note || 'Competition');
@@ -2537,7 +2633,7 @@
             let cHtml = '';
 
             for (const country of sortedCountries) {
-                const leagues = countriesMap.get(country) || [];
+                const leagues = [...(countriesMap.get(country) || [])].sort(compareWithinCountryLeagues);
                 const matchesCount = leagues.reduce((sum, l) => sum + (l.matchCount || 0), 0);
                 const flagHtml = getCountryFlagHtml(country, { width: 16, height: 12 });
 
@@ -2777,7 +2873,7 @@
             let html = '';
 
             for (const country of sortedCountries) {
-                const leagues = countriesMap.get(country) || [];
+                const leagues = [...(countriesMap.get(country) || [])].sort(compareWithinCountryLeagues);
                 const matchesCount = leagues.reduce((sum, l) => sum + (l.matchCount || 0), 0);
                 const flagHtml = getCountryFlagHtml(country, { width: 18, height: 13 });
 
@@ -3454,15 +3550,8 @@
 
         let totalCount = 0;
 
-        // Sort grouped leagues by top leagues priority (UCL, EPL, La Liga, Serie A, etc. on top)
-        const sortedGroups = [...groupedData].sort((a, b) => {
-            const pA = getLeaguePriorityClient(a.league?.slug);
-            const pB = getLeaguePriorityClient(b.league?.slug);
-            if (pB !== pA) return pB - pA;
-            const cA = (a.league?.country || '').localeCompare(b.league?.country || '');
-            if (cA !== 0) return cA;
-            return (a.league?.name || '').localeCompare(b.league?.name || '');
-        });
+        // Group leagues by country (e.g. England: EPL -> Championship -> League One -> FA Cup; Brazil: Série A -> Série B)
+        const sortedGroups = sortLeagueGroupsByCountry(groupedData);
 
         // Pinned Matches Section at the top (deduplicated)
         const pinnedEvents = [];
@@ -3693,9 +3782,9 @@
             `;
         }).filter(Boolean);
 
-        // Progressive chunking: mount first 20 top-flight competitions immediately so mobile browsers
-        // stay responsive (~1,500 DOM nodes instead of 24,000), and reveal remaining leagues on demand.
-        const INITIAL_LEAGUE_CHUNK = 20;
+        // Progressive chunking: mount first 30 country-grouped competitions immediately so major
+        // countries (with Tier 1 + Tier 2 grouped together) stay visible above "Show More Competitions".
+        const INITIAL_LEAGUE_CHUNK = 30;
         const shouldChunk = !state.searchQuery && sectionBlocks.length > INITIAL_LEAGUE_CHUNK;
         const currentChunkCount = shouldChunk
             ? Math.min(sectionBlocks.length, Math.max(INITIAL_LEAGUE_CHUNK, Number(state.visibleLeagueChunkCount) || INITIAL_LEAGUE_CHUNK))

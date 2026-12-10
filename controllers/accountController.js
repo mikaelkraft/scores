@@ -839,16 +839,17 @@ router.post('/api/account/change-password', requireUser, async (req, res) => {
  */
 router.get('/api/account/keys', requireUser, async (req, res) => {
     try {
-        const keys = await ApiKey.find({
+        const keyFilter = {
             $or: [{ user: req.user._id }, { email: req.user.email }],
-            active: true
-        }).sort({ createdAt: -1 }).lean();
-
-        // Master key is server-only env — never expose to free/starter/pro account UI
-        const isNorraAdmin = req.user.role === 'admin';
-        const norraMasterKey = isNorraAdmin && config.NORRA_INTERNAL_API_KEY
-            ? config.NORRA_INTERNAL_API_KEY
-            : null;
+            active: true,
+            // Never surface internal/admin/infinite master keys in the customer Account Dashboard (Admin Console only)
+            plan: { $nin: ['internal', 'admin'] },
+            rateLimitPerMinute: { $gt: 0 }
+        };
+        if (config.NORRA_INTERNAL_API_KEY) {
+            keyFilter.key = { $ne: config.NORRA_INTERNAL_API_KEY };
+        }
+        const keys = await ApiKey.find(keyFilter).sort({ createdAt: -1 }).lean();
 
         const sanitizedKeys = keys.map(k => ({
             _id: k._id,
@@ -866,7 +867,7 @@ router.get('/api/account/keys', requireUser, async (req, res) => {
             key: maskApiKey(k.key)
         }));
 
-        return res.json({ keys: sanitizedKeys, norraMasterKey, isNorraAdmin });
+        return res.json({ keys: sanitizedKeys, norraMasterKey: null });
     } catch (err) {
         return res.status(500).json({ error: 'Failed to retrieve API keys.' });
     }

@@ -693,6 +693,6 @@ test('Secret-scanner hygiene: no static Flutterwave tokens in docs or static mas
     const staticKey = 'norra_live_' + 'master_internal_access_2026';
     assert.equal(accountHtml.includes(staticKey), false, 'public/account/index.html must not hardcode static master key');
     assert.equal(accountJs.includes(staticKey), false, 'public/account/account.js must not hardcode static master key');
-    assert.equal(accountHtml.includes('<NORRA_INTERNAL_API_KEY>'), false, 'HTML placeholder must be entity-escaped so browsers do not strip it as an unknown tag');
-    assert.equal(accountHtml.includes('&lt;NORRA_INTERNAL_API_KEY&gt;'), true, 'HTML placeholder must use &lt;NORRA_INTERNAL_API_KEY&gt; so textContent contains <NORRA_INTERNAL_API_KEY>');
+    assert.equal(accountHtml.includes('<NORRA_INTERNAL_API_KEY>'), false, 'Account dashboard must never expose internal master key placeholder');
+    assert.equal(accountHtml.includes('norra-integration-card'), false, 'Account dashboard must not render the Norra AI Master Key card');
 });
