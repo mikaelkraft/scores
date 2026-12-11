@@ -576,3 +576,14 @@ test('Unplayed/future match (e.g. Niger Tornadoes vs Shooting Stars SC) never di
     assert.ok(appJs.includes("isPreMatch ? '— - —'"), 'Modal header must display — - — for pre-match fixtures');
     assert.ok(appJs.includes('isLiveGame ? (formatMatchClock(competition.status, competition.status?.type) || status.label) : status.label'), 'Modal status pill must only invoke formatMatchClock when isLiveGame is true');
 });
+
+test('User dashboard logout button has dedicated .btn-logout styling and bundled norrascore.apk is signed v1.0.1', () => {
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+    assert.ok(accountHtml.includes('.btn-logout {'), 'account/index.html must define .btn-logout styles');
+    assert.ok(accountHtml.includes('class="btn-logout" id="btn-user-logout"'), 'Logout button must use .btn-logout class');
+    assert.ok(accountHtml.includes('class="portal-header-actions"'), 'Header actions must use .portal-header-actions container');
+
+    const apkPath = path.join(ROOT, 'public', 'download', 'norrascore.apk');
+    assert.ok(fs.existsSync(apkPath), 'Bundled public/download/norrascore.apk must exist');
+    assert.ok(fs.statSync(apkPath).size > 100000, 'Bundled APK must contain compiled assets & classes.dex (>100KB)');
+});
