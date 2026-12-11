@@ -4739,6 +4739,36 @@
 
         const kickoffTs = comp.date ? Date.parse(comp.date) : (matchContext?.date ? Date.parse(matchContext.date) : (ctxComp?.date ? Date.parse(ctxComp.date) : NaN));
         const elapsedMs = Number.isFinite(kickoffTs) ? (Date.now() - kickoffTs) : NaN;
+        const isPostpHint = /^(Postp|Canc|Abd)/i.test(sumDetail) || /^(Postp|Canc|Abd)/i.test(ctxDetail);
+        const isFutureUnplayed = Number.isFinite(kickoffTs) && kickoffTs > (Date.now() + 5 * 60 * 1000) && !isPostpHint;
+
+        // Hard pre-kickoff guard: a match whose kickoff is in the future cannot be Live, Finished, or carry a score/timeline
+        if (isFutureUnplayed) {
+            homeComp.score = '';
+            awayComp.score = '';
+            homeComp.winner = false;
+            awayComp.winner = false;
+            summary.keyEvents = [];
+            comp.details = [];
+            comp.status = {
+                ...sumStatus,
+                state: 'pre',
+                completed: false,
+                isLive: false,
+                clock: '',
+                displayClock: '',
+                detail: 'Scheduled',
+                type: {
+                    ...sumType,
+                    state: 'pre',
+                    completed: false,
+                    shortDetail: 'Scheduled',
+                    detail: 'Scheduled',
+                    description: 'Scheduled'
+                }
+            };
+            return;
+        }
 
         // If home board already knows match is FT and we're not inside the impossible-FT window with a concrete active clock, honor FT
         const sumHasConcreteClock = bestLive && /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(sumDetail);
@@ -5172,17 +5202,16 @@
         const events = matchTimeline(summary, plays, home, away);
 
         // Do NOT synthesize fake figures! Keep stats empty if not yet recorded by the provider.
-        const compStatusObj = competition.status || {};
-        const isLiveGame = status.state === 'live' || status.state === 'in' || compStatusObj.state === 'in' || status.isLive || Boolean(compStatusObj.isLive);
-        const hasScoreOrClock = (home.score != null && home.score !== '' && home.score !== '—') || (status.label && !/upcoming|sched/i.test(status.label));
-        const isFinishedGame = status.state === 'finished' || compStatusObj.completed || compStatusObj.state === 'post';
-        const isPreMatch = (status.state === 'scheduled' || (!isLiveGame && !isFinishedGame)) && !hasScoreOrClock;
+        const isLiveGame = status.state === 'live' || status.state === 'in';
+        const isFinishedGame = status.state === 'finished';
+        const isPreMatch = status.state === 'scheduled' || (!isLiveGame && !isFinishedGame);
         if (summary.boxscore) {
             summary.boxscore.isDerivedTelemetry = false;
         }
-        const hasStats = Boolean(homeStats.length || awayStats.length);
-        const scorers = events.filter(event => event.scoringPlay);
-        const substitutions = events.filter(event => event.kind === 'substitution').map(event => ({
+        const hasStats = Boolean(!isPreMatch && (homeStats.length || awayStats.length));
+        const displayEvents = isPreMatch ? [] : events;
+        const scorers = displayEvents.filter(event => event.scoringPlay);
+        const substitutions = displayEvents.filter(event => event.kind === 'substitution').map(event => ({
             ...event,
             ...substitutionPlayers(event, summary)
         }));
@@ -5909,8 +5938,8 @@
                             <span class="team-name" style="font-size:15px;">${escapeHtml(home.team?.displayName || 'Home')}</span>
                         </div>
                         <div class="score-center-col">
-                            <div class="score-digits" style="font-size:32px;">${escapeHtml(home.score ?? '—')} - ${escapeHtml(away.score ?? '—')}</div>
-                            <div class="minute-pill ${status.pillClass}" style="margin-top:6px;">${escapeHtml(formatMatchClock(competition.status, competition.status?.type) || status.label)}</div>
+                            <div class="score-digits" style="font-size:32px;">${isPreMatch ? '— - —' : `${escapeHtml(home.score ?? '—')} - ${escapeHtml(away.score ?? '—')}`}</div>
+                            <div class="minute-pill ${status.pillClass}" style="margin-top:6px;">${escapeHtml(isLiveGame ? (formatMatchClock(competition.status, competition.status?.type) || status.label) : status.label)}</div>
                         </div>
                         <div class="team-side">
                             ${teamLogo(away.team, 'team-crest')}
@@ -5939,16 +5968,16 @@
                 <div id="drawer-tab-timeline" class="drawer-tab-content" ${activeTab === 'timeline' ? '' : 'hidden'}>
                     <h4 style="margin:0 0 12px; font-size:14px; color:var(--text-main); display:flex; justify-content:space-between; align-items:center;">
                         <span>Match Timeline</span>
-                        <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">${events.length} events</span>
+                        <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">${displayEvents.length} events</span>
                     </h4>
-                    <div>${timelineRows || (scorers.length ? scorers.map(goal => {
+                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (timelineRows || (scorers.length ? scorers.map(goal => {
                         const athleteName = goal.athlete?.displayName || goal.athlete?.fullName || goal.text || 'Goal';
                         const teamName = goal.team?.displayName || goal.team?.name || '';
                         return `<div class="timeline-row goal-event" style="display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
                             <span style="min-width:42px; font-weight:700; color:var(--color-primary);">${escapeHtml(goal.clock || '—')}</span>
                             <span>⚽ <strong>${escapeHtml(athleteName)}</strong>${teamName ? ` <span style="color:var(--text-muted);">(${escapeHtml(teamName)})</span>` : ''}</span>
                         </div>`;
-                    }).join('') : '<p style="color:var(--text-muted); font-size:13px;">No play-by-play events recorded yet.</p>')}</div>
+                    }).join('') : '<p style="color:var(--text-muted); font-size:13px;">No play-by-play events recorded yet.</p>'))}</div>
                     <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-muted);">
                         <span>Live telemetry &amp; incidents</span>
                         <a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex; align-items:center; gap:5px; text-decoration:none; color:inherit; font-weight:600;">

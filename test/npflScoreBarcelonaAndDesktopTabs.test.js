@@ -517,3 +517,62 @@ test('User Dashboard tabs wrap cleanly without horizontal cutoff and commercial 
     assert.equal(capturedBody?.upgradeRequired, true, 'Booking converter 403 must include upgradeRequired: true');
     assert.equal(capturedBody?.requiredPlan, 'starter', 'Booking converter 403 must indicate requiredPlan: starter');
 });
+
+test('Unplayed/future match (e.g. Niger Tornadoes vs Shooting Stars SC) never displays 1-0 or Live from past SportScore fixture or formatMatchClock fallback', () => {
+    const { isSportScoreMatchDateCompatible } = require('../services/sportScoreService');
+    const { serializeStatus } = require('../services/soccerSerializer');
+    const dailyBoardCache = require('../services/dailyBoardCache');
+
+    const pastMeeting = {
+        home: 'Niger Tornadoes FC',
+        away: 'Shooting Stars SC',
+        home_score: '1',
+        away_score: '0',
+        status: 'finished',
+        time: '2026-05-24T15:00:00+00:00'
+    };
+    const futureKickoff = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
+
+    // Missing date or future kickoff must NEVER match a finished past fixture
+    assert.equal(isSportScoreMatchDateCompatible(pastMeeting, null), false, 'Missing matchDate must reject past SportScore match');
+    assert.equal(isSportScoreMatchDateCompatible(pastMeeting, futureKickoff), false, 'Future kickoff must reject finished past SportScore match');
+    assert.equal(isSportScoreMatchDateCompatible(pastMeeting, '2026-05-24T16:00:00Z'), true, 'Same-day matchDate must still match');
+
+    // serializeStatus must NEVER emit "Live" for scheduled or finished matches
+    const preStatus = serializeStatus({ state: 'pre', clock: 'NS', detail: 'Scheduled', completed: false });
+    assert.notEqual(preStatus.displayClock, 'Live');
+    assert.notEqual(preStatus.type.shortDetail, 'Live');
+    assert.equal(preStatus.type.state, 'pre');
+
+    const postStatus = serializeStatus({ state: 'post', clock: 'FT', detail: 'FT', completed: true });
+    assert.notEqual(postStatus.displayClock, 'Live');
+    assert.equal(postStatus.type.shortDetail, 'FT');
+
+    // dailyBoardCache.reconcileSummaryWithBoardAndEvents must strip stale 1-0, Live state, and stray keyEvents on future matches
+    const poisonedFutureSummary = {
+        header: {
+            competitions: [{
+                date: futureKickoff,
+                status: { state: 'in', isLive: true, clock: 'Live', detail: 'Live', type: { state: 'in', completed: false } },
+                competitors: [
+                    { homeAway: 'home', score: '1', team: { displayName: 'Niger Tornadoes' } },
+                    { homeAway: 'away', score: '0', team: { displayName: 'Shooting Stars SC' } }
+                ],
+                details: [{ scoringPlay: true, Sc: [1, 0], text: 'Penalty goal (1-0)' }]
+            }]
+        },
+        keyEvents: [{ scoringPlay: true, Sc: [1, 0], text: 'Penalty goal (1-0)' }]
+    };
+    dailyBoardCache.reconcileSummaryWithBoardAndEvents(poisonedFutureSummary, { nowMs: Date.now() });
+    const comp = poisonedFutureSummary.header.competitions[0];
+    assert.equal(comp.status.state, 'pre');
+    assert.equal(comp.status.isLive, false);
+    assert.equal(comp.competitors[0].score, '');
+    assert.equal(comp.competitors[1].score, '');
+    assert.equal(poisonedFutureSummary.keyEvents.length, 0);
+
+    // Frontend modal header must guard pre-match scores and never call formatMatchClock fallback ("Live") on non-live games
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    assert.ok(appJs.includes("isPreMatch ? '— - —'"), 'Modal header must display — - — for pre-match fixtures');
+    assert.ok(appJs.includes('isLiveGame ? (formatMatchClock(competition.status, competition.status?.type) || status.label) : status.label'), 'Modal status pill must only invoke formatMatchClock when isLiveGame is true');
+});

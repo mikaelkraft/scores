@@ -6465,11 +6465,16 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                 console.warn('LiveScore incidents fetch failed:', e.message);
             }
         }
-        // SportScore supplemental timeline + logos (date- & orientation-validated; never removes existing data)
+        // SportScore supplemental timeline + logos (date- & orientation-validated; never attach incidents/boxscore to unplayed/future matches)
         try {
+            const matchKickoffMs = match.date ? new Date(match.date).getTime() : NaN;
+            const isFutureMatch = Number.isFinite(matchKickoffMs) && (matchKickoffMs - Date.now() > 5 * 60 * 1000);
+            const isPreMatchApi = isFutureMatch || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
             const hName = match.home?.display_name || match.home?.name || match.home?.displayName || '';
             const aName = match.away?.display_name || match.away?.name || match.away?.displayName || '';
-            if (hName && aName) {
+            if (isPreMatchApi) {
+                timelinePlays = [];
+            } else if (hName && aName) {
                 const ssMatch = await fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date });
                 if (ssMatch) {
                     if ((!match.home?.logo || /placeholder|unknown/i.test(String(match.home.logo))) && ssMatch.home_logo) {

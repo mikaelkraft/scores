@@ -737,8 +737,13 @@ async function sendSummary(req, res) {
             || Boolean(match.source?.livescore_id)
             || String(match.source?.event_id || req.eventId).length <= 8;
 
+        const matchKickoffMs = match.date ? new Date(match.date).getTime() : NaN;
+        const isPostpMatch = /^(Postp|Canc|Abd)/i.test(String(match.status?.detail || match.status?.clock || ''));
+        const isFutureKickoff = Number.isFinite(matchKickoffMs) && (matchKickoffMs - Date.now() > 5 * 60 * 1000) && !isPostpMatch;
+        const isPreMatchDb = isFutureKickoff || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
+
         let lsData = null;
-        if (!hasStats || isLiveScoreEvent || !summary.keyEvents?.length || !summary.rosters?.length) {
+        if (!isPreMatchDb && (!hasStats || isLiveScoreEvent || !summary.keyEvents?.length || !summary.rosters?.length)) {
             try {
                 const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
                 const lsId = extractLiveScoreIdFromMatch(match, req.eventId);
@@ -766,11 +771,12 @@ async function sendSummary(req, res) {
         }
 
         // Multi-provider SportScore enrichment (date- & orientation-validated) when stats/rosters/events are still sparse (crucial for NPFL & non-ESPN leagues)
+        // Never attach historical/finished SportScore stats or goal incidents onto an unplayed/future match
         const hasStatsAfterLs = Boolean(
             summary.boxscore?.teams?.[0]?.statistics?.length ||
             summary.boxscore?.teams?.[1]?.statistics?.length
         );
-        if (!hasStatsAfterLs || !summary.rosters?.length || !summary.keyEvents?.length) {
+        if (!isPreMatchDb && (!hasStatsAfterLs || !summary.rosters?.length || !summary.keyEvents?.length)) {
             try {
                 const hName = match.home?.display_name || match.home?.name || '';
                 const aName = match.away?.display_name || match.away?.name || '';
@@ -800,6 +806,12 @@ async function sendSummary(req, res) {
                     }
                 }
             } catch {}
+        }
+        if (isPreMatchDb) {
+            summary.keyEvents = [];
+            if (summary.header?.competitions?.[0]) {
+                summary.header.competitions[0].details = [];
+            }
         }
 
             // If neither provider broadcasted granular boxscore telemetry (e.g. youth matches, U17 WC, or lower domestic divisions),
@@ -1064,6 +1076,14 @@ router.get('/:league/events/:eventId/plays', validateLeague, validateEvent, asyn
                 .limit(limit)
                 .lean()
         ]);
+
+        const playsKickoffMs = match.date ? new Date(match.date).getTime() : NaN;
+        const playsIsFuture = Number.isFinite(playsKickoffMs) && (playsKickoffMs - Date.now() > 5 * 60 * 1000);
+        const playsIsPre = playsIsFuture || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
+        if (playsIsPre) {
+            res.set('Cache-Control', 'public, max-age=30');
+            return res.json({ count: 0, pageIndex: page, pageSize: limit, pageCount: 0, items: [] });
+        }
 
         let items = events.map(serializePlay);
         if (items.length === 0) {

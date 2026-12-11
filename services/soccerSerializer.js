@@ -257,23 +257,26 @@ function formatMatchClock(status = {}, type = {}) {
 }
 
 function serializeStatus(status = {}) {
-    const isLive = status.state === 'in' || Boolean(status.isLive);
-    const concreteClock = formatMatchClock(status, status.type);
-    const displayClock = isConcreteClock(concreteClock) ? concreteClock : (status.clock || '');
-    const shortDetail = isConcreteClock(displayClock)
-        ? displayClock
-        : (status.short_detail || status.detail || (isLive ? 'Live' : (status.completed ? 'FT' : 'Scheduled')));
+    const isCompleted = Boolean(status.completed) || status.state === 'post';
+    const isLive = !isCompleted && (status.state === 'in' || Boolean(status.isLive));
+    const concreteClock = isLive ? formatMatchClock(status, status.type) : '';
+    const displayClock = isLive
+        ? (isConcreteClock(concreteClock) ? concreteClock : (status.clock || 'Live'))
+        : (isCompleted ? (status.detail || status.clock || 'FT') : '');
+    const shortDetail = isLive
+        ? (isConcreteClock(displayClock) ? displayClock : (status.short_detail || status.detail || 'Live'))
+        : (isCompleted ? (status.short_detail || status.detail || 'FT') : (status.short_detail || status.detail || 'Scheduled'));
 
     return {
-        clock: status.clock_seconds ?? (status.clock && !isNaN(parseInt(status.clock, 10)) ? parseInt(status.clock, 10) * 60 : 0),
+        clock: isLive ? (status.clock_seconds ?? (status.clock && !isNaN(parseInt(status.clock, 10)) ? parseInt(status.clock, 10) * 60 : 0)) : 0,
         displayClock,
         period: status.period ?? 0,
         type: {
-            name: status.name || (isLive ? 'STATUS_IN_PROGRESS' : (status.completed ? 'STATUS_FINAL' : 'STATUS_SCHEDULED')),
-            state: status.state || (isLive ? 'in' : (status.completed ? 'post' : 'pre')),
-            completed: Boolean(status.completed),
-            description: status.description || (isLive ? 'In Progress' : (status.completed ? 'Full Time' : 'Scheduled')),
-            detail: isConcreteClock(status.detail) ? status.detail : (displayClock || status.detail || (isLive ? 'Live' : 'Scheduled')),
+            name: status.name || (isLive ? 'STATUS_IN_PROGRESS' : (isCompleted ? 'STATUS_FINAL' : 'STATUS_SCHEDULED')),
+            state: status.state || (isLive ? 'in' : (isCompleted ? 'post' : 'pre')),
+            completed: isCompleted,
+            description: status.description || (isLive ? 'In Progress' : (isCompleted ? 'Full Time' : 'Scheduled')),
+            detail: isLive ? (isConcreteClock(status.detail) ? status.detail : (displayClock || 'Live')) : (status.detail || (isCompleted ? 'FT' : 'Scheduled')),
             shortDetail
         }
     };
@@ -553,5 +556,6 @@ module.exports = {
     sanitizeLogoUrl,
     isConcreteClock,
     formatMatchClock,
+    serializeStatus,
     cleanCompetitionName
 };

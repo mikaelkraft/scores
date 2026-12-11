@@ -755,6 +755,44 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
 
     const kickoffTs = comp.date ? Date.parse(comp.date) : (boardMatch?.date ? Date.parse(boardMatch.date) : NaN);
     const elapsedMs = Number.isFinite(kickoffTs) ? (nowMs - kickoffTs) : NaN;
+    const isPostponedHint = candidates.some(c => /^(Postp|Canc|Abd)/i.test(String(c.status.detail || c.status.clock || '')));
+    const isFutureUnplayed = Number.isFinite(kickoffTs) && kickoffTs > (nowMs + 5 * 60 * 1000) && !isPostponedHint;
+
+    // Hard pre-kickoff guard: a match whose kickoff is in the future cannot be Live, Finished, or carry a score/timeline
+    if (isFutureUnplayed) {
+        homeComp.score = '';
+        awayComp.score = '';
+        homeComp.winner = false;
+        awayComp.winner = false;
+        summary.keyEvents = [];
+        comp.details = [];
+        comp.status = {
+            ...(comp.status || {}),
+            state: 'pre',
+            displayClock: '',
+            clock: '',
+            detail: 'Scheduled',
+            completed: false,
+            isLive: false,
+            type: {
+                ...(comp.status?.type || {}),
+                state: 'pre',
+                completed: false,
+                shortDetail: 'Scheduled',
+                detail: 'Scheduled',
+                description: 'Scheduled'
+            }
+        };
+        return {
+            summary,
+            boardNeedsHeal: false,
+            reconciled: {
+                homeScore: null,
+                awayScore: null,
+                status: { state: 'pre', completed: false, isLive: false, clock: '', detail: 'Scheduled' }
+            }
+        };
+    }
 
     // 1. Resolve authoritative status
     let bestStatus = curStatus;

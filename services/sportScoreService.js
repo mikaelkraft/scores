@@ -377,15 +377,20 @@ async function resolveVerifiedSportScoreSlug(teamName) {
  */
 function isSportScoreMatchDateCompatible(ssMatch, matchDate, maxDiffHours = 36) {
     if (!ssMatch) return false;
-    if (!matchDate) return true;
+    if (!matchDate) return false;
     const expectedTs = matchDate instanceof Date ? matchDate.getTime() : Date.parse(String(matchDate));
-    if (!Number.isFinite(expectedTs)) return true;
+    if (!Number.isFinite(expectedTs)) return false;
     const rawTime = ssMatch.time || ssMatch.start_time || ssMatch.date || ssMatch.kickoff;
-    if (!rawTime) return true;
+    if (!rawTime) return false;
     const ssTs = typeof rawTime === 'number'
         ? (rawTime < 1e12 ? rawTime * 1000 : rawTime)
         : Date.parse(String(rawTime));
-    if (!Number.isFinite(ssTs)) return true;
+    if (!Number.isFinite(ssTs)) return false;
+    // Never attach a finished historical fixture onto an upcoming/future match
+    const ssStatus = String(ssMatch.status || ssMatch.status_text || '').toLowerCase();
+    if (expectedTs > Date.now() + 5 * 60 * 1000 && (ssStatus.includes('finish') || ssStatus === 'ft' || ssStatus === 'ended' || ssTs < Date.now() - 2 * 3600 * 1000)) {
+        return false;
+    }
     return Math.abs(ssTs - expectedTs) <= maxDiffHours * 3600 * 1000;
 }
 
