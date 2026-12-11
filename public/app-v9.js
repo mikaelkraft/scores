@@ -753,6 +753,19 @@
         const rawCountry = String(league?.country || '').trim();
         const blob = `${rawSlug} ${rawName} ${rawCountry}`.toLowerCase();
 
+        // Unify French Première Ligue (women's top flight) & Austrian Bundesliga so split/mislabeled feeds collapse into one header
+        if (/\bpremi[eè]re\s+ligue\b|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(blob)) {
+            league.slug = 'fra.w.1';
+            league.name = 'Première Ligue';
+            league.country = 'France';
+            return 'fra.w.1';
+        }
+        if (/\baustrian\s+bundesliga\b/i.test(blob) || rawSlug === 'aut.1') {
+            league.slug = 'aut.1';
+            league.name = 'Austrian Bundesliga';
+            league.country = 'Austria';
+            return 'aut.1';
+        }
         if (rawSlug.startsWith('fra.coupe')) {
             league.slug = 'fra.coupe_de_france';
             league.name = 'Coupe de France';
@@ -846,6 +859,11 @@
         }
         if (stateName === 'post' || status.completed || type.completed) {
             const label = type.shortDetail || status.detail || 'FT';
+            const isExplicitPostp = /^(Postp|Canc|Abd)/i.test(String(label || ''));
+            if (isKickoffFuture && !isExplicitPostp) {
+                const kickoffTime = formatTime(event?.date);
+                return { state: 'scheduled', label: kickoffTime || 'Upcoming', pillClass: 'pre' };
+            }
             return { state: 'finished', label: /^\d{3,}$/.test(label) ? 'FT' : label, pillClass: 'post' };
         }
         const isKickoffPast = kickoffMs && (Date.now() - kickoffMs > 3 * 60 * 60 * 1000);
@@ -1170,6 +1188,7 @@
             .replace(/\b(us\s+)?(saint[- ]?)?philbert(-de-grand-lieu|\s+de\s+grandlieu|\s+de\s+grand-lieu)?\b/g, 'philbert')
             .replace(/\bis[- ]selongey(\s+football)?\b/g, 'selongey')
             .replace(/\b(club|clube|csd|deportivo|fc|cf|sc|ac|cd|sd|ceif|afc|fk|sk|sv|ssc|as|rc|ud|rb|calcio|sad|sa|sport|gfc|bk|cf|fco|vf|us|cs|ca|ogc|sco|sm|tfc|hac|so|es|sd|ad|ce|asptt|uc)\b/gi, ' ')
+            .replace(/\b(women|woman|ladies|femenin[oa]?s?|feminines?|femenil|frauen|damen|vrouwen|fem|wfc)\b|\(w\)|\s+w$/gi, ' ')
             .replace(/\b(de\s+)?(junin|resistencia|cordoba|la\s+plata|valledupar|guatemala|sur-yon|de-grand-lieu|grandlieu)\b/gi, '')
             .replace(/[^a-z0-9]/g, '');
 
@@ -1259,6 +1278,7 @@
                         /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
                         s.includes('liga f') || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
                         s.includes('wchampions') || s.includes('weuro') || s.includes('wwc') || s.includes('arkema') ||
+                        s.includes('première ligue') || s.includes('premiere ligue') ||
                         s.includes('.w.') || s.startsWith('w.') || s.endsWith('.w');
         const isTeamReserveOrYouth = (name) =>
             /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development|academy|castilla|atl[eè]tic|fortuna|promesas|fabril|vetusta|filial|next\s+gen|futuro|b\s+team)\b/i.test(name) ||
@@ -1719,7 +1739,7 @@
         const isFriendly = /friendly|friendlies/.test(`${slug} ${name}`);
         if (isFriendly) return 100;
         const isWomen = slug.includes('.w.') || slug.startsWith('w.') || slug.endsWith('.w') || slug === 'usa.nwsl' ||
-            /\b(women|femenil|femenino|femenina|frauen|damen|vrouwen|wsl|nwsl|liga\s+f|arkema)\b/i.test(name);
+            /\b(women|femenil|femenino|femenina|feminine|frauen|damen|vrouwen|wsl|nwsl|liga\s+f|arkema)\b|premi[eè]re\s+ligue/i.test(name);
         if (isWomen) {
             if (slug.endsWith('.1') || slug === 'usa.nwsl') return 500;
             if (slug.endsWith('.2')) return 450;
@@ -1912,9 +1932,14 @@
         } else if (lowerName.includes("frauen-bundesliga") || lowerName.includes("frauen bundesliga")) {
             country = 'Germany';
             if (!slug || slug === 'w.other' || slug === 'other') slug = 'ger.w.1';
-        } else if (lowerName.includes("première ligue") || lowerName.includes("d1 féminine") || lowerName.includes("division 1 féminine") || lowerName.includes("arkema")) {
+        } else if (lowerName.includes("première ligue") || lowerName.includes("premiere ligue") || lowerName.includes("d1 féminine") || lowerName.includes("division 1 féminine") || lowerName.includes("arkema")) {
             country = 'France';
-            if (!slug || slug === 'w.other' || slug === 'other') slug = 'fra.w.1';
+            slug = 'fra.w.1';
+            name = 'Première Ligue';
+        } else if (lowerName.includes("austrian bundesliga") || lowerSlug === 'aut.1') {
+            country = 'Austria';
+            slug = 'aut.1';
+            name = 'Austrian Bundesliga';
         } else if (lowerName.includes("serie a femminile") || lowerName.includes("femminile")) {
             country = 'Italy';
             if (!slug || slug === 'w.other' || slug === 'other') slug = 'ita.w.1';
@@ -2210,41 +2235,40 @@
             country = 'Europe';
         }
 
-        // 2. Infer country from slug prefix if country is missing or generic 'International'
-        if (!country || country.toLowerCase() === 'international') {
-            const prefix = slug.split('.')[0];
-            const countryMap = {
-                eng: 'England', esp: 'Spain', ita: 'Italy', ger: 'Germany', fra: 'France',
-                ned: 'Netherlands', por: 'Portugal', bel: 'Belgium', sco: 'Scotland',
-                sui: 'Switzerland', aut: 'Austria', gre: 'Greece', tur: 'Turkey',
-                den: 'Denmark', swe: 'Sweden', nor: 'Norway', fin: 'Finland',
-                pol: 'Poland', rus: 'Russia', ukr: 'Ukraine', cze: 'Czech Republic',
-                bra: 'Brazil', arg: 'Argentina', col: 'Colombia', chi: 'Chile',
-                bol: 'Bolivia', uru: 'Uruguay', par: 'Paraguay', per: 'Peru', ecu: 'Ecuador', ven: 'Venezuela',
-                mex: 'Mexico', usa: 'USA', can: 'Canada', crc: 'Costa Rica', hon: 'Honduras', gtm: 'Guatemala', gua: 'Guatemala', pan: 'Panama', nic: 'Nicaragua',
-                aus: 'Australia', nzl: 'New Zealand', jpn: 'Japan',
-                chn: 'China', kor: 'South Korea', ksa: 'Saudi Arabia', sau: 'Saudi Arabia',
-                ind: 'India', idn: 'Indonesia', tha: 'Thailand', mys: 'Malaysia', sgp: 'Singapore', vnm: 'Vietnam',
-                qat: 'Qatar', uae: 'UAE', irn: 'Iran', irq: 'Iraq', jor: 'Jordan', bhr: 'Bahrain', kwt: 'Kuwait', omn: 'Oman', oma: 'Oman', uzb: 'Uzbekistan', phi: 'Philippines', vie: 'Vietnam', smr: 'San Marino', ner: 'Niger', bul: 'Bulgaria',
-                egy: 'Egypt', rsa: 'South Africa', nga: 'Nigeria', mar: 'Morocco', gha: 'Ghana', ken: 'Kenya', uga: 'Uganda', sen: 'Senegal',
-                tza: 'Tanzania', zmb: 'Zambia', zwe: 'Zimbabwe', eth: 'Ethiopia',
-                rwa: 'Rwanda', cod: 'DR Congo', cmr: 'Cameroon', civ: 'Ivory Coast',
-                dza: 'Algeria', tun: 'Tunisia', sdn: 'Sudan', ago: 'Angola',
-                bwa: 'Botswana', mwi: 'Malawi', jam: 'Jamaica', lby: 'Libya',
-                isr: 'Israel', aze: 'Azerbaijan', blr: 'Belarus', arm: 'Armenia',
-                bih: 'Bosnia and Herzegovina', nir: 'Northern Ireland', wal: 'Wales',
-                irl: 'Ireland', hkg: 'Hong Kong', bgd: 'Bangladesh', mlt: 'Malta',
-                kaz: 'Kazakhstan', mda: 'Moldova', mol: 'Moldova', slv: 'El Salvador',
-                srb: 'Serbia', cro: 'Croatia', svk: 'Slovakia', svn: 'Slovenia',
-                hun: 'Hungary', bgr: 'Bulgaria', rou: 'Romania', geo: 'Georgia',
-                alb: 'Albania', cyp: 'Cyprus', kvx: 'Kosovo', mkd: 'North Macedonia',
-                mne: 'Montenegro', isl: 'Iceland', lva: 'Latvia', ltu: 'Lithuania', est: 'Estonia', lux: 'Luxembourg', fro: 'Faroe Islands',
-                uefa: 'Europe', caf: 'Africa', afc: 'Asia', conmebol: 'South America', concacaf: 'North America'
-            };
-            if (countryMap[prefix]) {
-                country = countryMap[prefix];
-            } else {
-                const nm = `${lowerName} ${lowerSlug}`;
+        // 2. Enforce canonical country from slug prefix (corrects stale DB mismatches like aut.1 tagged as Germany)
+        const prefix = slug.split('.')[0];
+        const countryMap = {
+            eng: 'England', esp: 'Spain', ita: 'Italy', ger: 'Germany', fra: 'France',
+            ned: 'Netherlands', por: 'Portugal', bel: 'Belgium', sco: 'Scotland',
+            sui: 'Switzerland', aut: 'Austria', gre: 'Greece', tur: 'Turkey',
+            den: 'Denmark', swe: 'Sweden', nor: 'Norway', fin: 'Finland',
+            pol: 'Poland', rus: 'Russia', ukr: 'Ukraine', cze: 'Czech Republic',
+            bra: 'Brazil', arg: 'Argentina', col: 'Colombia', chi: 'Chile',
+            bol: 'Bolivia', uru: 'Uruguay', par: 'Paraguay', per: 'Peru', ecu: 'Ecuador', ven: 'Venezuela',
+            mex: 'Mexico', usa: 'USA', can: 'Canada', crc: 'Costa Rica', hon: 'Honduras', gtm: 'Guatemala', gua: 'Guatemala', pan: 'Panama', nic: 'Nicaragua',
+            aus: 'Australia', nzl: 'New Zealand', jpn: 'Japan',
+            chn: 'China', kor: 'South Korea', ksa: 'Saudi Arabia', sau: 'Saudi Arabia',
+            ind: 'India', idn: 'Indonesia', tha: 'Thailand', mys: 'Malaysia', sgp: 'Singapore', vnm: 'Vietnam',
+            qat: 'Qatar', uae: 'UAE', irn: 'Iran', irq: 'Iraq', jor: 'Jordan', bhr: 'Bahrain', kwt: 'Kuwait', omn: 'Oman', oma: 'Oman', uzb: 'Uzbekistan', phi: 'Philippines', vie: 'Vietnam', smr: 'San Marino', ner: 'Niger', bul: 'Bulgaria',
+            egy: 'Egypt', rsa: 'South Africa', nga: 'Nigeria', mar: 'Morocco', gha: 'Ghana', ken: 'Kenya', uga: 'Uganda', sen: 'Senegal',
+            tza: 'Tanzania', zmb: 'Zambia', zwe: 'Zimbabwe', eth: 'Ethiopia',
+            rwa: 'Rwanda', cod: 'DR Congo', cmr: 'Cameroon', civ: 'Ivory Coast',
+            dza: 'Algeria', tun: 'Tunisia', sdn: 'Sudan', ago: 'Angola',
+            bwa: 'Botswana', mwi: 'Malawi', jam: 'Jamaica', lby: 'Libya',
+            isr: 'Israel', aze: 'Azerbaijan', blr: 'Belarus', arm: 'Armenia',
+            bih: 'Bosnia and Herzegovina', nir: 'Northern Ireland', wal: 'Wales',
+            irl: 'Ireland', hkg: 'Hong Kong', bgd: 'Bangladesh', mlt: 'Malta',
+            kaz: 'Kazakhstan', mda: 'Moldova', mol: 'Moldova', slv: 'El Salvador',
+            srb: 'Serbia', cro: 'Croatia', svk: 'Slovakia', svn: 'Slovenia',
+            hun: 'Hungary', bgr: 'Bulgaria', rou: 'Romania', geo: 'Georgia',
+            alb: 'Albania', cyp: 'Cyprus', kvx: 'Kosovo', mkd: 'North Macedonia',
+            mne: 'Montenegro', isl: 'Iceland', lva: 'Latvia', ltu: 'Lithuania', est: 'Estonia', lux: 'Luxembourg', fro: 'Faroe Islands',
+            uefa: 'Europe', caf: 'Africa', afc: 'Asia', conmebol: 'South America', concacaf: 'North America'
+        };
+        if (countryMap[prefix]) {
+            country = countryMap[prefix];
+        } else if (!country || country.toLowerCase() === 'international') {
+            const nm = `${lowerName} ${lowerSlug}`;
                 if (/\b(?:colombi|betplay)\b/.test(nm)) country = 'Colombia';
                 else if (/\b(?:peruv|peru|te apuesto)\b/.test(nm)) country = 'Peru';
                 else if (/\b(?:uruguay|auf uruguaya)\b/.test(nm)) country = 'Uruguay';
@@ -2298,7 +2322,6 @@
                 else if (/\b(?:concacaf)\b/.test(nm)) country = 'North America';
                 else if (/\b(?:caf|afcon)\b/.test(nm)) country = 'Africa';
                 else if (/\b(?:afc)\b/.test(nm)) country = 'Asia';
-            }
         }
 
 
@@ -2491,7 +2514,11 @@
         const slug = (league.slug || '').toLowerCase();
         const name = escapeHtml(league.name || 'League');
         let logoUrl = safeUrl(league.logo);
-        if (slug.startsWith('chn.') && logoUrl && logoUrl.includes('/23.png')) {
+        if (
+            (slug.startsWith('chn.') && logoUrl && logoUrl.includes('/23.png')) ||
+            (logoUrl && /default[-_]|placeholder|no[-_]?logo|blank|500\/default/i.test(logoUrl)) ||
+            (slug === 'nga.1' && logoUrl && logoUrl.includes('espncdn.com'))
+        ) {
             logoUrl = '';
         }
         const countryCode = getLeagueCountryCode(league);
@@ -3702,9 +3729,9 @@
                     if (CLIENT_TOP_FLIGHT[slug] && !clientHasTopFlightClub(slug, hn, an)) continue;
                 }
                 // Women's competitions: drop misattributed men's sides unless verified women's league fixture
-                const isWomenLeague = slug.includes('.w.') || /liga f|wsl|nwsl|femenin|frauen|arkema/i.test(league?.name || '');
+                const isWomenLeague = slug.includes('.w.') || /liga f|wsl|nwsl|femenin|feminin|frauen|arkema|premi[eè]re\s+ligue/i.test(league?.name || '');
                 if (isWomenLeague) {
-                    const isVerifiedWomenLeague = slug.includes('.w.') || String(ev.league_slug || '').includes('.w.') || /femenil|frauen|arkema|wsl|nwsl/i.test(league?.name || ev.note || '');
+                    const isVerifiedWomenLeague = slug.includes('.w.') || String(ev.league_slug || '').includes('.w.') || /femenil|feminin|frauen|arkema|premi[eè]re\s+ligue|wsl|nwsl/i.test(league?.name || ev.note || '');
                     if (!isVerifiedWomenLeague) {
                         const { home: hT, away: aT } = competitorsFromEvent(ev);
                         const hn = hT.team?.displayName || hT.team?.name || '';

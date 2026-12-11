@@ -827,7 +827,7 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
         const isInPlay = !isFinished && !isPostponed && (ev.Epr === 1 || /^\d+['+]?$/.test(eps) || eps === 'HT');
         const state = isInPlay ? 'in' : (isFinished || isPostponed) ? 'post' : 'pre';
 
-        const parsedDate = parseLiveScoreDate(ev.Esd) || now;
+        const parsedDate = parseLiveScoreEsd(ev.Esd) || now;
         const scoreboardDate = formatDateToScoreboard(parsedDate);
         const rawH = ev.Tr1;
         const rawA = ev.Tr2;
@@ -2195,9 +2195,9 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
 
     // 2. Women's Football Discriminator FIRST (prevents WSL, Liga F, NWSL matching men's senior leagues)
     const isWomen = text.includes('women') || text.includes('woman') || text.includes('ladies') ||
-                    text.includes('femenin') || text.includes('frauen') || text.includes('damen') ||
+                    text.includes('femenin') || text.includes('feminine') || text.includes('frauen') || text.includes('damen') ||
                     text.includes('vrouwen') || text.includes('wsl') || text.includes('nwsl') ||
-                    text.includes('d1 arkema') || text.includes('liga f') || text.includes('.w.') ||
+                    text.includes('d1 arkema') || text.includes('première ligue') || text.includes('premiere ligue') || text.includes('liga f') || text.includes('.w.') ||
                     text.includes('fem.') || text.includes('(w)') || text.includes(' w ');
     if (isWomen) {
         // USA Women
@@ -2544,7 +2544,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('jamaica') || text.includes('jam.1')) return 'jam.1';
 
     // --- OTHER EUROPEAN LEAGUES (Checked before Big 5 to avoid keyword overlap) ---
-    if (country.includes('austria') || text.includes('aut.1') || (text.includes('bundesliga') && country.includes('austria'))) {
+    if (country.includes('austria') || text.includes('austrian') || text.includes('aut.1') || text.includes('aut.2') || (text.includes('bundesliga') && country.includes('austria'))) {
         if (text.includes('ofb cup') || text.includes('öfb cup') || text.includes('ofb-cup') || text.includes('öfb-cup') || (text.includes('cup') && !text.includes('world cup'))) return 'aut.cup';
         if (text.includes('2. liga') || text.includes('2.liga') || text.includes('second league') || text.includes('admiral 2') || text.includes('aut.2')) return 'aut.2';
         if (text.includes('regionalliga') || text.includes('landesliga') || text.includes('aut.3') || text.includes('aut.lower')) return 'aut.lower';
@@ -2662,7 +2662,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
 
     // GERMANY (Bundesliga / 2. Bundesliga / 3. Liga / Regionalliga / Oberliga / DFB-Pokal)
     const isGermany = country.includes('germany') || country.includes('german') || country.includes('deutschland') || scd.includes('ger.');
-    if (isGermany || (isNeutralCountry && /\b(?:bundesliga|dfb-pokal|regionalliga|oberliga)\b/i.test(text))) {
+    if ((isGermany || (isNeutralCountry && /\b(?:bundesliga|dfb-pokal|regionalliga|oberliga)\b/i.test(text))) && !text.includes('austria')) {
         if (text.includes('dfb-pokal') || text.includes('dfb pokal') || scd.includes('dfb-pokal') || scd.includes('ger.dfb_pokal')) return 'ger.dfb_pokal';
         if (text.includes('supercup') || scd.includes('ger.supercup')) return 'ger.supercup';
         if (text.includes('oberliga') || text.includes('bayernliga') || text.includes('hessenliga') || scd.includes('ger.5')) return 'ger.5';
@@ -3368,6 +3368,7 @@ function getTeamCategory(name = '', leagueSlug = '') {
                     /\bw\b$/i.test(cleanName) ||
                     s.includes('liga f') || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
                     s.includes('wchampions') || s.includes('weuro') || s.includes('wwc') || s.includes('arkema') ||
+                    s.includes('première ligue') || s.includes('premiere ligue') ||
                     s.includes('.w.') || s.startsWith('w.') || s.endsWith('.w');
     const isYouth = isReserveOrBTeamName(cleanName) ||
                     /\b(u-?23|u-?21|u-?20|u-?19|u-?18|u-?17|u-?16|u-?15|youth|primavera|reserves?|development)\b/i.test(s) ||
@@ -4433,6 +4434,12 @@ async function syncLiveScoreInPlay() {
                     else if (ln.includes('serie a')) targetSlug = 'ita.1';
                     else targetSlug = 'ita.lower';
                 }
+                else if (cLower.includes('austria') || cLower.includes('österreich')) {
+                    const ln = leagueName.toLowerCase();
+                    if (ln.includes('2. liga') || ln.includes('2 liga')) targetSlug = 'aut.2';
+                    else if (ln.includes('cup') || ln.includes('ofb') || ln.includes('öfb')) targetSlug = 'aut.cup';
+                    else targetSlug = 'aut.1';
+                }
                 else if (cLower.includes('germany') || cLower.includes('deutschland')) {
                     const ln = leagueName.toLowerCase();
                     if (ln.includes('frauen')) targetSlug = 'ger.w.1';
@@ -4446,7 +4453,7 @@ async function syncLiveScoreInPlay() {
                 }
                 else if (cLower.includes('france')) {
                     const ln = leagueName.toLowerCase();
-                    if (ln.includes('arkema') || ln.includes('fem')) targetSlug = 'fra.w.1';
+                    if (ln.includes('arkema') || ln.includes('fem') || ln.includes('première ligue') || ln.includes('premiere ligue')) targetSlug = 'fra.w.1';
                     else if (ln.includes('coupe de france')) targetSlug = 'fra.coupe_de_france';
                     else if (ln.includes('national 3')) targetSlug = 'fra.5';
                     else if (ln.includes('national 2')) targetSlug = 'fra.4';

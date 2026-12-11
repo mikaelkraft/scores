@@ -191,15 +191,47 @@
         }
         .key-box {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
+            gap: 12px;
             background: var(--bg-canvas);
             border: 1px solid var(--border-subtle);
-            border-radius: 8px;
-            padding: 12px 18px;
+            border-radius: 10px;
+            padding: 14px 16px;
             font-family: monospace;
-            font-size: 15px;
+            font-size: 14px;
             margin: 12px 0;
+            max-width: 100%;
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+        .key-box-value {
+            flex: 1 1 220px;
+            min-width: 0;
+            letter-spacing: 0.4px;
+            overflow-wrap: anywhere;
+            word-break: break-all;
+            color: var(--text-main);
+        }
+        .key-box-action {
+            flex-shrink: 0;
+        }
+        @media (max-width: 640px) {
+            .key-box {
+                flex-direction: column;
+                align-items: stretch;
+                padding: 12px 14px;
+                font-size: 13px;
+            }
+            .key-box-value {
+                flex: none;
+                width: 100%;
+            }
+            .key-box-action {
+                width: 100%;
+                justify-content: center;
+            }
         }
         .btn-primary {
             background: var(--color-primary);
@@ -545,8 +577,8 @@
                 <p style="color: var(--text-muted); font-size: 13px;">Include this key in your requests via <code>x-api-key: YOUR_KEY</code> header or <code>?api_key=YOUR_KEY</code> query parameter.</p>
                 
                 <div class="key-box">
-                    <span id="display-api-key" style="letter-spacing: 0.5px;">norra_••••••••••••••••••••••••</span>
-                    <button type="button" class="btn-secondary" onclick="regenerateApiKey()">🔄 Revoke &amp; Generate New Key</button>
+                    <span id="display-api-key" class="key-box-value">norra_••••••••••••••••••••••••</span>
+                    <button type="button" class="btn-secondary key-box-action" id="btn-regenerate-api-key" onclick="regenerateApiKey()">🔄 Revoke &amp; Generate New Key</button>
                 </div>
                 <small style="color: var(--text-muted); font-size: 12px; display: block; margin-top: 6px;">
                     🔒 For security reasons, full API keys cannot be revealed again once created. If you misplaced your key, click "Revoke &amp; Generate New Key" above.

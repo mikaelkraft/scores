@@ -389,6 +389,7 @@ function inferMatchCountry(m) {
     if (/chilean|chile|\bchi\./.test(txt)) return 'Chile';
     if (/mexican|mexico|\bmex\./.test(txt)) return 'Mexico';
     if (/saudi|\bksa\.|\bsau\./.test(txt)) return 'Saudi Arabia';
+    if (/austrian|austria|\baut\./.test(txt)) return 'Austria';
     
     // Check league slug prefix first to avoid false positives (e.g. sui.w.1 != England WSL)
     if (slug.startsWith('eng.')) return 'England';
@@ -581,7 +582,7 @@ function inferMatchCountry(m) {
     if (txt.includes('femminile')) return 'Italy';
     if (/\b(?:liga\s*f|copa de la reina)\b/i.test(txt)) return 'Spain';
     if (txt.includes('frauen')) return 'Germany';
-    if (txt.includes('arkema')) return 'France';
+    if (txt.includes('arkema') || txt.includes('première ligue') || txt.includes('premiere ligue')) return 'France';
     if (txt.includes('eredivisie')) return 'Netherlands';
     if (txt.includes('portugal') || txt.includes('liga bpi')) return 'Portugal';
     if (txt.includes('turkey') || txt.includes('süper lig')) return 'Turkey';
@@ -2962,14 +2963,17 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         }
 
         // Soft-collapse cup/trophy name variants (Amorebieta/SD Amorebieta, Team W vs Team, Häcken/Haecken)
-        const looksWomenBlob = (s) => /\b(women|woman|femenil|femenino|ladies|wfc)\b|\sW\b|\(W\)/i.test(String(s || ''));
-        const leagueFamily = (slug) => {
+        const looksWomenBlob = (s) => /\b(women|woman|femenil|femenino|feminine|ladies|wfc|wsl|nwsl|arkema|frauen|damallsvenskan|toppserien|swpl)\b|premi[eè]re\s+ligue|liga\s+f|\sW\b|\(W\)/i.test(String(s || ''));
+        const leagueFamily = (slug, leagueName = '') => {
             let s = String(slug || '').toLowerCase();
-            // Alias El Salvador / Saudi Pro League / duplicate competition ids
+            const ln = String(leagueName || '').toLowerCase();
+            // Alias El Salvador / Saudi Pro League / French Première Ligue / Austrian Bundesliga
             if (/salvador|slv\./.test(s)) s = 'slv.1';
             if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') s = 'ksa.1';
+            if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/.test(ln)) s = 'fra.w.1';
+            if (/austrian\s+bundesliga/.test(ln)) s = 'aut.1';
             // Keep gender in family key
-            const women = /\.w\./.test(s) || /women|femenil/.test(s);
+            const women = /\.w\./.test(s) || /women|femenil|feminine|premi[eè]re\s+ligue|arkema/.test(`${s} ${ln}`);
             s = s.replace(/\.w\./g, '.').replace(/\.w$/,'');
             // Drop ultra-specific suffixes for soft match
             s = s.replace(/salvadoran\.primera.*/, 'slv.1');
@@ -2987,9 +2991,10 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 try { d = new Date(m.date).toISOString().slice(0, 10); } catch { d = ''; }
             }
             const slug = String(m.league?.slug || m.league_slug || '');
-            const women = /\.w\./.test(slug) || looksWomenBlob(hRaw) || looksWomenBlob(aRaw) || looksWomenBlob(m.league?.name);
-            const tier = getMatchTier(hRaw, aRaw, slug);
-            return `${pair}_${d}_${leagueFamily(slug)}_${women ? 'w' : 'm'}_${tier}`;
+            const lgName = m.league?.name || m.note || '';
+            const women = /\.w\./.test(slug) || looksWomenBlob(hRaw) || looksWomenBlob(aRaw) || looksWomenBlob(lgName);
+            const tier = getMatchTier(hRaw, aRaw, women && !slug.includes('.w.') ? `${slug}.w` : slug);
+            return `${pair}_${d}_${leagueFamily(slug, lgName)}_${women ? 'w' : 'm'}_${tier}`;
         };
         const softScore = (m) => {
             const hLogo = m.home?.logo || '';
@@ -3017,15 +3022,51 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 const hName = m.home?.name || m.home?.displayName || '';
                 const aName = m.away?.name || m.away?.displayName || '';
                 let slug = m.league?.slug || m.league_slug || '';
-                // Keep verified women's leagues intact (WSL, Liga F, NWSL, etc. have clubs like Arsenal, Barcelona without 'W' suffix)
-                const isVerifiedWomenLeague = /liga f|wsl|nwsl|frauen|femenil|d1 arkema|division 1 f/i.test(m.league?.name || m.note || '') || (slug && slug.includes('.w.'));
-                const womenSlug = /\.w\./i.test(slug) || /femenil|women/i.test(m.league?.name || '');
+                // Keep verified women's leagues intact (WSL, Liga F, NWSL, Première Ligue, etc. have clubs like Arsenal, Paris FC without 'W' suffix)
+                const isVerifiedWomenLeague = /liga f|wsl|nwsl|frauen|femenil|d1 arkema|arkema|premi[eè]re\s+ligue|division 1 f/i.test(m.league?.name || m.note || '') || (slug && slug.includes('.w.'));
+                const womenSlug = /\.w\./i.test(slug) || /femenil|women|premi[eè]re\s+ligue|arkema/i.test(m.league?.name || '');
                 const womenTeams = looksWomenBlob(hName) || looksWomenBlob(aName);
                 if (womenSlug && !womenTeams && !isVerifiedWomenLeague) {
                     slug = String(slug).replace(/\.w\./g, '.').replace(/\.w\./, '.');
                     if (slug.endsWith('.w')) slug = slug.slice(0, -2) + '.1';
                     if (m.league) m.league.slug = slug;
                     m.league_slug = slug;
+                }
+                // Canonicalize French Première Ligue (women's top flight) & Austrian Bundesliga country
+                const lgNameRaw = String(m.league?.name || m.note || '');
+                if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(lgNameRaw)) {
+                    slug = 'fra.w.1';
+                    m.league_slug = 'fra.w.1';
+                    if (m.league) {
+                        m.league.slug = 'fra.w.1';
+                        m.league.name = 'Première Ligue';
+                        m.league.country = 'France';
+                    }
+                } else if (/austrian\s+bundesliga/i.test(lgNameRaw) || slug === 'aut.1') {
+                    slug = 'aut.1';
+                    m.league_slug = 'aut.1';
+                    if (m.league) {
+                        m.league.slug = 'aut.1';
+                        m.league.name = 'Austrian Bundesliga';
+                        m.league.country = 'Austria';
+                    }
+                } else if (slug.startsWith('aut.') && m.league) {
+                    m.league.country = 'Austria';
+                }
+                // Pre-kickoff guard on scoreboard: a match whose kickoff is > 5m in the future cannot show FT/Live or a score
+                const fixKickoffMs = m.date ? new Date(m.date).getTime() : NaN;
+                const fixDetailStr = String(m.status?.detail || m.status?.clock || '');
+                const fixIsPostp = /^(Postp|Canc|Abd)/i.test(fixDetailStr);
+                if (Number.isFinite(fixKickoffMs) && (fixKickoffMs - Date.now() > 5 * 60 * 1000) && !fixIsPostp) {
+                    if (m.status) {
+                        m.status.state = 'pre';
+                        m.status.completed = false;
+                        m.status.isLive = false;
+                        m.status.clock = '';
+                        m.status.detail = 'Scheduled';
+                    }
+                    if (m.home) { m.home.score = null; m.home.winner = false; }
+                    if (m.away) { m.away.score = null; m.away.winner = false; }
                 }
                 // Unify Saudi Pro League variants (sau.1, ksa.lower, Saudi Professional League, Roshn Saudi League) & Chilean League Cup
                 const lgNameLower = String(m.league?.name || m.note || '').toLowerCase();

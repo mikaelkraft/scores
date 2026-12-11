@@ -587,3 +587,46 @@ test('User dashboard logout button has dedicated .btn-logout styling and bundled
     assert.ok(fs.existsSync(apkPath), 'Bundled public/download/norrascore.apk must exist');
     assert.ok(fs.statSync(apkPath).size > 100000, 'Bundled APK must contain compiled assets & classes.dex (>100KB)');
 });
+
+test('Austrian Bundesliga resolves to Austria (never Germany), Première Ligue W collapses Paris FC / Paris FC W into one match, NPFL uses Nigerian flag & valid LiveScore date parser, and API key Revoke button never overflows', () => {
+    const { resolveLeagueSlug, enforceCountryOnSlug, getMatchTier } = require('../services/soccerSyncService');
+    const syncSrc = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+
+    // 1. Austrian Bundesliga must resolve to aut.1 (Austria), never ger.1 (Germany)
+    assert.equal(resolveLeagueSlug('Austrian Bundesliga', 'International'), 'aut.1');
+    assert.equal(enforceCountryOnSlug(resolveLeagueSlug('Bundesliga', 'Austria'), 'Austria', 'Bundesliga'), 'aut.1');
+
+    // 2. French Première Ligue (women's top flight) must resolve to fra.w.1 and share women's tier even without "W" suffix
+    assert.equal(resolveLeagueSlug('Première Ligue', 'France'), 'fra.w.1');
+    assert.equal(resolveLeagueSlug('Premiere Ligue Femenine', 'France', 'division-1-women'), 'fra.w.1');
+    assert.equal(getMatchTier('Paris FC', 'Marseille', 'fra.w.1'), 'w_s');
+    assert.equal(getMatchTier('Paris FC W', 'Marseille W', 'fra.w.1'), 'w_s');
+
+    // Frontend cleanTeamNameForDedup & canonicalizeLeagueGroupKey must collapse Paris FC vs Paris FC W under single fra.w.1 header
+    const cStart = appJs.indexOf('function canonicalizeLeagueGroupKey(');
+    const cEnd = appJs.indexOf('function formatMatchClock(');
+    const sbox = { module: { exports: {} } };
+    vm.runInNewContext(`${appJs.slice(cStart, cEnd)}\nmodule.exports = { canonicalizeLeagueGroupKey };`, sbox);
+    const { canonicalizeLeagueGroupKey } = sbox.module.exports;
+
+    const plA = { slug: 'fra.1', name: 'Première Ligue', country: 'France' };
+    const plB = { slug: 'fra.w.1', name: 'Première Ligue', country: 'France' };
+    assert.equal(canonicalizeLeagueGroupKey(plA), 'fra.w.1');
+    assert.equal(canonicalizeLeagueGroupKey(plB), 'fra.w.1');
+
+    const autBad = { slug: 'aut.1', name: 'Austrian Bundesliga', country: 'Germany' };
+    assert.equal(canonicalizeLeagueGroupKey(autBad), 'aut.1');
+    assert.equal(autBad.country, 'Austria');
+
+    // 3. NPFL stage sync must call parseLiveScoreEsd (not undefined parseLiveScoreDate) & hide ESPN default grey shield
+    assert.equal(syncSrc.includes('parseLiveScoreDate('), false, 'soccerSyncService must not call undefined parseLiveScoreDate');
+    assert.ok(appJs.includes("slug === 'nga.1' && logoUrl && logoUrl.includes('espncdn.com')"), 'NPFL header must bypass ESPN grey placeholder shield for Nigerian flag');
+    assert.ok(appJs.includes('if (isKickoffFuture && !isExplicitPostp)'), 'Scoreboard statusInfo must not render FT on future kickoffs');
+
+    // 4. Active Production API Key .key-box must wrap cleanly so Revoke & Generate New Key is never cut off
+    assert.ok(accountHtml.includes('.key-box-value {'), 'account/index.html must define .key-box-value');
+    assert.ok(accountHtml.includes('overflow-wrap: anywhere;'), '.key-box-value must wrap long masked keys cleanly');
+    assert.ok(accountHtml.includes('id="btn-regenerate-api-key"'), 'Revoke & Generate New Key button must use responsive .key-box-action class');
+});
