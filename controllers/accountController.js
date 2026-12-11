@@ -1025,19 +1025,38 @@ router.get('/api/account/whitelabel-snippet', requireUser, async (req, res) => {
     try {
         const apiKey = await ApiKey.findOne({
             $or: [{ user: req.user._id }, { email: req.user.email }],
-            active: true
+            active: true,
+            plan: { $nin: ['internal', 'admin'] },
+            rateLimitPerMinute: { $gt: 0 }
         }).lean();
 
-        const keyVal = apiKey ? apiKey.key : 'YOUR_API_KEY';
-        const siteUrl = config.PUBLIC_SITE_URL || 'https://scores.mynorra.xyz';
+        const plan = String(apiKey?.plan || req.user?.plan || 'free').toLowerCase();
+        const isEnterprise = plan === 'whitelabel' || plan === 'enterprise' || req.user?.role === 'admin';
+        const keyVal = apiKey?.key || 'YOUR_API_KEY';
+        const siteUrl = (config.PUBLIC_SITE_URL || 'https://scores.mynorra.xyz').replace(/\/+$/, '');
+        const defaultLeague = plan === 'free' ? 'eng.1' : 'all';
 
-        const iframeSnippet = `<iframe src="${siteUrl}/?api_key=${keyVal}&embed=true" width="100%" height="750" frameborder="0" style="border: 1px solid #1e293b; border-radius: 12px; overflow: hidden;" title="Live Football Scores"></iframe>`;
+        const embedParams = new URLSearchParams({
+            api_key: keyVal,
+            theme: 'dark',
+            league: defaultLeague,
+            status: 'all'
+        });
+        if (isEnterprise) embedParams.set('hideBranding', 'true');
 
-        const jsSnippet = `<!-- Norra AI Livescore Embed Widget -->\n<div id="norra-livescore-widget" data-api-key="${keyVal}"></div>\n<script src="${siteUrl}/assets/app.js" async></script>`;
+        const embedUrl = `${siteUrl}/embed/scores?${embedParams.toString()}`;
+        const iframeSnippet = `<iframe src="${embedUrl}" width="100%" height="680" frameborder="0" loading="lazy" style="border: 1px solid rgba(148,163,184,0.2); border-radius: 12px; overflow: hidden; background: #0b1120;" title="Live Football Scores"></iframe>`;
+
+        const jsSnippet = `<!-- Norra Scores Live Football Widget -->\n<div class="norra-scores-widget"\n     data-api-key="${keyVal}"\n     data-theme="dark"\n     data-league="${defaultLeague}"\n     data-status="all"\n     data-height="680"${isEnterprise ? '\n     data-hide-branding="true"' : ''}></div>\n<script src="${siteUrl}/widget.js" async></script>`;
 
         return res.json({
             iframeSnippet,
             jsSnippet,
+            embedUrl,
+            widgetScriptUrl: `${siteUrl}/widget.js`,
+            plan,
+            isEnterprise,
+            defaultLeague,
             apiKey: keyVal
         });
     } catch (err) {

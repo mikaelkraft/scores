@@ -256,6 +256,23 @@ app.get(['/admin', '/admin/'], (req, res) => {
     return res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
+// Real White-Label Live Scores Embed & Drop-In JS Widget SDK (cross-origin embeddable)
+app.get(['/embed', '/embed/', '/embed/scores', '/embed/scores/'], (req, res) => {
+    res.removeHeader('X-Frame-Options');
+    res.setHeader('Content-Security-Policy', 'frame-ancestors *');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    return res.sendFile(path.join(__dirname, 'public', 'embed', 'index.html'));
+});
+
+app.get('/widget.js', (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.sendFile(path.join(__dirname, 'public', 'widget.js'));
+});
+
 // Legal Pages (Terms & Privacy)
 app.get('/terms', (req, res) => {
     return res.sendFile(path.join(__dirname, 'public', 'terms.html'));

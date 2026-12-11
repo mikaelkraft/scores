@@ -874,25 +874,116 @@ async function checkoutPayPal(planId) {
     }
 }
 
+let embedSnippetMeta = { apiKey: 'YOUR_API_KEY', isEnterprise: false, plan: 'free', defaultLeague: 'eng.1' };
+
 async function loadWhitelabelSnippets() {
     try {
         const res = await fetch('/api/account/whitelabel-snippet', {
             headers: { Authorization: `Bearer ${userToken}` }
         });
         const data = await res.json();
-        if (data.iframeSnippet) {
-            document.getElementById('iframe-snippet-code').textContent = data.iframeSnippet;
-            document.getElementById('js-snippet-code').textContent = data.jsSnippet;
+        if (data) {
+            embedSnippetMeta = {
+                apiKey: data.apiKey || 'YOUR_API_KEY',
+                isEnterprise: Boolean(data.isEnterprise),
+                plan: data.plan || getActiveAccountPlan(),
+                defaultLeague: data.defaultLeague || (getActiveAccountPlan() === 'free' ? 'eng.1' : 'all')
+            };
+            const leagueEl = document.getElementById('embed-opt-league');
+            if (leagueEl && !leagueEl.dataset.userTouched) {
+                leagueEl.value = embedSnippetMeta.defaultLeague;
+            }
+            const hideBrandEl = document.getElementById('embed-opt-hide-branding');
+            const customBrandEl = document.getElementById('embed-opt-brand');
+            if (hideBrandEl) {
+                hideBrandEl.disabled = !embedSnippetMeta.isEnterprise;
+                if (!embedSnippetMeta.isEnterprise) hideBrandEl.checked = false;
+            }
+            if (customBrandEl) {
+                customBrandEl.disabled = !embedSnippetMeta.isEnterprise;
+                if (!embedSnippetMeta.isEnterprise) customBrandEl.value = '';
+            }
         }
     } catch (err) {
         console.error('Failed to load snippets:', err);
     }
+    updateEmbedConfigurator();
 }
 
-function copySnippet(elementId) {
-    const text = document.getElementById(elementId).textContent;
-    navigator.clipboard.writeText(text).then(() => {
-        alert('Embed code copied to clipboard!');
+function updateEmbedConfigurator() {
+    const theme = document.getElementById('embed-opt-theme')?.value || 'dark';
+    const leagueEl = document.getElementById('embed-opt-league');
+    if (leagueEl) leagueEl.dataset.userTouched = '1';
+    const league = leagueEl?.value || embedSnippetMeta.defaultLeague || 'eng.1';
+    const status = document.getElementById('embed-opt-status')?.value || 'all';
+    const height = document.getElementById('embed-opt-height')?.value || '680';
+    const accent = document.getElementById('embed-opt-accent')?.value || '#3b82f6';
+    const compact = Boolean(document.getElementById('embed-opt-compact')?.checked);
+    const hideBranding = Boolean(embedSnippetMeta.isEnterprise && document.getElementById('embed-opt-hide-branding')?.checked);
+    const brand = embedSnippetMeta.isEnterprise ? (document.getElementById('embed-opt-brand')?.value || '').trim() : '';
+
+    const origin = window.location.origin.startsWith('http') ? window.location.origin : 'https://scores.mynorra.xyz';
+    const apiKey = embedSnippetMeta.apiKey || 'YOUR_API_KEY';
+
+    const snippetParams = new URLSearchParams({ api_key: apiKey, theme, league, status });
+    if (accent && accent.toLowerCase() !== '#3b82f6') snippetParams.set('accent', accent);
+    if (compact) snippetParams.set('compact', 'true');
+    if (brand) snippetParams.set('brand', brand);
+    if (hideBranding) snippetParams.set('hideBranding', 'true');
+
+    const snippetUrl = `${origin}/embed/scores?${snippetParams.toString()}`;
+    const bgHex = theme === 'light' ? '#f8fafc' : '#0b1120';
+    const borderCss = theme === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(148,163,184,0.2)';
+    const iframeCode = `<iframe src="${snippetUrl}" width="100%" height="${height}" frameborder="0" loading="lazy" style="border: 1px solid ${borderCss}; border-radius: 12px; overflow: hidden; background: ${bgHex};" title="${brand || 'Norra Scores Live Football'}"></iframe>`;
+
+    const attrs = [
+        `     data-api-key="${apiKey}"`,
+        `     data-theme="${theme}"`,
+        `     data-league="${league}"`,
+        `     data-status="${status}"`,
+        `     data-height="${height}"`
+    ];
+    if (accent && accent.toLowerCase() !== '#3b82f6') attrs.push(`     data-accent="${accent}"`);
+    if (compact) attrs.push(`     data-compact="true"`);
+    if (brand) attrs.push(`     data-brand="${brand.replace(/"/g, '&quot;')}"`);
+    if (hideBranding) attrs.push(`     data-hide-branding="true"`);
+
+    const jsCode = `<!-- Norra Scores Live Football Widget -->\n<div class="norra-scores-widget"\n${attrs.join('\n')}></div>\n<script src="${origin}/widget.js" async></script>`;
+
+    const iframeCodeEl = document.getElementById('iframe-snippet-code');
+    const jsCodeEl = document.getElementById('js-snippet-code');
+    if (iframeCodeEl) iframeCodeEl.textContent = iframeCode;
+    if (jsCodeEl) jsCodeEl.textContent = jsCode;
+
+    // Live interactive preview uses same-origin web-client mode (no API key needed in preview URL)
+    const previewParams = new URLSearchParams({ theme, league, status });
+    if (accent && accent.toLowerCase() !== '#3b82f6') previewParams.set('accent', accent);
+    if (compact) previewParams.set('compact', 'true');
+    if (brand) previewParams.set('brand', brand);
+    if (hideBranding) previewParams.set('hideBranding', 'true');
+    const previewUrl = `/embed/scores?${previewParams.toString()}`;
+
+    const previewFrame = document.getElementById('embed-live-preview');
+    if (previewFrame && previewFrame.getAttribute('src') !== previewUrl) {
+        previewFrame.src = previewUrl;
+        previewFrame.style.background = bgHex;
+    }
+    const openLink = document.getElementById('embed-open-standalone');
+    if (openLink) openLink.href = previewUrl;
+}
+window.updateEmbedConfigurator = updateEmbedConfigurator;
+
+function copySnippet(elementId, btnEl) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    navigator.clipboard.writeText(el.textContent || '').then(() => {
+        if (btnEl) {
+            const orig = btnEl.textContent;
+            btnEl.textContent = '✓ Copied!';
+            setTimeout(() => { btnEl.textContent = orig; }, 1800);
+        } else {
+            alert('Embed code copied to clipboard!');
+        }
     });
 }
 

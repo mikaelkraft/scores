@@ -2963,7 +2963,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         }
 
         // Soft-collapse cup/trophy name variants (Amorebieta/SD Amorebieta, Team W vs Team, Häcken/Haecken)
-        const looksWomenBlob = (s) => /\b(women|woman|femenil|femenino|feminine|ladies|wfc|wsl|nwsl|arkema|frauen|damallsvenskan|toppserien|swpl)\b|premi[eè]re\s+ligue|liga\s+f|\sW\b|\(W\)/i.test(String(s || ''));
+        const looksWomenBlob = (s) => /\b(women|woman|femenil|femenino|femenina|feminine|ladies|wfc|wsl|nwsl|arkema|frauen|damallsvenskan|toppserien|swpl)\b|premi[eè]re\s+ligue|\bliga\s+f\b|\sW\b|\(W\)/i.test(String(s || ''));
         const leagueFamily = (slug, leagueName = '') => {
             let s = String(slug || '').toLowerCase();
             const ln = String(leagueName || '').toLowerCase();
@@ -3023,7 +3023,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 const aName = m.away?.name || m.away?.displayName || '';
                 let slug = m.league?.slug || m.league_slug || '';
                 // Keep verified women's leagues intact (WSL, Liga F, NWSL, Première Ligue, etc. have clubs like Arsenal, Paris FC without 'W' suffix)
-                const isVerifiedWomenLeague = /liga f|wsl|nwsl|frauen|femenil|d1 arkema|arkema|premi[eè]re\s+ligue|division 1 f/i.test(m.league?.name || m.note || '') || (slug && slug.includes('.w.'));
+                const isVerifiedWomenLeague = /\bliga\s+f\b|wsl|nwsl|frauen|femenil|femenina|d1 arkema|arkema|premi[eè]re\s+ligue|division 1 f/i.test(m.league?.name || m.note || '') || (slug && slug.includes('.w.'));
                 const womenSlug = /\.w\./i.test(slug) || /femenil|women|premi[eè]re\s+ligue|arkema/i.test(m.league?.name || '');
                 const womenTeams = looksWomenBlob(hName) || looksWomenBlob(aName);
                 if (womenSlug && !womenTeams && !isVerifiedWomenLeague) {

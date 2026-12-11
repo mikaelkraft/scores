@@ -2197,7 +2197,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     const isWomen = text.includes('women') || text.includes('woman') || text.includes('ladies') ||
                     text.includes('femenin') || text.includes('feminine') || text.includes('frauen') || text.includes('damen') ||
                     text.includes('vrouwen') || text.includes('wsl') || text.includes('nwsl') ||
-                    text.includes('d1 arkema') || text.includes('première ligue') || text.includes('premiere ligue') || text.includes('liga f') || text.includes('.w.') ||
+                    text.includes('d1 arkema') || text.includes('première ligue') || text.includes('premiere ligue') || /\bliga\s*f\b/i.test(text) || text.includes('.w.') ||
                     text.includes('fem.') || text.includes('(w)') || text.includes(' w ');
     if (isWomen) {
         // USA Women
@@ -2227,8 +2227,19 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         // Domestic European & World Women's Leagues
         if (text.includes('we league') || text.includes('we-league') || text.includes('we.league') || (text.includes('japan') && (text.includes('women') || text.includes('ladies') || text.includes('nadeshiko'))) || text.includes('jpn.w') || text.includes('inac kobe') || text.includes('cerezo osaka sakai')) return 'jpn.w.1';
         if (text.includes('a-league') || text.includes('australia') || text.includes('aus.w')) return 'aus.w.1';
+        // South American & Latin American Women's Leagues (checked before Spain Liga F so Liga Femenina never collides with esp.w.1)
+        if (country.includes('colombia') || text.includes('colombia') || text.includes('col.w')) return 'col.w.1';
+        if (country.includes('argentina') || text.includes('argentina') || text.includes('arg.w')) return 'arg.w.1';
+        if (country.includes('chile') || text.includes('chile') || text.includes('chi.w')) return 'chi.w.1';
+        if (country.includes('peru') || text.includes('peru') || text.includes('per.w')) return 'per.w.1';
+        if (country.includes('ecuador') || text.includes('ecuador') || text.includes('ecu.w')) return 'ecu.w.1';
+        if (country.includes('uruguay') || text.includes('uruguay') || text.includes('uru.w')) return 'uru.w.1';
+        if (country.includes('paraguay') || text.includes('paraguay') || text.includes('par.w')) return 'par.w.1';
+        if (country.includes('venezuela') || text.includes('venezuela') || text.includes('ven.w')) return 'ven.w.1';
+        if (country.includes('bolivia') || text.includes('bolivia') || text.includes('bol.w')) return 'bol.w.1';
+        if (text.includes('conmebol') || text.includes('libertadores')) return 'conmebol.w.libertadores';
         if (text.includes('mex') || text.includes('mexico') || text.includes('femenil')) return 'mex.w.1';
-        if (text.includes('liga f') || text.includes('esp.w.1') || text.includes('copa de la reina') || text.includes('spain') || text.includes('spanish')) return 'esp.w.1';
+        if (/\bliga\s*f\b/i.test(text) || text.includes('esp.w.1') || text.includes('copa de la reina') || country.includes('spain') || text.includes('spain') || text.includes('spanish')) return 'esp.w.1';
         if (text.includes('frauen') || text.includes('ger.w.1') || text.includes('germany') || text.includes('german')) return 'ger.w.1';
         if (text.includes('arkema') || text.includes('premiere ligue') || text.includes('fra.w.1') || text.includes('france') || text.includes('french')) return 'fra.w.1';
         if (text.includes('femminile') || text.includes('ita.w.1') || text.includes('italy') || text.includes('italian')) return 'ita.w.1';
@@ -3366,7 +3377,7 @@ function getTeamCategory(name = '', leagueSlug = '') {
     const s = `${cleanName} ${leagueSlug}`.toLowerCase();
     const isWomen = /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
                     /\bw\b$/i.test(cleanName) ||
-                    s.includes('liga f') || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
+                    /\bliga\s*f\b/i.test(s) || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
                     s.includes('wchampions') || s.includes('weuro') || s.includes('wwc') || s.includes('arkema') ||
                     s.includes('première ligue') || s.includes('premiere ligue') ||
                     s.includes('.w.') || s.startsWith('w.') || s.endsWith('.w');
@@ -4415,7 +4426,7 @@ async function syncLiveScoreInPlay() {
                 }
                 else if (cLower.includes('spain') || cLower.includes('españa')) {
                     const ln = leagueName.toLowerCase();
-                    if (ln.includes('liga f') || ln.includes('femenina')) targetSlug = 'esp.w.1';
+                    if (/\bliga\s*f\b/i.test(ln) || ln.includes('femenina')) targetSlug = 'esp.w.1';
                     else if (ln.includes('copa del rey')) targetSlug = 'esp.copa_del_rey';
                     else if (ln.includes('tercera') || ln.includes('3ª rfef') || ln.includes('3. federacion')) targetSlug = 'esp.5';
                     else if (ln.includes('segunda federacion') || ln.includes('segunda federación') || ln.includes('2ª rfef') || ln.includes('2. federacion') || ln.includes('segunda rfef') || ln.includes('segunda b')) targetSlug = 'esp.4';

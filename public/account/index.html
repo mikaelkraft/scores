@@ -802,20 +802,97 @@
         <!-- Tab 3: Whitelabel Embeds -->
         <section id="portal-tab-whitelabel" class="portal-tab-content" style="display: none;">
             <div class="portal-card">
-                <h3>White-Label Live Scores Embed Generator</h3>
-                <p style="color: var(--text-muted); font-size: 13px;">Embed our clean, real-time score center directly into your website. Custom domain &amp; whitelabel embeds are included on the Enterprise Whitelabel tier.</p>
-                <div id="whitelabel-tier-notice" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin: 12px 0 16px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                    <span>🔒 Custom Domain &amp; White-Label Embeds require the <strong>Enterprise Whitelabel</strong> plan.</span>
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+                    <div>
+                        <h3 style="margin: 0 0 6px;">Live Score Widget &amp; Iframe Embed Studio</h3>
+                        <p style="color: var(--text-muted); font-size: 13px; margin: 0;">Configure, preview live, and embed our real-time football score center on any website. Custom branding &amp; unbranded white-label mode unlock on Enterprise.</p>
+                    </div>
+                    <a id="embed-open-standalone" href="/embed/scores" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration: none; font-size: 12.5px;">Open Live Embed ↗</a>
+                </div>
+
+                <div id="whitelabel-tier-notice" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin: 14px 0 16px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span>🔒 Custom Domain &amp; Unbranded White-Label controls require the <strong>Enterprise Whitelabel</strong> plan. Standard live embeds work on your active plan's leagues.</span>
                     <button type="button" class="btn-primary" style="padding: 5px 12px; font-size: 12px;" onclick="switchPortalTab('upgrade')">Upgrade →</button>
+                </div>
+
+                <!-- Interactive Configurator -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin: 18px 0; padding: 14px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px;">
+                    <div>
+                        <label for="embed-opt-theme" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Theme</label>
+                        <select id="embed-opt-theme" onchange="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px;">
+                            <option value="dark">Dark Mode</option>
+                            <option value="light">Light Mode</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="embed-opt-league" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Default League</label>
+                        <select id="embed-opt-league" onchange="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px;">
+                            <option value="eng.1">Premier League (eng.1) [Free+]</option>
+                            <option value="esp.1">La Liga (esp.1) [Free+]</option>
+                            <option value="nga.1">Nigeria NPFL (nga.1) [Free+]</option>
+                            <option value="all">All 100+ Competitions [Starter+]</option>
+                            <option value="uefa.champions">UEFA Champions League [Starter+]</option>
+                            <option value="ita.1">Serie A (ita.1) [Starter+]</option>
+                            <option value="ger.1">Bundesliga (ger.1) [Starter+]</option>
+                            <option value="fra.1">Ligue 1 (fra.1) [Starter+]</option>
+                            <option value="bra.1">Brasileirão A (bra.1) [Starter+]</option>
+                            <option value="ksa.1">Saudi Pro League (ksa.1) [Starter+]</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="embed-opt-status" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Default View</label>
+                        <select id="embed-opt-status" onchange="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px;">
+                            <option value="all">All Today's Matches</option>
+                            <option value="live">Live In-Play Only</option>
+                            <option value="scheduled">Upcoming Fixtures</option>
+                            <option value="finished">Full-Time Results</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="embed-opt-height" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Height (px)</label>
+                        <select id="embed-opt-height" onchange="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px;">
+                            <option value="520">Compact (520px)</option>
+                            <option value="680" selected>Standard (680px)</option>
+                            <option value="820">Tall (820px)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="embed-opt-accent" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Accent Color</label>
+                        <input type="color" id="embed-opt-accent" value="#3b82f6" onchange="updateEmbedConfigurator()" style="width:100%; height:36px; padding:2px 4px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); cursor:pointer;">
+                    </div>
+                    <div>
+                        <label for="embed-opt-brand" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Custom Title (Ent)</label>
+                        <input type="text" id="embed-opt-brand" placeholder="e.g. Acme Live Scores" oninput="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px; box-sizing:border-box;">
+                    </div>
+                </div>
+
+                <div style="display:flex; flex-wrap:wrap; gap:16px; margin-bottom:18px; font-size:12.5px; color:var(--text-muted);">
+                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                        <input type="checkbox" id="embed-opt-compact" onchange="updateEmbedConfigurator()">
+                        <span>Compact row spacing</span>
+                    </label>
+                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                        <input type="checkbox" id="embed-opt-hide-branding" onchange="updateEmbedConfigurator()">
+                        <span>Hide "Powered by Norra Scores" (Enterprise)</span>
+                    </label>
+                </div>
+
+                <!-- Real Interactive Live Preview -->
+                <div style="margin: 16px 0 22px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <h4 style="margin: 0;">Live Interactive Preview</h4>
+                        <span style="font-size: 11.5px; color: #10b981; font-weight: 600;">● Real-time feed</span>
+                    </div>
+                    <iframe id="embed-live-preview" src="about:blank" width="100%" height="520" frameborder="0" loading="lazy" style="border: 1px solid var(--border-subtle); border-radius: 12px; background: #0b1120; display: block;" title="Norra Scores Live Widget Preview"></iframe>
                 </div>
                 
                 <h4 style="margin-top: 20px;">1. Responsive Iframe Embed Code</h4>
-                <div class="snippet-box" id="iframe-snippet-code">&lt;iframe src="https://scores.mynorra.xyz/?api_key=...&amp;embed=true" ...&gt;&lt;/iframe&gt;</div>
-                <button class="btn-secondary" style="margin-top: 8px;" onclick="copySnippet('iframe-snippet-code')">Copy Iframe Code</button>
+                <div class="snippet-box" id="iframe-snippet-code">&lt;iframe src="https://scores.mynorra.xyz/embed/scores?..." ...&gt;&lt;/iframe&gt;</div>
+                <button type="button" class="btn-secondary" style="margin-top: 8px;" onclick="copySnippet('iframe-snippet-code', this)">Copy Iframe Code</button>
 
-                <h4 style="margin-top: 24px;">2. JavaScript Widget Tag</h4>
-                <div class="snippet-box" id="js-snippet-code">&lt;div id="norra-livescore-widget" ...&gt;&lt;/div&gt;</div>
-                <button class="btn-secondary" style="margin-top: 8px;" onclick="copySnippet('js-snippet-code')">Copy Script Tag</button>
+                <h4 style="margin-top: 24px;">2. Drop-In JavaScript Widget Tag</h4>
+                <div class="snippet-box" id="js-snippet-code">&lt;div class="norra-scores-widget" ...&gt;&lt;/div&gt;</div>
+                <button type="button" class="btn-secondary" style="margin-top: 8px;" onclick="copySnippet('js-snippet-code', this)">Copy Script Tag</button>
             </div>
         </section>
 

@@ -630,3 +630,36 @@ test('Austrian Bundesliga resolves to Austria (never Germany), Première Ligue W
     assert.ok(accountHtml.includes('overflow-wrap: anywhere;'), '.key-box-value must wrap long masked keys cleanly');
     assert.ok(accountHtml.includes('id="btn-regenerate-api-key"'), 'Revoke & Generate New Key button must use responsive .key-box-action class');
 });
+
+test('South American Liga Femenina & Liga FUTVE never collide with Spain Liga F (esp.w.1), and real /embed/scores + /widget.js embeds are wired', () => {
+    const { resolveLeagueSlug } = require('../services/soccerSyncService');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const indexJs = fs.readFileSync(path.join(ROOT, 'index.js'), 'utf8');
+    const accountCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'accountController.js'), 'utf8');
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+
+    // South American women's leagues & Venezuelan Liga FUTVE must NOT be hijacked into Spain esp.w.1 (Liga F)
+    assert.equal(resolveLeagueSlug('Liga Femenina', 'Colombia'), 'col.w.1');
+    assert.equal(resolveLeagueSlug('Liga Femenina', 'Argentina'), 'arg.w.1');
+    assert.equal(resolveLeagueSlug('Liga Femenina', 'Peru'), 'per.w.1');
+    assert.equal(resolveLeagueSlug('Liga Femenina', 'Chile'), 'chi.w.1');
+    assert.equal(resolveLeagueSlug('Copa Libertadores Femenina', 'South America'), 'conmebol.w.libertadores');
+    assert.equal(resolveLeagueSlug('Liga FUTVE', 'Venezuela'), 'ven.1');
+    // Real Spanish Liga F must still resolve to esp.w.1
+    assert.equal(resolveLeagueSlug('Liga F', 'Spain'), 'esp.w.1');
+    assert.equal(resolveLeagueSlug('Liga F Moeve', 'Spain'), 'esp.w.1');
+
+    // Frontend must use strict word-boundary regex for Liga F, never bare .includes("liga f")
+    assert.equal(appJs.includes('lowerName.includes("liga f")'), false, 'Frontend must not match Liga Femenina / Liga FUTVE via .includes("liga f")');
+    assert.equal(appJs.includes("s.includes('liga f')"), false, 'getEventMatchTierClient must use word-boundary regex for Liga F');
+
+    // Real embed page and drop-in widget SDK must exist & be served with cross-origin framing headers
+    assert.ok(fs.existsSync(path.join(ROOT, 'public', 'embed', 'index.html')), 'public/embed/index.html must exist');
+    assert.ok(fs.existsSync(path.join(ROOT, 'public', 'widget.js')), 'public/widget.js must exist');
+    assert.ok(indexJs.includes("'/embed/scores'"), 'index.js must mount /embed/scores');
+    assert.ok(indexJs.includes("res.removeHeader('X-Frame-Options')"), '/embed/scores must allow cross-origin iframe embedding');
+    assert.ok(indexJs.includes("app.get('/widget.js'"), 'index.js must serve /widget.js SDK');
+    assert.ok(accountCtrl.includes('/embed/scores?'), 'whitelabel-snippet must point iframe at /embed/scores');
+    assert.ok(accountCtrl.includes('/widget.js'), 'whitelabel-snippet must point JS widget at /widget.js');
+    assert.ok(accountHtml.includes('id="embed-live-preview"'), 'User dashboard Embeds tab must include live interactive iframe preview');
+});

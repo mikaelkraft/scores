@@ -1276,7 +1276,7 @@
         const isTeamWomen = (name) => /\(w\)|\bw\b$/i.test(name) || /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc)\b/i.test(name);
         const isWomen = isTeamWomen(hName) || isTeamWomen(aName) ||
                         /\b(women|woman|ladies|femenin[oa]?|frauen|damen|vrouwen|fem|wfc|wsl|nwsl|uwcl)\b|\(w\)/i.test(s) ||
-                        s.includes('liga f') || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
+                        /\bliga\s*f\b/i.test(s) || s.includes('femenil') || s.includes('damallsvenskan') || s.includes('toppserien') ||
                         s.includes('wchampions') || s.includes('weuro') || s.includes('wwc') || s.includes('arkema') ||
                         s.includes('première ligue') || s.includes('premiere ligue') ||
                         s.includes('.w.') || s.startsWith('w.') || s.endsWith('.w');
@@ -1943,10 +1943,21 @@
         } else if (lowerName.includes("serie a femminile") || lowerName.includes("femminile")) {
             country = 'Italy';
             if (!slug || slug === 'w.other' || slug === 'other') slug = 'ita.w.1';
-        } else if (lowerName.includes("liga f") || lowerName.includes("primera división femenina") || lowerName.includes("copa de la reina")) {
+        } else if (/\bliga\s*f\b/i.test(lowerName) || (lowerName.includes("primera división femenina") && (!country || country.toLowerCase() === 'spain' || lowerSlug.startsWith('esp.'))) || lowerName.includes("copa de la reina")) {
             country = 'Spain';
             slug = 'esp.w.1';
             name = 'Liga F';
+        } else if (lowerName.includes('liga femenina') && !lowerSlug.startsWith('esp.')) {
+            const cLow = (country || '').toLowerCase();
+            if (cLow.includes('colombia') || lowerSlug.startsWith('col.')) { slug = 'col.w.1'; country = 'Colombia'; }
+            else if (cLow.includes('argentina') || lowerSlug.startsWith('arg.')) { slug = 'arg.w.1'; country = 'Argentina'; }
+            else if (cLow.includes('peru') || lowerSlug.startsWith('per.')) { slug = 'per.w.1'; country = 'Peru'; }
+            else if (cLow.includes('chile') || lowerSlug.startsWith('chi.')) { slug = 'chi.w.1'; country = 'Chile'; }
+            else if (cLow.includes('ecuador') || lowerSlug.startsWith('ecu.')) { slug = 'ecu.w.1'; country = 'Ecuador'; }
+            else if (cLow.includes('uruguay') || lowerSlug.startsWith('uru.')) { slug = 'uru.w.1'; country = 'Uruguay'; }
+            else if (cLow.includes('paraguay') || lowerSlug.startsWith('par.')) { slug = 'par.w.1'; country = 'Paraguay'; }
+            else if (cLow.includes('venezuela') || lowerSlug.startsWith('ven.')) { slug = 'ven.w.1'; country = 'Venezuela'; }
+            else if (cLow.includes('bolivia') || lowerSlug.startsWith('bol.')) { slug = 'bol.w.1'; country = 'Bolivia'; }
         } else if (lowerName.includes("damallsvenskan")) {
             country = 'Sweden';
             if (!slug || slug === 'w.other' || slug === 'other') slug = 'swe.w.1';
@@ -2193,8 +2204,8 @@
             }
         }
 
-        // 1j. Bolivian Liga Profesional & Copa Bolivia
-        if (lowerSlug === 'bol.copa' || lowerSlug === 'bol.1' || (lowerSlug === '2nd.1' && (allEvText.includes('always ready') || allEvText.includes('independiente petrolero') || allEvText.includes('bolivia'))) || lowerName.includes('copa bolivia') || (lowerName.includes('bolivian') && !allEvText.includes('mexic')) || allEvText.includes('always ready') || allEvText.includes('independiente petrolero') || allEvText.includes('the strongest') || allEvText.includes('oriente petrolero') || allEvText.includes('blooming') || allEvText.includes('bolivar')) {
+        // 1j. Bolivian Liga Profesional & Copa Bolivia (never hijack Spanish/European or women's leagues)
+        if (!lowerSlug.includes('.w.') && !lowerSlug.startsWith('esp.') && (lowerSlug === 'bol.copa' || lowerSlug === 'bol.1' || (lowerSlug === '2nd.1' && (allEvText.includes('always ready') || allEvText.includes('independiente petrolero') || allEvText.includes('bolivia'))) || lowerName.includes('copa bolivia') || (lowerName.includes('bolivian') && !allEvText.includes('mexic')) || allEvText.includes('always ready') || allEvText.includes('independiente petrolero') || allEvText.includes('the strongest') || allEvText.includes('oriente petrolero') || allEvText.includes('blooming') || allEvText.includes('bolivar'))) {
             country = 'Bolivia';
             if (lowerName.includes('copa') || lowerSlug === 'bol.copa' || allEvText.includes('copa bolivia') || allEvText.includes('copa')) {
                 slug = 'bol.copa';
@@ -3729,9 +3740,9 @@
                     if (CLIENT_TOP_FLIGHT[slug] && !clientHasTopFlightClub(slug, hn, an)) continue;
                 }
                 // Women's competitions: drop misattributed men's sides unless verified women's league fixture
-                const isWomenLeague = slug.includes('.w.') || /liga f|wsl|nwsl|femenin|feminin|frauen|arkema|premi[eè]re\s+ligue/i.test(league?.name || '');
+                const isWomenLeague = slug.includes('.w.') || /\bliga\s+f\b|wsl|nwsl|femenin|feminin|frauen|arkema|premi[eè]re\s+ligue/i.test(league?.name || '');
                 if (isWomenLeague) {
-                    const isVerifiedWomenLeague = slug.includes('.w.') || String(ev.league_slug || '').includes('.w.') || /femenil|feminin|frauen|arkema|premi[eè]re\s+ligue|wsl|nwsl/i.test(league?.name || ev.note || '');
+                    const isVerifiedWomenLeague = slug.includes('.w.') || String(ev.league_slug || '').includes('.w.') || /\bliga\s+f\b|femenil|femenina|feminin|frauen|arkema|premi[eè]re\s+ligue|wsl|nwsl/i.test(league?.name || ev.note || '');
                     if (!isVerifiedWomenLeague) {
                         const { home: hT, away: aT } = competitorsFromEvent(ev);
                         const hn = hT.team?.displayName || hT.team?.name || '';

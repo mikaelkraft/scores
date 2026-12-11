@@ -46,6 +46,8 @@ self.addEventListener('fetch', (event) => {
         url.pathname.startsWith('/api/') ||
         url.pathname.startsWith('/admin/') ||
         url.pathname.startsWith('/account/') ||
+        url.pathname.startsWith('/embed') ||
+        url.pathname === '/widget.js' ||
         url.pathname.startsWith('/download/') ||
         url.pathname.endsWith('.apk') ||
         url.pathname.includes('/live') ||
