@@ -4003,7 +4003,42 @@ body.theme-light .footer-logo-img,
     font-weight: 600;
 }
 @media (max-width: 900px) {
-    .mobile-hamburger-btn { display: inline-flex !important; align-items: center; justify-content: center; }
+    .site-header .nav.shell {
+        flex-wrap: nowrap;
+        overflow: hidden;
+        gap: 6px;
+    }
+    .site-header .brand {
+        flex-shrink: 0;
+    }
+    .site-header .nav-actions {
+        flex: 1 1 auto;
+        min-width: 0;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        justify-content: flex-start;
+        padding-right: 4px;
+    }
+    .site-header .nav-actions::-webkit-scrollbar {
+        display: none;
+    }
+    .mobile-hamburger-btn {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        position: relative;
+        z-index: 6;
+        margin-left: 2px;
+        box-shadow: -8px 0 12px -4px rgba(11, 15, 25, 0.72);
+    }
+    html[data-theme="light"] .mobile-hamburger-btn,
+    [data-theme="light"] .mobile-hamburger-btn,
+    body.theme-light .mobile-hamburger-btn {
+        box-shadow: -8px 0 12px -4px rgba(255, 255, 255, 0.92);
+    }
 }
 @media (min-width: 901px) {
     .mobile-hamburger-btn { display: none !important; }

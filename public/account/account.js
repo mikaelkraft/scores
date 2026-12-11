@@ -913,6 +913,8 @@ function updateEmbedConfigurator() {
     const showAds = !isPaid;
 
     // Enforce control lock states matching server /api/v1/embed/config rules
+    const offeringEl = document.getElementById('embed-opt-offering');
+    const prevOffering = offeringEl?.dataset.prevOffering || '';
     const leagueEl = document.getElementById('embed-opt-league');
     if (leagueEl) {
         const freeLeagues = ['eng.1', 'esp.1', 'nga.1'];
@@ -922,9 +924,13 @@ function updateEmbedConfigurator() {
         });
         if (!allowAllLeagues && !freeLeagues.includes(leagueEl.value)) {
             leagueEl.value = 'eng.1';
+        } else if (offering === 'full' && prevOffering !== 'full' && freeLeagues.includes(leagueEl.value)) {
+            // Auto-switch to All 100+ Competitions when user toggles Full Norra Scores Offering
+            leagueEl.value = 'all';
         }
         leagueEl.dataset.userTouched = '1';
     }
+    if (offeringEl) offeringEl.dataset.prevOffering = offering;
     const accentEl = document.getElementById('embed-opt-accent');
     if (accentEl) {
         accentEl.disabled = !allowCustomAccent;

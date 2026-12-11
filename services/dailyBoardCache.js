@@ -516,7 +516,35 @@ function patchMatchInBoards(matchUpdate, { authoritative = false } = {}) {
         const nowMs = Date.now();
         const kickoffTs = existing.date ? Date.parse(existing.date) : NaN;
         const elapsedMs = Number.isFinite(kickoffTs) ? (nowMs - kickoffTs) : Infinity;
-        const exIsPostpOrCanc = /^(Postp|Canc|Abd)/i.test(String(existing.status?.detail || existing.status?.clock || ''));
+        const exIsPostpOrCanc = /^(Postp|Canc|Abd|PST|PPD)/i.test(String(existing.status?.detail || existing.status?.clock || '')) ||
+            /STATUS_POSTPONED|STATUS_CANCELED/i.test(String(existing.status?.name || ''));
+        const upIsPostpOrCanc = /^(Postp|Canc|Abd|PST|PPD)/i.test(String(matchUpdate.status?.detail || matchUpdate.status?.clock || '')) ||
+            /STATUS_POSTPONED|STATUS_CANCELED/i.test(String(matchUpdate.status?.name || '')) ||
+            String(matchUpdate.status?.state || '').toLowerCase() === 'postponed';
+
+        if (upIsPostpOrCanc && (!exIsPostpOrCanc || exH !== null || exA !== null)) {
+            entry.matches[idx] = {
+                ...existing,
+                _autoFinalized: false,
+                status: {
+                    ...(existing.status || {}),
+                    ...(matchUpdate.status || {}),
+                    state: 'postponed',
+                    name: matchUpdate.status?.name || 'STATUS_POSTPONED',
+                    description: matchUpdate.status?.description || 'Postponed',
+                    detail: matchUpdate.status?.detail || 'Postp.',
+                    clock: matchUpdate.status?.clock || 'Postp.',
+                    completed: false,
+                    isLive: false
+                },
+                home: { ...(existing.home || {}), score: null, winner: false },
+                away: { ...(existing.away || {}), score: null, winner: false }
+            };
+            entry.lastPatchedAt = nowMs;
+            patched = true;
+            continue;
+        }
+
         const hasConcreteLiveClock = Boolean(
             matchUpdate.status?.isLive ||
             /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(String(matchUpdate.status?.clock || matchUpdate.status?.detail || '').trim())

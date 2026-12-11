@@ -4064,18 +4064,31 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                 league_slug: { $not: { $regex: /\.w\./i } }
             };
 
-        const isCurrentMatchFinished = match.status?.state === 'post' ||
+        const isCurrentPostponed = /^(Postp|Canc|Abd|PST|PPD)/i.test(String(match.status?.detail || match.status?.clock || ''))
+            || /STATUS_POSTPONED|STATUS_CANCELED/i.test(String(match.status?.name || ''));
+        const isCurrentMatchFinished = !isCurrentPostponed && (
+            match.status?.state === 'post' ||
             Boolean(match.status?.completed) ||
-            /STATUS_FINAL|STATUS_FULL_TIME|FT|Final/i.test(String(match.status?.name || match.status?.clock || match.status?.detail || ''));
+            /STATUS_FINAL|STATUS_FULL_TIME|FT|Final/i.test(String(match.status?.name || match.status?.clock || match.status?.detail || ''))
+        );
 
         const finishedFilter = {
-            $or: [
-                { 'status.state': { $in: ['post', 'final', 'completed'] } },
-                { 'status.completed': true },
-                { 'status.name': { $in: ['STATUS_FINAL', 'STATUS_FULL_TIME', 'STATUS_AFTER_ET', 'STATUS_AFTER_PK', 'FT', 'AET', 'AP'] } },
-                { 'status.clock': { $in: ['FT', 'Final', 'AET', 'AP'] } },
-                { 'status.detail': { $in: ['FT', 'Final', 'Full Time', 'AET', 'AP'] } },
-                { date: { $lt: new Date(Date.now() - 3 * 3600 * 1000) } }
+            $and: [
+                {
+                    $or: [
+                        { 'status.state': { $in: ['post', 'final', 'completed'] } },
+                        { 'status.completed': true },
+                        { 'status.name': { $in: ['STATUS_FINAL', 'STATUS_FULL_TIME', 'STATUS_AFTER_ET', 'STATUS_AFTER_PK', 'FT', 'AET', 'AP'] } },
+                        { 'status.clock': { $in: ['FT', 'Final', 'AET', 'AP'] } },
+                        { 'status.detail': { $in: ['FT', 'Final', 'Full Time', 'AET', 'AP'] } },
+                        { date: { $lt: new Date(Date.now() - 3 * 3600 * 1000) } }
+                    ]
+                },
+                { 'status.name': { $nin: ['STATUS_POSTPONED', 'STATUS_CANCELED', 'STATUS_CANCELLED', 'STATUS_ABANDONED'] } },
+                { 'status.detail': { $not: /^(Postp|Canc|Abd|PST|PPD)/i } },
+                { 'status.clock': { $not: /^(Postp|Canc|Abd|PST|PPD)/i } },
+                { 'home.score': { $ne: null } },
+                { 'away.score': { $ne: null } }
             ]
         };
 

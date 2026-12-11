@@ -781,3 +781,77 @@ test('Postponed matches (e.g. Niger Tornadoes vs Shooting Stars SC) never show 1
     assert.ok(soccerCtrl.includes('const [espnData, lsData, ssMatch] = await Promise.all([espnTask, lsTask, ssTask]);'), 'soccerController must fetch ESPN, LiveScore, and SportScore telemetry in parallel');
     assert.ok(appJs.includes('_isOptimistic: true'), 'openMatchDetails must render instant 0ms optimistic header from matchObj');
 });
+
+test('H2H & dailyBoardCache heal phantom postponed NPFL scores, mobile hamburger stays fixed outside nav-actions, and free full-attribution embeds unlock all leagues', () => {
+    const dailyBoardCache = require('../services/dailyBoardCache');
+    const footballCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+    const syncJs = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+    const embedHtml = fs.readFileSync(path.join(ROOT, 'public', 'embed', 'index.html'), 'utf8');
+    const accountJs = fs.readFileSync(path.join(ROOT, 'public', 'account', 'account.js'), 'utf8');
+    const stylesCss = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+    const stylesV9 = fs.readFileSync(path.join(ROOT, 'public', 'styles-v9.css'), 'utf8');
+    const stylesAndroid = fs.readFileSync(path.join(ROOT, 'android', 'assets', 'styles.css'), 'utf8');
+
+    // 1. dailyBoardCache must overwrite a stale FT 1-0 entry when healed to Postponed
+    dailyBoardCache.clearBoardCache();
+    dailyBoardCache.setReadyBoard('20261211', [{
+        id: 'npfl-nt-3sc',
+        league: { slug: 'nga.1', name: 'NPFL' },
+        league_slug: 'nga.1',
+        scoreboard_date: '20261211',
+        date: '2026-12-11T15:00:00Z',
+        status: { state: 'post', completed: true, isLive: false, name: 'STATUS_FULL_TIME', detail: 'FT', clock: 'FT' },
+        home: { name: 'Niger Tornadoes', score: 1, winner: true },
+        away: { name: 'Shooting Stars SC', score: 0, winner: false }
+    }]);
+    const patched = dailyBoardCache.patchMatchInBoards({
+        id: 'npfl-nt-3sc',
+        league_slug: 'nga.1',
+        scoreboard_date: '20261211',
+        date: '2026-12-11T15:00:00Z',
+        status: { state: 'postponed', completed: false, isLive: false, name: 'STATUS_POSTPONED', detail: 'Postp.', clock: 'Postp.' },
+        home: { name: 'Niger Tornadoes', score: null, winner: false },
+        away: { name: 'Shooting Stars SC', score: null, winner: false }
+    }, { authoritative: true });
+    assert.equal(patched, true, 'patchMatchInBoards must heal stale FT 1-0 doc to Postp.');
+    const healed = dailyBoardCache.getReadyBoard('20261211').matches[0];
+    assert.equal(healed.status.detail, 'Postp.');
+    assert.equal(healed.status.state, 'postponed');
+    assert.equal(healed.home.score, null);
+    assert.equal(healed.away.score, null);
+    assert.equal(healed.home.winner, false);
+    dailyBoardCache.clearBoardCache();
+
+    // H2H / form filter excludes postponed & null-score rows; NPFL stage reconciles phantom FT rows
+    assert.ok(footballCtrl.includes("'STATUS_POSTPONED', 'STATUS_CANCELED'"), 'finishedFilter must exclude postponed/canceled statuses from H2H');
+    assert.ok(footballCtrl.includes("{ 'home.score': { $ne: null } }"), 'finishedFilter must exclude null-score matches from H2H');
+    assert.ok(syncJs.includes('heal phantom/postponed ${slug} fixtures'), 'ingestLiveScoreStageEvents must heal phantom NPFL FT rows');
+
+    // 2. Mobile hamburger toggle must stay fixed outside scrollable .nav-actions across all pages
+    const htmlPages = [
+        'public/index.html',
+        'public/account/index.html',
+        'public/admin/index.html',
+        'public/docs/index.html',
+        'public/pricing/index.html',
+        'public/privacy.html',
+        'public/terms.html'
+    ];
+    for (const rel of htmlPages) {
+        const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+        const navActionsIdx = html.indexOf('<div class="nav-actions">');
+        const closeNavActionsIdx = html.indexOf('</div>', navActionsIdx);
+        const hamIdx = html.indexOf('id="mobile-hamburger-btn"');
+        const closeNavIdx = html.indexOf('</nav>', navActionsIdx);
+        assert.ok(navActionsIdx > 0 && closeNavActionsIdx > navActionsIdx, `${rel} must contain .nav-actions`);
+        assert.ok(hamIdx > closeNavActionsIdx && hamIdx < closeNavIdx, `${rel} must place #mobile-hamburger-btn outside .nav-actions inside <nav> so it stays fixed`);
+    }
+    assert.ok(stylesCss.includes('.site-header .nav.shell') && stylesCss.includes('flex-wrap: nowrap;'), 'styles.css must keep header nav single-row on mobile');
+    assert.equal(stylesCss, stylesV9, 'public/styles-v9.css must match public/styles.css');
+    assert.equal(stylesCss, stylesAndroid, 'android/assets/styles.css must match public/styles.css');
+
+    // 3. Free Full-Attribution embeds must unlock all 100+ leagues (omit free x-api-key on fixtures fetch while keeping ads & attribution)
+    assert.ok(embedHtml.includes("if (serverCaps.offering === 'full')"), 'embed/index.html must handle offering=full headers');
+    assert.ok(embedHtml.includes("if (hasRealKey && !serverCaps.showAds)"), 'Free full-attribution embeds must omit free x-api-key on public fixtures fetch so all leagues load');
+    assert.ok(accountJs.includes("offering === 'full' && prevOffering !== 'full' && freeLeagues.includes(leagueEl.value)"), 'Embed Studio must auto-switch league selector to all in Full Offering mode');
+});

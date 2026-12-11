@@ -615,9 +615,14 @@
         function buildApiHeaders() {
             const h = { 'Accept': 'application/json' };
             if (serverCaps.offering === 'full') {
-                // Full app offering: uses web-client mode while strictly enforcing Norra attribution + ads
+                // Full Norra Scores offering:
+                // - Paid keys send x-api-key (ad-free, all leagues, full attribution)
+                // - Free/unkeyed embeds omit Free x-api-key and use x-web-client: 1 so ALL 100+ leagues load
+                //   while /api/v1/embed/config enforces mandatory platform ads + full Norra attribution!
                 h['x-web-client'] = '1';
-                if (hasRealKey) h['x-api-key'] = apiKey;
+                if (hasRealKey && !serverCaps.showAds) {
+                    h['x-api-key'] = apiKey;
+                }
                 return h;
             }
             if (hasRealKey) {

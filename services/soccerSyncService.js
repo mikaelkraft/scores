@@ -900,6 +900,103 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
     if (ops.length > 0) {
         await safeBulkWrite(SoccerMatch, ops, `stage season events ${slug}`);
     }
+
+    // Reconcile recent DB docs for authoritative full-season stages (e.g. NPFL nga.1):
+    // Heal phantom/corrupted FT or Live docs (such as postponed fixtures that had stale 1-0 scores)
+    // whenever the authoritative stage has no finished or live result for that matchup within ±5 days.
+    if (slug === 'nga.1' && events.length >= 20) {
+        try {
+            const authFinishedByPair = new Map();
+            const authLiveByPair = new Map();
+            for (const ev of events) {
+                if (!ev) continue;
+                const eps = String(ev.Eps || '').trim();
+                if (/^(Postp|Canc|Abd|Susp|PST|PPD)/i.test(eps)) continue;
+                const isFin = (ev.Epr === 2 || /^(FT|AET|AP|Fin)$/i.test(eps));
+                const isLive = !isFin && (ev.Epr === 1 || /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(eps));
+                if (!isFin && !isLive) continue;
+                const d = parseLiveScoreEsd(ev.Esd);
+                if (!d) continue;
+                const pair = [normalizeTeamName(ev.T1?.[0]?.Nm || ''), normalizeTeamName(ev.T2?.[0]?.Nm || '')].filter(Boolean).sort().join('_vs_');
+                if (!pair) continue;
+                const targetMap = isFin ? authFinishedByPair : authLiveByPair;
+                if (!targetMap.has(pair)) targetMap.set(pair, []);
+                targetMap.get(pair).push(d.getTime());
+            }
+            const winStart = new Date(now.getTime() - 14 * 24 * 3600 * 1000);
+            const winEnd = new Date(now.getTime() + 3 * 24 * 3600 * 1000);
+            const recentDb = await SoccerMatch.find({
+                league_slug: slug,
+                date: { $gte: winStart, $lte: winEnd },
+                'status.state': { $in: ['post', 'in'] }
+            }).select('_id date scoreboard_date league_slug home away status source').lean().catch(() => []);
+
+            const healOps = [];
+            const healedBoardPatches = [];
+            for (const m of recentDb) {
+                const alreadyHealedPostp =
+                    String(m.status?.name || '') === 'STATUS_POSTPONED' &&
+                    m.home?.score == null &&
+                    m.away?.score == null;
+                if (alreadyHealedPostp) continue;
+
+                const pair = [normalizeTeamName(m.home?.name || m.home?.display_name || ''), normalizeTeamName(m.away?.name || m.away?.display_name || '')].filter(Boolean).sort().join('_vs_');
+                if (!pair) continue;
+                const mTs = m.date ? new Date(m.date).getTime() : NaN;
+                const authFinDates = authFinishedByPair.get(pair) || [];
+                const authLiveDates = authLiveByPair.get(pair) || [];
+                const hasAuthFinishNearby = Number.isFinite(mTs) && authFinDates.some(ts => Math.abs(ts - mTs) <= 5 * 24 * 3600 * 1000);
+                const hasAuthLiveNearby = m.status?.state === 'in' && Number.isFinite(mTs) && authLiveDates.some(ts => Math.abs(ts - mTs) <= 2 * 24 * 3600 * 1000);
+                if (!hasAuthFinishNearby && !hasAuthLiveNearby) {
+                    healOps.push({
+                        updateOne: {
+                            filter: { _id: m._id },
+                            update: {
+                                $set: {
+                                    'status.state': 'post',
+                                    'status.name': 'STATUS_POSTPONED',
+                                    'status.description': 'Postponed',
+                                    'status.detail': 'Postp.',
+                                    'status.short_detail': 'Postp.',
+                                    'status.clock': 'Postp.',
+                                    'status.completed': true,
+                                    'home.score': null,
+                                    'away.score': null,
+                                    'home.winner': false,
+                                    'away.winner': false,
+                                    key_events: []
+                                }
+                            }
+                        }
+                    });
+                    healedBoardPatches.push({
+                        id: String(m.source?.event_id || m._id),
+                        league_slug: slug,
+                        scoreboard_date: m.scoreboard_date,
+                        date: m.date,
+                        source: m.source,
+                        home: { ...(m.home || {}), score: null, winner: false },
+                        away: { ...(m.away || {}), score: null, winner: false },
+                        status: {
+                            state: 'postponed',
+                            name: 'STATUS_POSTPONED',
+                            description: 'Postponed',
+                            detail: 'Postp.',
+                            clock: 'Postp.',
+                            completed: false,
+                            isLive: false
+                        }
+                    });
+                }
+            }
+            if (healOps.length > 0) {
+                await safeBulkWrite(SoccerMatch, healOps, `heal phantom/postponed ${slug} fixtures`);
+                dailyBoardCache.patchMatchesInBoards(healedBoardPatches, { authoritative: true });
+            }
+        } catch (err) {
+            console.warn(`[LiveScore Stage] Reconciliation warning for ${slug}:`, err.message);
+        }
+    }
     return ops.length;
 }
 
