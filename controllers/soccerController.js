@@ -26,7 +26,7 @@ function extractLiveScoreIdFromMatch(match, fallbackEventId = '') {
     return null;
 }
 
-function fetchJson(url, timeoutMs = 2600) {
+function fetchJson(url, timeoutMs = 5200) {
     return new Promise((resolve, reject) => {
         const req = https.get(url, {
             headers: {
@@ -662,14 +662,14 @@ async function sendSummary(req, res) {
         }
         if (!league) league = { slug: match.league_slug, name: match.note || 'Competition' };
 
-        const withBudget = (promise, ms = 2200) => Promise.race([
+        const withBudget = (promise, ms = 5000) => Promise.race([
             Promise.resolve(promise).catch(() => null),
             new Promise(r => setTimeout(() => r(null), ms))
         ]);
 
         const [targetEspnId, availability] = await Promise.all([
-            withBudget(resolveMatchEspnId(match, req.eventId), 1200),
-            withBudget(getMatchEventAvailability(match.league_slug, req.eventId), 1000)
+            withBudget(resolveMatchEspnId(match, req.eventId), 1800),
+            withBudget(getMatchEventAvailability(match.league_slug, req.eventId), 1500)
         ]);
         const summary = serializeSummary(match, league, availability || { play_by_play_available: true });
 
@@ -680,7 +680,7 @@ async function sendSummary(req, res) {
         const isFutureKickoff = Number.isFinite(matchKickoffMs) && (matchKickoffMs - Date.now() > 5 * 60 * 1000) && !isPostpMatch;
         const isPreOrPostpDb = isPostpMatch || isFutureKickoff || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
 
-        // Enrich with real-time match telemetry IN PARALLEL across ESPN + LiveScore + SportScore (hard 2.4s ceiling)
+        // Enrich with real-time match telemetry IN PARALLEL across ESPN + LiveScore + SportScore (5.2s parallel ceiling)
         // NEVER query ESPN using a LiveScore event_id (numeric IDs collide across providers with unrelated historical games!)
         const isLiveScorePrimary = String(match.source?.provider || '').toLowerCase() === 'livescore'
             || /^ls[_:]/i.test(String(req.eventId || ''))
@@ -692,22 +692,22 @@ async function sendSummary(req, res) {
 
         const espnTask = (!isPreOrPostpDb && queryEspnId) ? withBudget((async () => {
             const espnLeague = match.league_slug || req.params.league || 'all';
-            let data = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${espnLeague}/summary?event=${encodeURIComponent(queryEspnId)}`, 2200).catch(() => null);
+            let data = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${espnLeague}/summary?event=${encodeURIComponent(queryEspnId)}`, 4500).catch(() => null);
             if (!data?.boxscore?.teams?.length && espnLeague !== 'all') {
-                const fb = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, 1800).catch(() => null);
+                const fb = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, 3500).catch(() => null);
                 if (fb) data = fb;
             }
             return data;
-        })(), 2400) : Promise.resolve(null);
+        })(), 5200) : Promise.resolve(null);
 
         const lsTask = (!isPreOrPostpDb && lsId) ? withBudget((async () => {
             const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
             return fetchLiveScoreMatchDetails(lsId);
-        })(), 2300) : Promise.resolve(null);
+        })(), 5000) : Promise.resolve(null);
 
         const ssTask = (!isPreOrPostpDb && hName && aName) ? withBudget(
             fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date }),
-            2400
+            5200
         ) : Promise.resolve(null);
 
         const [espnData, lsData, ssMatch] = await Promise.all([espnTask, lsTask, ssTask]);
@@ -829,7 +829,14 @@ async function sendSummary(req, res) {
         const finalState = summary.header?.competitions?.[0]?.status?.type?.state || match.status?.state;
         const isLive = finalState === 'in';
         const isFinished = finalState === 'post' || Boolean(summary.header?.competitions?.[0]?.status?.completed);
-        const ttl = isLive ? 5 : (isFinished ? 600 : 30);
+        const hasTelemetryPayload = Boolean(
+            (summary.keyEvents && summary.keyEvents.length > 0) ||
+            (summary.boxscore?.teams?.[0]?.statistics?.length > 0) ||
+            (summary.boxscore?.teams?.[1]?.statistics?.length > 0) ||
+            (summary.rosters && summary.rosters.length > 0)
+        );
+        // Never cache empty live/finished telemetry for 10 minutes — short 15s TTL lets retries pick up late upstream data
+        const ttl = isLive ? 5 : (isFinished ? (hasTelemetryPayload ? 600 : 15) : 30);
         if (summaryServerCache.size >= 150) {
             const oldestKey = summaryServerCache.keys().next().value;
             summaryServerCache.delete(oldestKey);

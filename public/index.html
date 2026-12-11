@@ -132,39 +132,9 @@
     <aside id="ad-slot-header" class="ad-slot-container shell" hidden></aside>
 
     <main id="main-content">
-        <!-- Desktop Layout Wrap (Sidebar on the left, Main Explorer on the right on desktop) -->
+        <!-- Desktop Layout Wrap (Fixtures Scoreboard first in DOM; Sidebar visually left on desktop >= 1024px) -->
         <div class="desktop-layout-wrap shell">
-            <!-- Desktop Left Sidebar: Pinned Competitions & Country Directory -->
-            <aside class="desktop-left-sidebar" id="desktop-country-sidebar" aria-label="Country and league directory">
-                <div class="sidebar-sticky-inner">
-                    <!-- Top Competitions Section -->
-                    <div class="sidebar-block">
-                        <div class="sidebar-block-header">
-                            <span class="sidebar-header-icon">🏆</span>
-                            <span class="sidebar-header-title">TOP LEAGUES</span>
-                        </div>
-                        <nav class="sidebar-nav-list" id="sidebar-top-leagues" aria-label="Top world leagues">
-                            <!-- Populated dynamically by app.js -->
-                        </nav>
-                    </div>
-
-                    <!-- Countries & Competitions Accordion Section -->
-                    <div class="sidebar-block">
-                        <div class="sidebar-block-header">
-                            <span class="sidebar-header-icon">🌍</span>
-                            <span class="sidebar-header-title">COUNTRIES</span>
-                        </div>
-                        <div class="sidebar-search-box">
-                            <input type="text" id="sidebar-country-filter" placeholder="Filter country or league..." aria-label="Filter countries">
-                        </div>
-                        <nav class="sidebar-country-list" id="sidebar-country-list" aria-label="Countries and domestic leagues">
-                            <!-- Populated dynamically with country flag, title, badge, and expandable league list -->
-                        </nav>
-                    </div>
-                </div>
-            </aside>
-
-            <!-- Main Content Column (shifted to the right on desktop) -->
+            <!-- Main Content Column (Fixtures Scoreboard FIRST for instant focus & paint) -->
             <div class="main-content-column">
                 <!-- Primary Interactive LiveScore Explorer (Score-First, Zero Clutter) -->
                 <section class="explorer" aria-label="Live football scores, matches and standings">
@@ -290,13 +260,13 @@
                 <div id="league-dashboard">
                     <div class="dashboard-header" style="margin-bottom:16px;">
                         <div>
-                            <p class="overline" id="dashboard-country" style="margin:0; font-size:12px; text-transform:uppercase; color:var(--color-primary); font-weight:700;">—</p>
-                            <h2 id="dashboard-title" style="margin:4px 0 0; font-size:22px; font-weight:800;">—</h2>
+                            <p class="overline" id="dashboard-country" style="margin:0; font-size:12px; text-transform:uppercase; color:var(--color-primary); font-weight:700;">World Football</p>
+                            <h2 id="dashboard-title" style="margin:4px 0 0; font-size:22px; font-weight:800;">All Live Matches &amp; Fixtures</h2>
                         </div>
                     </div>
 
                     <div class="view" id="fixtures-view" role="tabpanel" aria-labelledby="fixtures-tab">
-                        <div class="content-state" id="fixtures-loading" hidden>
+                        <div class="content-state" id="fixtures-loading">
                             <div class="skel-board" role="status" aria-label="Loading fixtures">
                                 <div class="skel-league-card" aria-hidden="true">
                                     <div class="skel-line skel-league-title"></div>
@@ -434,6 +404,36 @@
             </div>
         </section>
         </div><!-- /.main-content-column -->
+
+        <!-- Desktop Left Sidebar: Pinned Competitions & Country Directory (visually left on desktop >= 1024px) -->
+        <aside class="desktop-left-sidebar" id="desktop-country-sidebar" aria-label="Country and league directory">
+            <div class="sidebar-sticky-inner">
+                <!-- Top Competitions Section -->
+                <div class="sidebar-block">
+                    <div class="sidebar-block-header">
+                        <span class="sidebar-header-icon">🏆</span>
+                        <span class="sidebar-header-title">TOP LEAGUES</span>
+                    </div>
+                    <nav class="sidebar-nav-list" id="sidebar-top-leagues" aria-label="Top world leagues">
+                        <!-- Populated dynamically by app.js -->
+                    </nav>
+                </div>
+
+                <!-- Countries & Competitions Accordion Section -->
+                <div class="sidebar-block">
+                    <div class="sidebar-block-header">
+                        <span class="sidebar-header-icon">🌍</span>
+                        <span class="sidebar-header-title">COUNTRIES</span>
+                    </div>
+                    <div class="sidebar-search-box">
+                        <input type="text" id="sidebar-country-filter" placeholder="Filter country or league..." aria-label="Filter countries">
+                    </div>
+                    <nav class="sidebar-country-list" id="sidebar-country-list" aria-label="Countries and domestic leagues">
+                        <!-- Populated dynamically with country flag, title, badge, and expandable league list -->
+                    </nav>
+                </div>
+            </div>
+        </aside>
     </div><!-- /.desktop-layout-wrap -->
 
         <!-- Commercial Sports API & Live Data Pricing (Expanded - Dedicated page at /pricing) -->

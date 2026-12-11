@@ -2366,6 +2366,8 @@ dialog.match-dialog::backdrop {
 
     .desktop-left-sidebar {
         display: block;
+        grid-column: 1;
+        grid-row: 1;
         position: sticky;
         top: 72px;
         max-height: calc(100vh - 88px);
@@ -2389,9 +2391,15 @@ dialog.match-dialog::backdrop {
     }
 
     .main-content-column {
+        grid-column: 2;
+        grid-row: 1;
         min-width: 0;
         width: 100%;
     }
+}
+
+.data-panel {
+    min-height: 460px;
 }
 
 @media (max-width: 1023px) {

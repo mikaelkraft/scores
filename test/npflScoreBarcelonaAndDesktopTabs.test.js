@@ -957,3 +957,32 @@ test('ingestLiveScoreStageEvents executes cleanly (parseLiveScoreEsd defined), c
         dailyBoardCache.clearBoardCache();
     }
 });
+
+test('Initial load prioritizes Fixtures scoreboard over country/league list and telemetry never aborts prematurely into empty timeline/stats', () => {
+    const indexHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+    const stylesCss = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const appV9 = fs.readFileSync(path.join(ROOT, 'public', 'app-v9.js'), 'utf8');
+    const appAndroid = fs.readFileSync(path.join(ROOT, 'android', 'assets', 'app.js'), 'utf8');
+    const soccerCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'soccerController.js'), 'utf8');
+    const syncJs = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+
+    // 1. Fixtures column MUST precede desktop country/league sidebar in DOM so initial focus/paint lands on Fixtures
+    const mainColIdx = indexHtml.indexOf('<div class="main-content-column">');
+    const sidebarIdx = indexHtml.indexOf('<aside class="desktop-left-sidebar"');
+    assert.ok(mainColIdx > 0 && sidebarIdx > mainColIdx, 'main-content-column (Fixtures) must come before desktop-left-sidebar in DOM');
+    assert.ok(indexHtml.includes('<div class="content-state" id="fixtures-loading">'), 'Fixtures loading skeleton must be visible immediately at 0ms');
+    assert.ok(stylesCss.includes('grid-column: 1;') && stylesCss.includes('grid-column: 2;'), 'Desktop grid must still render sidebar visually on left and fixtures on right');
+    assert.ok(appJs.includes('state._bootFixturesStarted = true;'), 'initialize() must start loading Fixtures immediately in parallel with leagues/meta/ads');
+
+    // 2. Optimistic modal must show loading skeleton (not premature "No play-by-play events recorded yet.") and longer timeout budgets
+    assert.ok(appJs.includes('const isOptimisticLoading = Boolean(summary?._isOptimistic);'), 'renderMatchDetails must detect optimistic shell');
+    assert.ok(appJs.includes('Retry Loading Stats &amp; Timeline'), 'Failed telemetry fetch must show Retry even when optimistic shell is open');
+    assert.ok(appJs.includes('summary = await fetchJson(base, { timeoutMs: 12000 });'), 'Client summary fetch must allow 12s before aborting');
+    assert.ok(soccerCtrl.includes('const ttl = isLive ? 5 : (isFinished ? (hasTelemetryPayload ? 600 : 15) : 30);'), 'Empty finished telemetry must use short 15s cache TTL instead of 600s');
+    assert.ok(syncJs.includes('withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${eid}`), 4800)'), 'LiveScore incidents fetch must allow 4.8s instead of aborting at 2.2s');
+
+    // Mirrors match
+    assert.equal(appJs, appV9, 'public/app-v9.js must match public/app.js');
+    assert.equal(appJs, appAndroid, 'android/assets/app.js must match public/app.js');
+});

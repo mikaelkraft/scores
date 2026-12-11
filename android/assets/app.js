@@ -3323,7 +3323,10 @@
             renderQuickLeaguePills('all');
             renderDesktopSidebar('all');
             renderMobileDrawer('all');
-            selectAllLeagues();
+            // Avoid double-fetching when initialize() already started loading the Fixtures board
+            if (!state._bootFixturesStarted) {
+                selectAllLeagues();
+            }
         }
     }
 
@@ -4665,12 +4668,12 @@
         const base = `/get/soccer/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`;
 
         // Kick off predictions-context in parallel WITHOUT blocking timeline/stats/lineups rendering
-        const predPromise = fetchJson(`/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`, { timeoutMs: 8000 }).catch(() => null);
+        const predPromise = fetchJson(`/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`, { timeoutMs: 12000 }).catch(() => null);
         // Fetch summary FIRST without blocking on /plays (summary already embeds keyEvents from ESPN/LiveScore/SportScore)
         let summary = null;
         let summaryError = null;
         try {
-            summary = await fetchJson(base, { timeoutMs: 5500 });
+            summary = await fetchJson(base, { timeoutMs: 12000 });
         } catch (err) {
             summaryError = err;
         }
@@ -4680,7 +4683,7 @@
         if (!summary) {
             // Fallback to global match API endpoint with ESPN / LiveScore enrichment
             try {
-                const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`, { timeoutMs: 6000 });
+                const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`, { timeoutMs: 9000 });
                 if (matchApiRes?.summary || matchApiRes?.match) {
                     summary = matchApiRes.summary || matchApiRes.match;
                 }
@@ -4692,17 +4695,30 @@
         if (!summary) {
             // Last-chance: try with league slug "all"
             try {
-                const alt = await fetchJson(`/get/soccer/all/events/${encodeURIComponent(eventId)}`, { timeoutMs: 6000 });
+                const alt = await fetchJson(`/get/soccer/all/events/${encodeURIComponent(eventId)}`, { timeoutMs: 9000 });
                 if (alt && (alt.header || alt.boxscore || alt.competitions)) summary = alt;
             } catch (_) {}
         }
+        window.__norraRetryMatch = () => {
+            matchDetailsClientCache.delete(String(eventId));
+            loadMatchDetails(eventId, false, leagueSlug, matchContext);
+        };
         if (!summary) {
-            const errMsg = summaryError?.message || 'Match details could not be loaded. Try again in a moment.';
-            if (elements['dialog-content'] && !elements['dialog-content'].querySelector('.drawer-tabs')) {
-                elements['dialog-content'].innerHTML = `<div class="content-state"><span class="empty-icon">!</span><p>${escapeHtml(errMsg)}</p>
-                <button type="button" class="btn-secondary" style="margin-top:12px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">Retry</button></div>`;
+            const errMsg = summaryError?.message || 'Match telemetry timed out. Tap Retry to fetch stats and timeline.';
+            if (elements['dialog-content']) {
+                const optHint = elements['dialog-content'].querySelector('.optimistic-sync-hint');
+                const tlTab = elements['dialog-content'].querySelector('#drawer-tab-timeline');
+                const stTab = elements['dialog-content'].querySelector('#drawer-tab-stats');
+                if (optHint) optHint.remove();
+                if (tlTab || stTab) {
+                    const retryBox = `<div class="content-state" style="padding:18px 12px;"><span class="empty-icon">↻</span><p style="font-size:13px; color:var(--text-muted); margin:6px 0 10px;">${escapeHtml(errMsg)}</p><button type="button" class="btn-secondary" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">Retry Loading Stats &amp; Timeline</button></div>`;
+                    if (tlTab) tlTab.innerHTML = retryBox;
+                    if (stTab) stTab.innerHTML = retryBox;
+                } else {
+                    elements['dialog-content'].innerHTML = `<div class="content-state"><span class="empty-icon">!</span><p>${escapeHtml(errMsg)}</p>
+                    <button type="button" class="btn-secondary" style="margin-top:12px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">Retry</button></div>`;
+                }
             }
-            window.__norraRetryMatch = () => loadMatchDetails(eventId, false, leagueSlug, matchContext);
             return;
         }
 
@@ -4710,7 +4726,7 @@
         const hasEmbeddedEvents = Boolean(plays.length || summary.keyEvents?.length || summary.header?.competitions?.[0]?.details?.length);
         const compStateFast = summary.header?.competitions?.[0]?.status?.type?.state || summary.header?.competitions?.[0]?.status?.state;
         const playsPromise = (!hasEmbeddedEvents && (compStateFast === 'in' || compStateFast === 'post'))
-            ? fetchJson(`${base}/plays?important=true&limit=300`, { timeoutMs: 3500 }).catch(() => null)
+            ? fetchJson(`${base}/plays?important=true&limit=300`, { timeoutMs: 7000 }).catch(() => null)
             : Promise.resolve(null);
 
         reconcileClientSummaryWithBoard(summary, plays, matchContext, eventId);
@@ -5307,6 +5323,7 @@
     }
 
     function renderMatchDetails(summary, plays, predictions = null, silent = false) {
+        const isOptimisticLoading = Boolean(summary?._isOptimistic);
         const competition = summary.header?.competitions?.[0] || {};
         const event = { date: competition.date, competitions: [competition], status: competition.status };
         const { home, away } = competitorsFromEvent(event);
@@ -6084,16 +6101,16 @@
                 <div id="drawer-tab-timeline" class="drawer-tab-content" ${activeTab === 'timeline' ? '' : 'hidden'}>
                     <h4 style="margin:0 0 12px; font-size:14px; color:var(--text-main); display:flex; justify-content:space-between; align-items:center;">
                         <span>Match Timeline</span>
-                        <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">${displayEvents.length} events</span>
+                        <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">${isOptimisticLoading ? 'Loading…' : `${displayEvents.length} events`}</span>
                     </h4>
-                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (timelineRows || (scorers.length ? scorers.map(goal => {
+                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (isOptimisticLoading ? '<div class="skel-match-modal" style="padding:8px 0;"><div class="skel-line skel-wide"></div><div class="skel-line skel-mid"></div><div class="skel-line skel-wide"></div></div>' : (timelineRows || (scorers.length ? scorers.map(goal => {
                         const athleteName = goal.athlete?.displayName || goal.athlete?.fullName || goal.text || 'Goal';
                         const teamName = goal.team?.displayName || goal.team?.name || '';
                         return `<div class="timeline-row goal-event" style="display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
                             <span style="min-width:42px; font-weight:700; color:var(--color-primary);">${escapeHtml(goal.clock || '—')}</span>
                             <span>⚽ <strong>${escapeHtml(athleteName)}</strong>${teamName ? ` <span style="color:var(--text-muted);">(${escapeHtml(teamName)})</span>` : ''}</span>
                         </div>`;
-                    }).join('') : '<p style="color:var(--text-muted); font-size:13px;">No play-by-play events recorded yet.</p>'))}</div>
+                    }).join('') : '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;"><p style="color:var(--text-muted); font-size:13px; margin:0;">No play-by-play events recorded yet.</p><button type="button" class="btn-secondary" style="font-size:11.5px; padding:4px 10px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">↻ Refresh events</button></div>')))}</div>
                     <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-muted);">
                         <span>Live telemetry &amp; incidents</span>
                         <a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex; align-items:center; gap:5px; text-decoration:none; color:inherit; font-weight:600;">
@@ -6104,7 +6121,13 @@
                 </div>
 
                 <div id="drawer-tab-stats" class="drawer-tab-content" ${activeTab === 'stats' ? '' : 'hidden'}>
-                    ${(!hasStats || isPreMatch) ? `
+                    ${(isOptimisticLoading && !isPreMatch) ? `
+                        <div class="skel-match-modal" style="padding:14px 4px;">
+                            <div class="skel-line skel-mid"></div>
+                            <div class="skel-stats-grid"><div class="skel-line"></div><div class="skel-line"></div><div class="skel-line"></div><div class="skel-line"></div></div>
+                            <p class="skel-caption">Loading live match statistics…</p>
+                        </div>
+                    ` : (!hasStats || isPreMatch) ? `
                         <div style="text-align:center; padding:22px 16px; background:var(--bg-canvas); border:1px solid var(--border-subtle); border-radius:10px; margin-bottom:14px;">
                             <span class="empty-icon" style="font-size:28px; display:block; margin-bottom:8px;">${isPreMatch ? '⏳' : '📊'}</span>
                             <h4 style="margin:0 0 6px; font-size:14px; font-weight:700; color:var(--text-main);">${isPreMatch ? 'Match Has Not Started' : 'Live In-Play Boxscore Unavailable'}</h4>
@@ -6376,6 +6399,13 @@
 
                 <div id="drawer-tab-lineups" class="drawer-tab-content" ${activeTab === 'lineups' ? '' : 'hidden'}>
                     <h4 style="margin:0 0 14px; font-size:14px; color:var(--text-main);">Official Team Lineups &amp; Tactical Formations</h4>
+                    ${(isOptimisticLoading && !isPreMatch) ? `
+                        <div class="skel-match-modal" style="padding:12px 4px;">
+                            <div class="skel-line skel-wide"></div>
+                            <div class="skel-line skel-mid"></div>
+                            <p class="skel-caption">Loading official lineups &amp; formations…</p>
+                        </div>
+                    ` : `
                     ${renderTacticalPitchHtml(homeRoster, home.team?.displayName || 'Home Team', true) || ''}
                     ${renderTacticalPitchHtml(awayRoster, away.team?.displayName || 'Away Team', false) || ''}
                     <div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:24px;">
@@ -6387,6 +6417,7 @@
                         <h4 style="margin:20px 0 12px; font-size:14px; color:var(--text-main);">In-Match Substitutions</h4>
                         <div>${substitutionRows}</div>
                     ` : ''}
+                    `}
                 </div>
 
                 <div id="drawer-tab-info" class="drawer-tab-content" ${activeTab === 'info' ? '' : 'hidden'}>
@@ -8416,17 +8447,34 @@
         if (currentYearEl) currentYearEl.textContent = new Date().getFullYear();
 
 
+        // Anchor initial visit squarely on the Fixtures scoreboard (never country/league sidebar)
+        if (!location.hash && typeof window.scrollTo === 'function') {
+            window.scrollTo(0, 0);
+        }
+        const bootParams = new URLSearchParams(location.search);
+        const bootView = bootParams.get('view') || bootParams.get('status');
+        const bootSlug = document.body.dataset.leagueSlug || bootParams.get('league');
+        const shouldBootAllFixtures = !bootView && !bootSlug;
+
+        // Fetch today's Fixtures scoreboard IMMEDIATELY in parallel — never wait on country/league catalog or ads first!
+        let bootFixturesPromise = null;
+        if (shouldBootAllFixtures) {
+            state._bootFixturesStarted = true;
+            bootFixturesPromise = selectAllLeagues().catch(e => {
+                console.warn('[boot] selectAllLeagues', e);
+                return loadAllLeagueFixtures().catch(() => {});
+            });
+        }
+
         const results = await Promise.allSettled([loadMeta(), loadLeagues(), loadAdsAndPromos()]);
         if (results[1].status === 'rejected' && elements['country-select']) {
             elements['country-select'].replaceChildren(new Option('Unable to load leagues', ''));
             showToast(`Unable to load the league catalog: ${results[1].reason.message}`);
         }
-        // Always paint today's board on first visit (was only loading after Live/All click)
-        try {
-            await selectAllLeagues();
-        } catch (e) {
-            console.warn('[boot] selectAllLeagues', e);
-            try { await loadAllLeagueFixtures(); } catch (_) {}
+        if (bootFixturesPromise) {
+            await bootFixturesPromise;
+        } else if (!state.selectedLeagueSlug && !bootView && !bootSlug) {
+            try { await selectAllLeagues(); } catch (_) {}
         }
     }
 

@@ -2932,7 +2932,7 @@ async function fetchLiveScoreMatchDetails(eventId) {
         return liveScoreDetailsInFlight.get(eid);
     }
 
-    const withFastTimeout = (p, ms = 2200) => Promise.race([
+    const withFastTimeout = (p, ms = 4800) => Promise.race([
         p.catch(() => null),
         new Promise(resolve => setTimeout(() => resolve(null), ms))
     ]);
@@ -2940,10 +2940,10 @@ async function fetchLiveScoreMatchDetails(eventId) {
     const task = (async () => {
     try {
         const [statsData, incsData, lineupsData, infoData] = await Promise.all([
-            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/statistics/soccer/${eid}`), 2200),
-            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${eid}`), 2200),
-            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/lineups/soccer/${eid}`), 2200),
-            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/info/soccer/${eid}`), 2200)
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/statistics/soccer/${eid}`), 4800),
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${eid}`), 4800),
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/lineups/soccer/${eid}`), 4800),
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/info/soccer/${eid}`), 4500)
         ]);
 
         const result = {};
@@ -3237,10 +3237,15 @@ async function fetchLiveScoreMatchDetails(eventId) {
 
         const finalOut = Object.keys(result).length > 0 ? result : null;
         if (finalOut) {
+            const hasRichDetails = Boolean(
+                finalOut.boxscore?.teams?.[0]?.statistics?.length ||
+                finalOut.keyEvents?.length ||
+                finalOut.rosters?.length
+            );
             if (liveScoreDetailsCache.size >= 200) {
                 liveScoreDetailsCache.delete(liveScoreDetailsCache.keys().next().value);
             }
-            const ttlMs = finalOut.status?.completed ? 120000 : 15000;
+            const ttlMs = hasRichDetails ? (finalOut.status?.completed ? 120000 : 15000) : 10000;
             liveScoreDetailsCache.set(eid, { data: finalOut, expiresAt: Date.now() + ttlMs });
         }
         return finalOut;
