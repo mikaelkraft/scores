@@ -855,3 +855,105 @@ test('H2H & dailyBoardCache heal phantom postponed NPFL scores, mobile hamburger
     assert.ok(embedHtml.includes("if (hasRealKey && !serverCaps.showAds)"), 'Free full-attribution embeds must omit free x-api-key on public fixtures fetch so all leagues load');
     assert.ok(accountJs.includes("offering === 'full' && prevOffering !== 'full' && freeLeagues.includes(leagueEl.value)"), 'Embed Studio must auto-switch league selector to all in Full Offering mode');
 });
+
+test('ingestLiveScoreStageEvents executes cleanly (parseLiveScoreEsd defined), captures mid-season rescheduled NPFL Eid 1881289, and clears stale board cache', async () => {
+    const syncSvc = require('../services/soccerSyncService');
+    const dailyBoardCache = require('../services/dailyBoardCache');
+    const SoccerMatch = require('../models/soccerMatch');
+
+    // 1. parseLiveScoreEsd is defined and converts /1 WAT timestamps to exact UTC
+    const dtUtc = syncSvc.parseLiveScoreEsd('20261214160000', 1);
+    assert.equal(dtUtc.toISOString(), '2026-12-14T15:00:00.000Z');
+
+    // 2. Build a 380-event NPFL stage where Eid 1881289 sits at index 169 (mid-season, NOT in last 120)
+    const events = [];
+    for (let i = 0; i < 380; i++) {
+        if (i === 169) {
+            events.push({
+                Eid: '1881289',
+                Esd: '20261214160000',
+                Eps: 'NS',
+                Epr: 0,
+                T1: [{ Nm: 'Shooting Stars', ID: '199777', Abr: 'SHO' }],
+                T2: [{ Nm: 'Niger Tornadoes', ID: '11847', Abr: 'NIG' }]
+            });
+        } else if (i < 169) {
+            events.push({
+                Eid: String(1800000 + i),
+                Esd: '20260915160000',
+                Eps: 'FT',
+                Epr: 2,
+                Tr1: '1',
+                Tr2: '0',
+                T1: [{ Nm: 'Team A', ID: '1' }],
+                T2: [{ Nm: 'Team B', ID: '2' }]
+            });
+        } else {
+            events.push({
+                Eid: String(1890000 + i),
+                Esd: '20270415160000',
+                Eps: 'NS',
+                Epr: 0,
+                T1: [{ Nm: 'Team C', ID: '3' }],
+                T2: [{ Nm: 'Team D', ID: '4' }]
+            });
+        }
+    }
+
+    // Seed stale cached Dec 11 board with phantom FT 1-0 for 1881289
+    dailyBoardCache.clearBoardCache();
+    dailyBoardCache.setReadyBoard('20261211', [{
+        id: '1881289',
+        league_slug: 'nga.1',
+        scoreboardDate: '20261211',
+        date: '2026-12-11T15:00:00.000Z',
+        status: { state: 'post', completed: true, detail: 'FT', clock: 'FT' },
+        home: { name: 'Shooting Stars', displayName: 'Niger Tornadoes', score: 1, winner: true },
+        away: { name: 'Niger Tornadoes', displayName: 'Shooting Stars SC', score: 0, winner: false }
+    }]);
+
+    const mongoose = require('mongoose');
+    const capturedBulkOps = [];
+    const origBulkWrite = SoccerMatch.bulkWrite;
+    const origFind = SoccerMatch.find;
+    const origReadyStateDesc = Object.getOwnPropertyDescriptor(mongoose.connection, 'readyState')
+        || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(mongoose.connection), 'readyState');
+    Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true, writable: true });
+    SoccerMatch.bulkWrite = async (ops) => {
+        capturedBulkOps.push(...ops);
+        return { ok: 1 };
+    };
+    SoccerMatch.find = () => ({
+        select: () => ({
+            lean: async () => []
+        })
+    });
+
+    try {
+        const now = new Date('2026-12-11T19:55:00Z');
+        const count = await syncSvc.ingestLiveScoreStageEvents('nga.1', { Snm: 'NPFL', Cnm: 'Nigeria', Sid: 'npfl', Events: events }, now, { tzOffsetHours: 1 });
+        assert.ok(count >= 1, 'ingestLiveScoreStageEvents must upsert mid-season windowed events');
+
+        const op1881289 = capturedBulkOps.find(o => o.updateOne?.filter?.['source.event_id'] === '1881289');
+        assert.ok(op1881289, 'Eid 1881289 at index 169 of 380 MUST be included in bulkWrite ops (never skipped by tail slice)');
+        const setDoc = op1881289.updateOne.update.$set;
+        assert.equal(setDoc.scoreboard_date, '20261214');
+        assert.equal(setDoc.status.state, 'pre');
+        assert.equal(setDoc.status.detail, 'NS');
+        assert.equal(setDoc.home.name, 'Shooting Stars');
+        assert.equal(setDoc.away.name, 'Niger Tornadoes');
+        assert.equal(setDoc.home.score, null);
+        assert.equal(setDoc.away.score, null);
+        assert.deepEqual(setDoc.key_events, []);
+
+        // Stale Dec 11 board cache must have been invalidated so 1881289 disappears from Dec 11
+        assert.equal(dailyBoardCache.getReadyBoard('20261211'), null, 'Stale cached board containing rescheduled 1881289 must be cleared');
+    } finally {
+        SoccerMatch.bulkWrite = origBulkWrite;
+        SoccerMatch.find = origFind;
+        if (origReadyStateDesc && Object.prototype.hasOwnProperty.call(mongoose.connection, 'readyState')) {
+            delete mongoose.connection.readyState;
+        }
+        dailyBoardCache.clearBoardCache();
+    }
+});

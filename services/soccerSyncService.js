@@ -804,14 +804,42 @@ const LIVESCORE_STAGE_FALLBACK_URLS = {
     ]
 };
 
-async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
+function parseLiveScoreEsd(esd, tzOffsetHours = 0) {
+    if (!esd) return null;
+    const s = String(esd).trim();
+    if (/^\d{12,14}$/.test(s)) {
+        const yr = parseInt(s.slice(0, 4), 10);
+        const mo = parseInt(s.slice(4, 6), 10) - 1;
+        const da = parseInt(s.slice(6, 8), 10);
+        const hr = parseInt(s.slice(8, 10), 10);
+        const mi = parseInt(s.slice(10, 12), 10);
+        const sc = s.length >= 14 ? parseInt(s.slice(12, 14), 10) : 0;
+        const utcMs = Date.UTC(yr, mo, da, hr, mi, sc) - (Number(tzOffsetHours) || 0) * 3600 * 1000;
+        const d = new Date(utcMs);
+        return Number.isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(esd);
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+async function ingestLiveScoreStageEvents(slug, stage, now = new Date(), { tzOffsetHours = 0 } = {}) {
     const events = Array.isArray(stage?.Events) ? stage.Events : [];
     if (!events.length) return 0;
     const leagueDef = TARGET_LEAGUES.find(l => l.slug === slug) || { name: stage?.Snm || slug, country: stage?.Cnm || 'International' };
     const country = stage?.Cnm || leagueDef.country || 'International';
-    // Keep up to the 120 most recent/upcoming season events to power form, H2H, and venue splits within Atlas M0 bounds
-    const recentSlice = events.slice(-120);
+    // Select events centered around `now` (-45d to +35d, up to 140 nearest events) instead of tail-slicing
+    // the end of a 380-match season (which would skip mid-season fixtures/reschedules!).
+    const windowStartMs = now.getTime() - 45 * 24 * 3600 * 1000;
+    const windowEndMs = now.getTime() + 35 * 24 * 3600 * 1000;
+    const windowedEvents = events
+        .map(ev => ({ ev, dt: parseLiveScoreEsd(ev?.Esd, tzOffsetHours) }))
+        .filter(item => item.dt && item.dt.getTime() >= windowStartMs && item.dt.getTime() <= windowEndMs)
+        .sort((a, b) => Math.abs(a.dt.getTime() - now.getTime()) - Math.abs(b.dt.getTime() - now.getTime()))
+        .slice(0, 140)
+        .map(item => item.ev);
+    const recentSlice = windowedEvents.length > 0 ? windowedEvents : events.slice(-120);
     const ops = [];
+    const movedOrResetIds = new Set();
     for (const ev of recentSlice) {
         if (!ev || !ev.Eid) continue;
         const eid = String(ev.Eid);
@@ -827,7 +855,7 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
         const isInPlay = !isFinished && !isPostponed && (ev.Epr === 1 || /^\d+['+]?$/.test(eps) || eps === 'HT');
         const state = isInPlay ? 'in' : (isFinished || isPostponed) ? 'post' : 'pre';
 
-        const parsedDate = parseLiveScoreEsd(ev.Esd) || now;
+        const parsedDate = parseLiveScoreEsd(ev.Esd, tzOffsetHours) || now;
         const scoreboardDate = formatDateToScoreboard(parsedDate);
         const rawH = ev.Tr1;
         const rawA = ev.Tr2;
@@ -836,6 +864,10 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
         const awayScore = hasScores ? Number(rawA) : null;
         const safeH = (homeScore !== null && Number.isFinite(homeScore)) ? homeScore : null;
         const safeA = (awayScore !== null && Number.isFinite(awayScore)) ? awayScore : null;
+
+        if (state === 'pre' || isPostponed) {
+            movedOrResetIds.add(eid);
+        }
 
         const doc = {
             source: {
@@ -883,6 +915,7 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
                 winner: isFinished && safeA > safeH,
                 form: ''
             },
+            ...(state === 'pre' || isPostponed ? { key_events: [] } : {}),
             venue: stage?.Vnm ? { name: stage.Vnm, city: country, country } : undefined,
             note: leagueDef.name || slug,
             play_by_play_available: true,
@@ -902,8 +935,9 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
     }
 
     // Reconcile recent DB docs for authoritative full-season stages (e.g. NPFL nga.1):
-    // Heal phantom/corrupted FT or Live docs (such as postponed fixtures that had stale 1-0 scores)
+    // Heal phantom/corrupted FT or Live docs (such as postponed/rescheduled fixtures with stale 1-0 scores)
     // whenever the authoritative stage has no finished or live result for that matchup within ±5 days.
+    let boardNeedsRefresh = false;
     if (slug === 'nga.1' && events.length >= 20) {
         try {
             const authFinishedByPair = new Map();
@@ -915,7 +949,7 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
                 const isFin = (ev.Epr === 2 || /^(FT|AET|AP|Fin)$/i.test(eps));
                 const isLive = !isFin && (ev.Epr === 1 || /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(eps));
                 if (!isFin && !isLive) continue;
-                const d = parseLiveScoreEsd(ev.Esd);
+                const d = parseLiveScoreEsd(ev.Esd, tzOffsetHours);
                 if (!d) continue;
                 const pair = [normalizeTeamName(ev.T1?.[0]?.Nm || ''), normalizeTeamName(ev.T2?.[0]?.Nm || '')].filter(Boolean).sort().join('_vs_');
                 if (!pair) continue;
@@ -992,10 +1026,33 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
             if (healOps.length > 0) {
                 await safeBulkWrite(SoccerMatch, healOps, `heal phantom/postponed ${slug} fixtures`);
                 dailyBoardCache.patchMatchesInBoards(healedBoardPatches, { authoritative: true });
+                boardNeedsRefresh = true;
             }
         } catch (err) {
             console.warn(`[LiveScore Stage] Reconciliation warning for ${slug}:`, err.message);
         }
+    }
+
+    // If a cached board holds a rescheduled/postponed event on an old date or stale FT state,
+    // invalidate cached boards so they rebuild cleanly from the authoritative DB state.
+    if (!boardNeedsRefresh && movedOrResetIds.size > 0) {
+        const todayKey = formatDateToScoreboard(now);
+        const yestKey = formatDateToScoreboard(new Date(now.getTime() - 24 * 3600 * 1000));
+        for (const key of [todayKey, yestKey]) {
+            const cached = dailyBoardCache.getReadyBoard(key);
+            if (!cached?.matches?.length) continue;
+            const hasStale = cached.matches.some(m => {
+                const mid = String(m.id || m.source?.event_id || m.source?.livescore_id || '');
+                return mid && movedOrResetIds.has(mid) && (m.status?.state === 'post' || m.status?.state === 'in' || m.scoreboardDate !== key);
+            });
+            if (hasStale) {
+                boardNeedsRefresh = true;
+                break;
+            }
+        }
+    }
+    if (boardNeedsRefresh) {
+        dailyBoardCache.clearBoardCache();
     }
     return ops.length;
 }
@@ -1007,6 +1064,7 @@ async function syncLiveScoreStandingsForLeague(slug, now = new Date()) {
     try {
         let data = null;
         let stageObj = null;
+        let matchedStageUrl = '';
         let teams = [];
         for (const stageUrl of candidateUrls) {
             const resp = await fetchJson(stageUrl).catch(() => null);
@@ -1020,13 +1078,17 @@ async function syncLiveScoreStandingsForLeague(slug, now = new Date()) {
             if (bestTeams.length > 0 || (Array.isArray(st?.Events) && st.Events.length > 0)) {
                 data = resp;
                 stageObj = st;
+                matchedStageUrl = stageUrl;
                 teams = bestTeams;
                 if (bestTeams.length > 0) break;
             }
         }
         // Backfill season results/fixtures from stage payload (critical for NPFL & LiveScore-only leagues' form/H2H)
         if (stageObj && Array.isArray(stageObj.Events) && stageObj.Events.length > 0 && (slug === 'nga.1' || !ESPN_STANDINGS_SLUGS.has(slug))) {
-            await ingestLiveScoreStageEvents(slug, stageObj, now).catch(() => {});
+            const tzOffsetHours = /\/1(?:\?|$)/.test(matchedStageUrl) ? 1 : 0;
+            await ingestLiveScoreStageEvents(slug, stageObj, now, { tzOffsetHours }).catch((e) => {
+                console.warn(`[LiveScore Stage] ingestLiveScoreStageEvents(${slug}) error:`, e.message);
+            });
         }
         if (!Array.isArray(teams) || teams.length === 0) return 0;
 
@@ -5385,6 +5447,8 @@ module.exports = {
     demoteToJuniorOrLowerTier,
     isSeniorTopLeagueSlug,
     syncLiveScoreStandingsForLeague,
+    ingestLiveScoreStageEvents,
+    parseLiveScoreEsd,
     syncEspnStandingsForLeague,
     ensureFreshStandings,
     LIVESCORE_STAGE_TABLE_MAP,
