@@ -486,7 +486,7 @@
             <button type="button" class="portal-tab-btn" data-portal-tab="invoices" onclick="switchPortalTab('invoices')">🧾 Invoices</button>
             <button type="button" class="portal-tab-btn" data-portal-tab="sdks" onclick="switchPortalTab('sdks')">💻 API Snippets</button>
             <button type="button" class="portal-tab-btn" data-portal-tab="webhooks" onclick="switchPortalTab('webhooks')">🪝 Webhooks <span class="portal-tab-tier-chip">Ent</span></button>
-            <button type="button" class="portal-tab-btn" data-portal-tab="whitelabel" onclick="switchPortalTab('whitelabel')">🖼️ Embeds <span class="portal-tab-tier-chip">Ent</span></button>
+            <button type="button" class="portal-tab-btn" data-portal-tab="whitelabel" onclick="switchPortalTab('whitelabel')">🖼️ Embeds</button>
             <a href="/api-docs/" target="_blank" rel="noopener" class="portal-tab-btn">📚 API Docs ↗</a>
         </nav>
 
@@ -805,18 +805,29 @@
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
                     <div>
                         <h3 style="margin: 0 0 6px;">Live Score Widget &amp; Iframe Embed Studio</h3>
-                        <p style="color: var(--text-muted); font-size: 13px; margin: 0;">Configure, preview live, and embed our real-time football score center on any website. Custom branding &amp; unbranded white-label mode unlock on Enterprise.</p>
+                        <p style="color: var(--text-muted); font-size: 13px; margin: 0;">Embed live scores without writing API code. Free embeds display platform ads with Norra attribution; Starter &amp; Pro unlock ad-free custom embeds for all 100+ leagues; Enterprise unlocks full white-labelling.</p>
                     </div>
                     <a id="embed-open-standalone" href="/embed/scores" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration: none; font-size: 12.5px;">Open Live Embed ↗</a>
                 </div>
 
-                <div id="whitelabel-tier-notice" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin: 14px 0 16px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                    <span>🔒 Custom Domain &amp; Unbranded White-Label controls require the <strong>Enterprise Whitelabel</strong> plan. Standard live embeds work on your active plan's leagues.</span>
+                <div id="embed-policy-banner" style="background: rgba(59, 130, 246, 0.10); border: 1px solid rgba(59, 130, 246, 0.30); border-radius: 8px; padding: 10px 14px; margin: 14px 0 10px; font-size: 12.5px; color: var(--text-main);">
+                    Loading embed policy for your tier...
+                </div>
+
+                <div id="whitelabel-tier-notice" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 10px 14px; margin: 10px 0 14px; font-size: 12.5px; color: #fbbf24; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span>🔒 Removing Norra attribution &amp; custom white-label brand titles require the <strong>Enterprise Whitelabel</strong> plan.</span>
                     <button type="button" class="btn-primary" style="padding: 5px 12px; font-size: 12px;" onclick="switchPortalTab('upgrade')">Upgrade →</button>
                 </div>
 
                 <!-- Interactive Configurator -->
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin: 18px 0; padding: 14px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin: 16px 0; padding: 14px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px;">
+                    <div>
+                        <label for="embed-opt-offering" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Embed Mode</label>
+                        <select id="embed-opt-offering" onchange="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px;">
+                            <option value="tier">Subscription Tier Embed</option>
+                            <option value="full">Full Norra Scores Offering (All Attribution)</option>
+                        </select>
+                    </div>
                     <div>
                         <label for="embed-opt-theme" style="display:block; font-size:11.5px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">Theme</label>
                         <select id="embed-opt-theme" onchange="updateEmbedConfigurator()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-main); font-size:13px;">

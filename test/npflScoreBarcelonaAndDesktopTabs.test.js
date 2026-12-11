@@ -663,3 +663,79 @@ test('South American Liga Femenina & Liga FUTVE never collide with Spain Liga F 
     assert.ok(accountCtrl.includes('/widget.js'), 'whitelabel-snippet must point JS widget at /widget.js');
     assert.ok(accountHtml.includes('id="embed-live-preview"'), 'User dashboard Embeds tab must include live interactive iframe preview');
 });
+
+test('Embed tier policy enforces ads & no whitelabelling on Free, ad-free custom embeds with attribution on Starter/Pro, full whitelabel on Enterprise, and attribution-preserved Full Offering mode', () => {
+    const adController = require('../controllers/adController');
+    const { resolveEmbedCapabilities } = adController;
+    assert.equal(typeof resolveEmbedCapabilities, 'function', 'adController must export resolveEmbedCapabilities');
+
+    // 1. Free / unkeyed (tier mode): ads ON, no whitelabelling, 3 free leagues, summary only
+    const freeCaps = resolveEmbedCapabilities({ plan: 'free' }, 'tier');
+    assert.equal(freeCaps.showAds, true);
+    assert.equal(freeCaps.allowWhitelabel, false);
+    assert.equal(freeCaps.allowHideBranding, false);
+    assert.equal(freeCaps.allowCustomBrand, false);
+    assert.equal(freeCaps.allowCustomAccent, false);
+    assert.equal(freeCaps.allowAllLeagues, false);
+    assert.deepEqual(freeCaps.allowedLeagues, ['eng.1', 'esp.1', 'nga.1']);
+    assert.equal(freeCaps.telemetryScope, 'summary');
+    assert.equal(freeCaps.attributionRequired, true);
+
+    const anonCaps = resolveEmbedCapabilities(null, 'tier');
+    assert.equal(anonCaps.showAds, true);
+    assert.equal(anonCaps.allowWhitelabel, false);
+
+    // 2. Starter (tier mode): ad-free, all 100+ leagues, custom accent, keeps Norra attribution, stats scope
+    const starterCaps = resolveEmbedCapabilities({ plan: 'starter' }, 'tier');
+    assert.equal(starterCaps.showAds, false);
+    assert.equal(starterCaps.allowAllLeagues, true);
+    assert.equal(starterCaps.allowCustomAccent, true);
+    assert.equal(starterCaps.allowWhitelabel, false);
+    assert.equal(starterCaps.allowHideBranding, false);
+    assert.equal(starterCaps.attributionRequired, true);
+    assert.equal(starterCaps.telemetryScope, 'stats');
+
+    // 3. Pro (tier mode): ad-free, all 100+ leagues, custom accent, keeps Norra attribution, full telemetry
+    const proCaps = resolveEmbedCapabilities({ plan: 'pro' }, 'tier');
+    assert.equal(proCaps.showAds, false);
+    assert.equal(proCaps.allowAllLeagues, true);
+    assert.equal(proCaps.allowCustomAccent, true);
+    assert.equal(proCaps.allowWhitelabel, false);
+    assert.equal(proCaps.allowHideBranding, false);
+    assert.equal(proCaps.attributionRequired, true);
+    assert.equal(proCaps.telemetryScope, 'full');
+
+    // 4. Enterprise Whitelabel (tier mode): ad-free, full white-labelling & unbranded mode unlocked
+    const entCaps = resolveEmbedCapabilities({ plan: 'whitelabel' }, 'tier');
+    assert.equal(entCaps.showAds, false);
+    assert.equal(entCaps.allowAllLeagues, true);
+    assert.equal(entCaps.allowWhitelabel, true);
+    assert.equal(entCaps.allowHideBranding, true);
+    assert.equal(entCaps.allowCustomBrand, true);
+    assert.equal(entCaps.attributionRequired, false);
+
+    // 5. Full Norra Scores Offering mode: keeps ALL Norra attribution (never white-labelled), ads shown for Free, ad-free for Paid
+    const fullFree = resolveEmbedCapabilities({ plan: 'free' }, 'full');
+    assert.equal(fullFree.offering, 'full');
+    assert.equal(fullFree.showAds, true);
+    assert.equal(fullFree.allowAllLeagues, true);
+    assert.equal(fullFree.allowWhitelabel, false);
+    assert.equal(fullFree.allowHideBranding, false);
+    assert.equal(fullFree.attributionRequired, true);
+
+    const fullPaid = resolveEmbedCapabilities({ plan: 'pro' }, 'full');
+    assert.equal(fullPaid.offering, 'full');
+    assert.equal(fullPaid.showAds, false);
+    assert.equal(fullPaid.allowAllLeagues, true);
+    assert.equal(fullPaid.allowWhitelabel, false);
+    assert.equal(fullPaid.allowHideBranding, false);
+    assert.equal(fullPaid.attributionRequired, true);
+
+    // Verify embed page & dashboard studio wire /api/v1/embed/config & offering switcher
+    const embedHtml = fs.readFileSync(path.join(ROOT, 'public', 'embed', 'index.html'), 'utf8');
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+    assert.ok(embedHtml.includes('/api/v1/embed/config'), 'Embed page must enforce server-resolved tier config');
+    assert.ok(embedHtml.includes('id="embed-ad-top"'), 'Embed page must render platform ad slots on ad-supported tiers');
+    assert.ok(accountHtml.includes('id="embed-opt-offering"'), 'Dashboard Embed Studio must offer Subscription Tier vs Full Offering mode');
+    assert.ok(accountHtml.includes('id="embed-policy-banner"'), 'Dashboard Embed Studio must show active tier embed policy');
+});

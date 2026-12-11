@@ -59,6 +59,8 @@
             align-items: center;
             gap: 8px;
             min-width: 0;
+            text-decoration: none;
+            color: inherit;
         }
         .embed-brand-dot {
             width: 8px;
@@ -74,6 +76,17 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+        .embed-tier-tag {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            padding: 2px 6px;
+            border-radius: 5px;
+            background: rgba(59, 130, 246, 0.14);
+            color: var(--accent);
+            flex-shrink: 0;
         }
         .embed-live-pill {
             display: inline-flex;
@@ -97,6 +110,52 @@
         @keyframes norraPulse {
             0%, 100% { opacity: 1; transform: scale(1); }
             50% { opacity: 0.4; transform: scale(0.8); }
+        }
+        .embed-ad-slot {
+            margin: 8px 12px 0;
+            padding: 10px 12px;
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(16, 185, 129, 0.08));
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .embed-ad-slot.infeed {
+            margin: 0;
+        }
+        .embed-ad-badge {
+            font-size: 9.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: rgba(148, 163, 184, 0.18);
+            color: var(--muted);
+            flex-shrink: 0;
+        }
+        .embed-ad-cta {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 5px 11px;
+            border-radius: 7px;
+            background: var(--accent);
+            color: #ffffff;
+            text-decoration: none;
+            font-size: 11.5px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .embed-ad-img {
+            max-width: 100%;
+            max-height: 76px;
+            border-radius: 6px;
+            display: block;
+            margin: 0 auto;
         }
         .embed-controls {
             display: flex;
@@ -142,7 +201,7 @@
             font-size: 12px;
             outline: none;
         }
-        .embed-select { max-width: 190px; }
+        .embed-select { max-width: 200px; }
         .embed-search { flex: 1 1 130px; min-width: 110px; }
         .embed-board {
             flex: 1;
@@ -291,8 +350,9 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
+            flex-wrap: wrap;
             gap: 8px;
-            padding: 8px 14px;
+            padding: 9px 14px;
             font-size: 11px;
             color: var(--muted);
             border-top: 1px solid var(--border);
@@ -311,15 +371,19 @@
 <body>
     <div class="embed-shell" id="embed-root">
         <header class="embed-header" id="embed-header">
-            <div class="embed-brand">
+            <a class="embed-brand" id="embed-brand-link" href="https://scores.mynorra.xyz" target="_blank" rel="noopener">
                 <span class="embed-brand-dot" aria-hidden="true"></span>
-                <span class="embed-brand-title" id="embed-brand-title">Norra Scores Live</span>
-            </div>
+                <span class="embed-brand-title" id="embed-brand-title">Scores by Norra AI</span>
+                <span class="embed-tier-tag" id="embed-mode-tag" style="display:none;">Full App</span>
+            </a>
             <span class="embed-live-pill" id="embed-live-pill" style="display:none;">
                 <span class="pulse" aria-hidden="true"></span>
                 <span id="embed-live-count">0 LIVE</span>
             </span>
         </header>
+
+        <!-- Server-controlled Ad Slot (always shown on Free tier & Free Full Offering; hidden for Paid ad-free keys) -->
+        <div id="embed-ad-top" style="display:none;"></div>
 
         <div class="embed-controls" id="embed-controls">
             <div class="pill-group" role="tablist" aria-label="Match status filter">
@@ -334,17 +398,17 @@
                 <button type="button" class="pill-btn" data-date="tomorrow">Tom</button>
             </div>
             <select id="embed-league-select" class="embed-select" aria-label="Filter league">
-                <option value="all">All Competitions</option>
-                <option value="eng.1">Premier League</option>
-                <option value="esp.1">La Liga</option>
-                <option value="nga.1">Nigeria NPFL</option>
-                <option value="ita.1">Serie A</option>
-                <option value="ger.1">Bundesliga</option>
-                <option value="fra.1">Ligue 1</option>
-                <option value="uefa.champions">UEFA Champions League</option>
-                <option value="uefa.europa">UEFA Europa League</option>
-                <option value="bra.1">Brasileirão Série A</option>
-                <option value="ksa.1">Saudi Pro League</option>
+                <option value="all" data-tier="paid">All Competitions</option>
+                <option value="eng.1" data-tier="free">Premier League</option>
+                <option value="esp.1" data-tier="free">La Liga</option>
+                <option value="nga.1" data-tier="free">Nigeria NPFL</option>
+                <option value="ita.1" data-tier="paid">Serie A</option>
+                <option value="ger.1" data-tier="paid">Bundesliga</option>
+                <option value="fra.1" data-tier="paid">Ligue 1</option>
+                <option value="uefa.champions" data-tier="paid">UEFA Champions League</option>
+                <option value="uefa.europa" data-tier="paid">UEFA Europa League</option>
+                <option value="bra.1" data-tier="paid">Brasileirão Série A</option>
+                <option value="ksa.1" data-tier="paid">Saudi Pro League</option>
             </select>
             <input type="search" id="embed-search" class="embed-search" placeholder="Search team or league..." aria-label="Search matches">
         </div>
@@ -353,9 +417,11 @@
             <div class="embed-state">Loading live football scores...</div>
         </main>
 
+        <div id="embed-ad-footer" style="display:none;"></div>
+
         <footer class="embed-footer" id="embed-footer">
             <span id="embed-updated">Syncing live telemetry...</span>
-            <span id="embed-powered">Powered by <a href="https://scores.mynorra.xyz" target="_blank" rel="noopener">Norra Scores</a></span>
+            <span id="embed-powered">Powered by <a href="https://scores.mynorra.xyz" target="_blank" rel="noopener">Scores by Norra AI</a></span>
         </footer>
     </div>
 
@@ -363,54 +429,210 @@
     (function () {
         const params = new URLSearchParams(window.location.search);
         const apiKey = (params.get('api_key') || '').trim();
+        const hasRealKey = Boolean(apiKey && apiKey !== 'YOUR_API_KEY');
+        const requestedOffering = (params.get('offering') || params.get('mode') || 'tier').toLowerCase() === 'full' ? 'full' : 'tier';
         const theme = (params.get('theme') || 'dark').toLowerCase() === 'light' ? 'light' : 'dark';
-        const accent = (params.get('accent') || '').trim();
-        const customBrand = (params.get('brand') || '').trim();
-        const compact = params.get('compact') === 'true' || params.get('compact') === '1';
-        const hideHeader = params.get('hideHeader') === 'true' || params.get('hideHeader') === '1';
-        const hideBranding = params.get('hideBranding') === 'true' || params.get('hideBranding') === '1';
+        const reqAccent = (params.get('accent') || '').trim();
+        const reqBrand = (params.get('brand') || '').trim();
+        const reqCompact = params.get('compact') === 'true' || params.get('compact') === '1';
+        const reqHideHeader = params.get('hideHeader') === 'true' || params.get('hideHeader') === '1';
+        const reqHideBranding = params.get('hideBranding') === 'true' || params.get('hideBranding') === '1';
         const refreshSec = Math.max(10, Math.min(120, Number(params.get('refresh')) || 20));
 
         document.documentElement.setAttribute('data-theme', theme);
-        if (/^#[0-9a-fA-F]{3,8}$/.test(accent)) {
-            document.documentElement.style.setProperty('--accent', accent);
-        }
-        if (compact) document.body.classList.add('compact');
-        if (hideHeader) {
-            const hdr = document.getElementById('embed-header');
-            if (hdr) hdr.style.display = 'none';
-        }
-        if (customBrand) {
-            const titleEl = document.getElementById('embed-brand-title');
-            if (titleEl) titleEl.textContent = customBrand;
-        }
-        if (hideBranding) {
-            const pEl = document.getElementById('embed-powered');
-            if (pEl) pEl.style.display = 'none';
-        }
+        if (reqCompact) document.body.classList.add('compact');
+
+        // Default to strict Free capabilities until server /api/v1/embed/config confirms tier
+        let serverCaps = {
+            plan: 'free',
+            offering: requestedOffering,
+            showAds: true,
+            allowWhitelabel: false,
+            allowHideBranding: false,
+            allowCustomBrand: false,
+            allowCustomAccent: false,
+            allowHideHeader: false,
+            allowAllLeagues: requestedOffering === 'full',
+            allowedLeagues: requestedOffering === 'full' ? null : ['eng.1', 'esp.1', 'nga.1'],
+            telemetryScope: requestedOffering === 'full' ? 'full' : 'summary',
+            attributionRequired: true,
+            branding: { siteTitle: 'Scores by Norra AI', siteUrl: 'https://scores.mynorra.xyz' },
+            ads: { header: { enabled: false }, infeed: { enabled: false }, footer: { enabled: false }, bookiePromos: [] },
+            partnerAttributions: []
+        };
 
         const state = {
             status: ['all', 'live', 'scheduled', 'finished'].includes((params.get('status') || '').toLowerCase())
                 ? params.get('status').toLowerCase() : 'all',
             date: ['yesterday', 'today', 'tomorrow'].includes((params.get('date') || '').toLowerCase())
                 ? params.get('date').toLowerCase() : 'today',
-            league: (params.get('league') || 'all').trim() || 'all',
+            league: (params.get('league') || (requestedOffering === 'full' ? 'all' : 'eng.1')).trim() || 'eng.1',
             query: '',
             matches: [],
             expandedId: null
         };
 
-        const leagueSel = document.getElementById('embed-league-select');
-        if (leagueSel) {
-            if (!Array.from(leagueSel.options).some(o => o.value === state.league)) {
-                const opt = document.createElement('option');
-                opt.value = state.league;
-                opt.textContent = state.league;
-                leagueSel.appendChild(opt);
+        function esc(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        function safeHref(url) {
+            const u = String(url || '').trim();
+            return /^https?:\/\//i.test(u) ? u : 'https://scores.mynorra.xyz';
+        }
+
+        function buildAdMarkup(slot, promo, fallbackHouse = false, isInfeed = false) {
+            const cls = isInfeed ? 'embed-ad-slot infeed' : 'embed-ad-slot';
+            if (slot && slot.enabled) {
+                if (slot.imageUrl && /^https?:\/\//i.test(slot.imageUrl)) {
+                    return `<div class="${cls}" style="justify-content:center;">
+                        <a href="${esc(safeHref(slot.targetUrl))}" target="_blank" rel="noopener sponsored" style="display:block;width:100%;text-align:center;">
+                            <img class="embed-ad-img" src="${esc(slot.imageUrl)}" alt="${esc(slot.label || 'Sponsored')}" loading="lazy">
+                        </a>
+                    </div>`;
+                }
+                if (slot.customHtml && !/<script/i.test(slot.customHtml)) {
+                    return `<div class="${cls}">${slot.customHtml}</div>`;
+                }
             }
-            leagueSel.value = state.league;
-            leagueSel.addEventListener('change', () => {
-                state.league = leagueSel.value;
+            if (promo && promo.headline) {
+                return `<div class="${cls}">
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 180px;">
+                        <span class="embed-ad-badge">${esc(promo.bookmaker || 'Sponsor')}</span>
+                        <span style="font-size:12px;font-weight:600;color:var(--text);">${esc(promo.headline)}${promo.promoCode ? ` · Code: <strong>${esc(promo.promoCode)}</strong>` : ''}</span>
+                    </div>
+                    <a class="embed-ad-cta" href="${esc(safeHref(promo.linkUrl))}" target="_blank" rel="noopener sponsored">${esc(promo.ctaText || 'Claim Offer')} →</a>
+                </div>`;
+            }
+            if (fallbackHouse) {
+                return `<div class="${cls}">
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 180px;">
+                        <span class="embed-ad-badge">Norra Scores</span>
+                        <span style="font-size:12px;color:var(--text);">Live football scores, AI predictions &amp; ad-free commercial APIs</span>
+                    </div>
+                    <a class="embed-ad-cta" href="https://scores.mynorra.xyz/pricing" target="_blank" rel="noopener">Remove Ads →</a>
+                </div>`;
+            }
+            return '';
+        }
+
+        function applyServerCapabilities() {
+            // 1. Accent color (Starter+ & Enterprise in tier mode)
+            if (serverCaps.allowCustomAccent && /^#[0-9a-fA-F]{3,8}$/.test(reqAccent)) {
+                document.documentElement.style.setProperty('--accent', reqAccent);
+            } else {
+                document.documentElement.style.setProperty('--accent', '#3b82f6');
+            }
+
+            // 2. Header visibility & Brand title (White-label Enterprise only)
+            const hdr = document.getElementById('embed-header');
+            const titleEl = document.getElementById('embed-brand-title');
+            const brandLink = document.getElementById('embed-brand-link');
+            const modeTag = document.getElementById('embed-mode-tag');
+
+            if (hdr) hdr.style.display = (serverCaps.allowHideHeader && reqHideHeader) ? 'none' : 'flex';
+            if (titleEl) {
+                titleEl.textContent = (serverCaps.allowCustomBrand && reqBrand)
+                    ? reqBrand
+                    : (serverCaps.branding?.siteTitle || 'Scores by Norra AI');
+            }
+            if (brandLink && serverCaps.allowCustomBrand && reqBrand) {
+                brandLink.removeAttribute('href');
+            }
+            if (modeTag) {
+                if (serverCaps.offering === 'full') {
+                    modeTag.textContent = 'Full App';
+                    modeTag.style.display = 'inline-block';
+                } else if (!serverCaps.allowAllLeagues) {
+                    modeTag.textContent = 'Free Tier';
+                    modeTag.style.display = 'inline-block';
+                } else {
+                    modeTag.style.display = 'none';
+                }
+            }
+
+            // 3. Footer Attribution (Mandatory on Free, Starter, Pro, and Full Offering; hidable ONLY on Enterprise)
+            const poweredEl = document.getElementById('embed-powered');
+            if (poweredEl) {
+                const canHide = serverCaps.allowHideBranding && reqHideBranding;
+                poweredEl.style.display = canHide ? 'none' : 'inline';
+                if (!canHide) {
+                    const partners = (serverCaps.partnerAttributions || [])
+                        .slice(0, 2)
+                        .map(p => p.label ? ` · <a href="${esc(safeHref(p.linkUrl))}" target="_blank" rel="noopener">${esc(p.label)}</a>` : '')
+                        .join('');
+                    poweredEl.innerHTML = `Powered by <a href="https://scores.mynorra.xyz" target="_blank" rel="noopener">Scores by Norra AI</a>${partners}`;
+                }
+            }
+
+            // 4. League Selector Enforcement (Free tier restricted to eng.1, esp.1, nga.1 in tier mode)
+            const leagueSel = document.getElementById('embed-league-select');
+            if (leagueSel) {
+                const freeAllowed = serverCaps.allowedLeagues || ['eng.1', 'esp.1', 'nga.1'];
+                Array.from(leagueSel.options).forEach(opt => {
+                    if (!serverCaps.allowAllLeagues) {
+                        const ok = freeAllowed.includes(opt.value);
+                        opt.hidden = !ok;
+                        opt.disabled = !ok;
+                    } else {
+                        opt.hidden = false;
+                        opt.disabled = false;
+                    }
+                });
+                if (!serverCaps.allowAllLeagues && !freeAllowed.includes(state.league)) {
+                    state.league = freeAllowed[0] || 'eng.1';
+                }
+                if (serverCaps.allowAllLeagues && !Array.from(leagueSel.options).some(o => o.value === state.league)) {
+                    const opt = document.createElement('option');
+                    opt.value = state.league;
+                    opt.textContent = state.league;
+                    leagueSel.appendChild(opt);
+                }
+                leagueSel.value = state.league;
+            }
+
+            // 5. Platform Ad Slots (Mandatory on Free & Free Full Offering; suppressed on Paid Starter/Pro/Enterprise)
+            const topAdEl = document.getElementById('embed-ad-top');
+            const footerAdEl = document.getElementById('embed-ad-footer');
+            if (serverCaps.showAds) {
+                const promos = serverCaps.ads?.bookiePromos || [];
+                const topHtml = buildAdMarkup(serverCaps.ads?.header, promos[0], true, false);
+                if (topAdEl && topHtml) {
+                    topAdEl.innerHTML = topHtml;
+                    topAdEl.style.display = 'block';
+                }
+                const footHtml = buildAdMarkup(serverCaps.ads?.footer, promos[2], false, false);
+                if (footerAdEl && footHtml) {
+                    footerAdEl.innerHTML = footHtml;
+                    footerAdEl.style.display = 'block';
+                }
+            } else {
+                if (topAdEl) { topAdEl.innerHTML = ''; topAdEl.style.display = 'none'; }
+                if (footerAdEl) { footerAdEl.innerHTML = ''; footerAdEl.style.display = 'none'; }
+            }
+        }
+
+        function buildApiHeaders() {
+            const h = { 'Accept': 'application/json' };
+            if (serverCaps.offering === 'full') {
+                // Full app offering: uses web-client mode while strictly enforcing Norra attribution + ads
+                h['x-web-client'] = '1';
+                if (hasRealKey) h['x-api-key'] = apiKey;
+                return h;
+            }
+            if (hasRealKey) {
+                h['x-api-key'] = apiKey;
+            } else {
+                // Unkeyed tier embed: strictly Free 3-league scope enforced via query + web header
+                h['x-web-client'] = '1';
+            }
+            return h;
+        }
+
+        const leagueSelEl = document.getElementById('embed-league-select');
+        if (leagueSelEl) {
+            leagueSelEl.addEventListener('change', () => {
+                state.league = leagueSelEl.value;
                 fetchMatches();
             });
         }
@@ -441,20 +663,6 @@
             });
         }
 
-        function esc(s) {
-            return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-        }
-
-        function buildHeaders() {
-            const h = { 'Accept': 'application/json' };
-            if (apiKey && apiKey !== 'YOUR_API_KEY') {
-                h['x-api-key'] = apiKey;
-            } else {
-                h['x-web-client'] = '1';
-            }
-            return h;
-        }
-
         function formatKickoff(iso) {
             if (!iso) return '—';
             const d = new Date(iso);
@@ -462,7 +670,7 @@
             return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
         }
 
-        function flagCodeFor(slug, country) {
+        function flagCodeFor(slug) {
             const p = String(slug || '').toLowerCase().split('.')[0];
             const map = {
                 eng: 'gb-eng', sco: 'gb-sct', esp: 'es', ita: 'it', ger: 'de', fra: 'fr',
@@ -487,28 +695,51 @@
             } catch (_) {}
         }
 
+        async function loadServerConfig() {
+            try {
+                const cfgUrl = `/api/v1/embed/config?offering=${encodeURIComponent(requestedOffering)}${hasRealKey ? `&api_key=${encodeURIComponent(apiKey)}` : ''}`;
+                const headers = hasRealKey ? { 'x-api-key': apiKey } : {};
+                const res = await fetch(cfgUrl, { headers });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && typeof data.showAds === 'boolean') {
+                        serverCaps = data;
+                    }
+                }
+            } catch (_) {}
+            applyServerCapabilities();
+        }
+
         async function fetchMatches() {
             const board = document.getElementById('embed-board');
             try {
+                const freeAllowed = serverCaps.allowedLeagues || ['eng.1', 'esp.1', 'nga.1'];
+                const effectiveLeague = (!serverCaps.allowAllLeagues && !freeAllowed.includes(state.league))
+                    ? freeAllowed[0]
+                    : state.league;
+
                 let url = '';
                 if (state.status === 'live') {
-                    url = `/api/v1/football/live${state.league !== 'all' ? `?league=${encodeURIComponent(state.league)}` : ''}`;
+                    url = `/api/v1/football/live${effectiveLeague !== 'all' ? `?league=${encodeURIComponent(effectiveLeague)}` : ''}`;
                 } else {
                     const q = new URLSearchParams({ date: state.date, limit: '160' });
-                    if (state.league !== 'all') q.set('league', state.league);
+                    if (effectiveLeague !== 'all') q.set('league', effectiveLeague);
                     if (state.status !== 'all') q.set('status', state.status);
                     url = `/api/v1/football/fixtures?${q.toString()}`;
                 }
 
-                const res = await fetch(url, { headers: buildHeaders() });
+                const res = await fetch(url, { headers: buildApiHeaders() });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
-                    board.innerHTML = `<div class="embed-state"><strong style="display:block;margin-bottom:6px;color:var(--text);">Unable to load feed (HTTP ${res.status})</strong><span>${esc(data.error || 'Check your API key or plan league permissions.')}</span></div>`;
+                    board.innerHTML = `<div class="embed-state"><strong style="display:block;margin-bottom:6px;color:var(--text);">Feed Restricted (HTTP ${res.status})</strong><span>${esc(data.error || 'Upgrade your plan or switch to Full Norra Scores Offering to view all leagues.')}</span></div>`;
                     notifyResize();
                     return;
                 }
 
-                const list = Array.isArray(data.matches) ? data.matches : (Array.isArray(data.fixtures) ? data.fixtures : []);
+                let list = Array.isArray(data.matches) ? data.matches : (Array.isArray(data.fixtures) ? data.fixtures : []);
+                if (!serverCaps.allowAllLeagues) {
+                    list = list.filter(m => freeAllowed.includes(String(m.league?.slug || m.league_slug || '').toLowerCase()));
+                }
                 state.matches = list;
 
                 const liveCount = list.filter(m => m.status?.state === 'in' || m.status?.isLive).length;
@@ -561,8 +792,11 @@
             }
 
             let html = '';
+            let groupIdx = 0;
+            const promos = serverCaps.ads?.bookiePromos || [];
+
             for (const grp of groups.values()) {
-                const code = flagCodeFor(grp.slug, grp.country);
+                const code = flagCodeFor(grp.slug);
                 const flagHtml = code && code !== 'un'
                     ? `<img class="league-flag" src="https://flagcdn.com/w40/${code}.png" alt="${esc(grp.country)}" loading="lazy" onerror="this.style.display='none'">`
                     : `<span style="font-size:13px;">⚽</span>`;
@@ -614,10 +848,17 @@
                         </div>
                     </div>`;
                     if (state.expandedId && state.expandedId === id) {
-                        html += `<div class="match-detail-panel" id="detail-${esc(id)}">Loading match telemetry...</div>`;
+                        html += `<div class="match-detail-panel" id="detail-${esc(id)}">Loading match details...</div>`;
                     }
                 }
                 html += `</section>`;
+
+                groupIdx++;
+                // Inject in-feed ad after 2nd competition card on ad-supported embeds
+                if (serverCaps.showAds && groupIdx === 2) {
+                    const infeedHtml = buildAdMarkup(serverCaps.ads?.infeed, promos[1], false, true);
+                    if (infeedHtml) html += infeedHtml;
+                }
             }
 
             board.innerHTML = html;
@@ -635,11 +876,21 @@
             notifyResize();
         }
 
-        async function loadInlineMatchDetail(matchId, leagueSlug) {
+        async function loadInlineMatchDetail(matchId) {
             const panel = document.getElementById(`detail-${matchId}`);
             if (!panel) return;
+
+            if (serverCaps.telemetryScope === 'summary') {
+                panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;color:var(--muted);">
+                    <span>Match timeline &amp; live boxscore stats unlock on <strong>Starter+</strong> or <strong>Full Norra Scores Offering</strong>.</span>
+                    <a href="https://scores.mynorra.xyz/pricing" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700;text-decoration:none;">View Plans →</a>
+                </div>`;
+                notifyResize();
+                return;
+            }
+
             try {
-                const res = await fetch(`/api/v1/football/matches/${encodeURIComponent(matchId)}`, { headers: buildHeaders() });
+                const res = await fetch(`/api/v1/football/matches/${encodeURIComponent(matchId)}`, { headers: buildApiHeaders() });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
                     panel.innerHTML = `<span style="color:var(--muted);">${esc(data.error || 'Match detail unavailable on current tier.')}</span>`;
@@ -692,10 +943,12 @@
             new ResizeObserver(() => notifyResize()).observe(document.body);
         }
 
-        fetchMatches();
-        setInterval(() => {
-            if (!document.hidden) fetchMatches();
-        }, refreshSec * 1000);
+        loadServerConfig().then(() => {
+            fetchMatches();
+            setInterval(() => {
+                if (!document.hidden) fetchMatches();
+            }, refreshSec * 1000);
+        });
     })();
     </script>
 </body>

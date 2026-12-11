@@ -26,6 +26,8 @@
         var params = new URLSearchParams();
         var map = {
             apiKey: 'api_key',
+            offering: 'offering',
+            mode: 'offering',
             theme: 'theme',
             league: 'league',
             status: 'status',

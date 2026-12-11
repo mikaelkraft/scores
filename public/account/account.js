@@ -874,7 +874,7 @@ async function checkoutPayPal(planId) {
     }
 }
 
-let embedSnippetMeta = { apiKey: 'YOUR_API_KEY', isEnterprise: false, plan: 'free', defaultLeague: 'eng.1' };
+let embedSnippetMeta = { apiKey: 'YOUR_API_KEY', isEnterprise: false, plan: 'free', defaultLeague: 'eng.1', capabilities: null };
 
 async function loadWhitelabelSnippets() {
     try {
@@ -887,21 +887,12 @@ async function loadWhitelabelSnippets() {
                 apiKey: data.apiKey || 'YOUR_API_KEY',
                 isEnterprise: Boolean(data.isEnterprise),
                 plan: data.plan || getActiveAccountPlan(),
-                defaultLeague: data.defaultLeague || (getActiveAccountPlan() === 'free' ? 'eng.1' : 'all')
+                defaultLeague: data.defaultLeague || (getActiveAccountPlan() === 'free' ? 'eng.1' : 'all'),
+                capabilities: data.capabilities || null
             };
             const leagueEl = document.getElementById('embed-opt-league');
             if (leagueEl && !leagueEl.dataset.userTouched) {
                 leagueEl.value = embedSnippetMeta.defaultLeague;
-            }
-            const hideBrandEl = document.getElementById('embed-opt-hide-branding');
-            const customBrandEl = document.getElementById('embed-opt-brand');
-            if (hideBrandEl) {
-                hideBrandEl.disabled = !embedSnippetMeta.isEnterprise;
-                if (!embedSnippetMeta.isEnterprise) hideBrandEl.checked = false;
-            }
-            if (customBrandEl) {
-                customBrandEl.disabled = !embedSnippetMeta.isEnterprise;
-                if (!embedSnippetMeta.isEnterprise) customBrandEl.value = '';
             }
         }
     } catch (err) {
@@ -911,22 +902,75 @@ async function loadWhitelabelSnippets() {
 }
 
 function updateEmbedConfigurator() {
-    const theme = document.getElementById('embed-opt-theme')?.value || 'dark';
+    const plan = String(embedSnippetMeta.plan || getActiveAccountPlan() || 'free').toLowerCase();
+    const isEnterprise = Boolean(embedSnippetMeta.isEnterprise || plan === 'whitelabel' || plan === 'enterprise' || plan === 'admin');
+    const isPaid = isEnterprise || plan === 'starter' || plan === 'pro';
+    const offering = document.getElementById('embed-opt-offering')?.value === 'full' ? 'full' : 'tier';
+
+    const allowAllLeagues = offering === 'full' || isPaid;
+    const allowCustomAccent = offering === 'tier' && isPaid;
+    const allowWhitelabel = offering === 'tier' && isEnterprise;
+    const showAds = !isPaid;
+
+    // Enforce control lock states matching server /api/v1/embed/config rules
     const leagueEl = document.getElementById('embed-opt-league');
-    if (leagueEl) leagueEl.dataset.userTouched = '1';
-    const league = leagueEl?.value || embedSnippetMeta.defaultLeague || 'eng.1';
+    if (leagueEl) {
+        const freeLeagues = ['eng.1', 'esp.1', 'nga.1'];
+        Array.from(leagueEl.options).forEach(opt => {
+            const allowed = allowAllLeagues || freeLeagues.includes(opt.value);
+            opt.disabled = !allowed;
+        });
+        if (!allowAllLeagues && !freeLeagues.includes(leagueEl.value)) {
+            leagueEl.value = 'eng.1';
+        }
+        leagueEl.dataset.userTouched = '1';
+    }
+    const accentEl = document.getElementById('embed-opt-accent');
+    if (accentEl) {
+        accentEl.disabled = !allowCustomAccent;
+        if (!allowCustomAccent) accentEl.value = '#3b82f6';
+    }
+    const hideBrandEl = document.getElementById('embed-opt-hide-branding');
+    if (hideBrandEl) {
+        hideBrandEl.disabled = !allowWhitelabel;
+        if (!allowWhitelabel) hideBrandEl.checked = false;
+    }
+    const customBrandEl = document.getElementById('embed-opt-brand');
+    if (customBrandEl) {
+        customBrandEl.disabled = !allowWhitelabel;
+        if (!allowWhitelabel) customBrandEl.value = '';
+    }
+
+    const policyBanner = document.getElementById('embed-policy-banner');
+    if (policyBanner) {
+        if (offering === 'full') {
+            policyBanner.innerHTML = showAds
+                ? '<strong>Full Norra Scores Offering (Ad-Supported):</strong> All 100+ leagues &amp; full telemetry · Displays Norra Scores ads &amp; keeps all Norra attribution.'
+                : '<strong>Full Norra Scores Offering (Paid Ad-Free):</strong> All 100+ leagues &amp; full telemetry · Zero ads · Keeps full Norra Scores branding &amp; attribution.';
+        } else if (isEnterprise) {
+            policyBanner.innerHTML = '<strong>Enterprise White-Label Embed:</strong> Ad-free · All 100+ leagues · Full telemetry · Custom accent, custom brand title, and optional unbranded mode unlocked.';
+        } else if (isPaid) {
+            const scopeLbl = plan === 'pro' ? 'Full telemetry &amp; AI hints' : 'Live play-by-play &amp; stats';
+            policyBanner.innerHTML = `<strong>${plan.toUpperCase()} Tier Custom Embed:</strong> Ad-free · All 100+ leagues · ${scopeLbl} · Custom theme &amp; accent unlocked · Keeps "Powered by Norra Scores" attribution.`;
+        } else {
+            policyBanner.innerHTML = '<strong>Free Tier Embed:</strong> Displays Norra Scores ads · 3 Free Leagues (EPL, La Liga, NPFL) · Scores &amp; Summary · No white-labelling. Switch to <em>Full Norra Scores Offering</em> for all leagues with full attribution, or upgrade for ad-free custom embeds.';
+        }
+    }
+
+    const theme = document.getElementById('embed-opt-theme')?.value || 'dark';
+    const league = leagueEl?.value || (allowAllLeagues ? 'all' : 'eng.1');
     const status = document.getElementById('embed-opt-status')?.value || 'all';
     const height = document.getElementById('embed-opt-height')?.value || '680';
-    const accent = document.getElementById('embed-opt-accent')?.value || '#3b82f6';
+    const accent = allowCustomAccent ? (accentEl?.value || '#3b82f6') : '#3b82f6';
     const compact = Boolean(document.getElementById('embed-opt-compact')?.checked);
-    const hideBranding = Boolean(embedSnippetMeta.isEnterprise && document.getElementById('embed-opt-hide-branding')?.checked);
-    const brand = embedSnippetMeta.isEnterprise ? (document.getElementById('embed-opt-brand')?.value || '').trim() : '';
+    const hideBranding = Boolean(allowWhitelabel && hideBrandEl?.checked);
+    const brand = allowWhitelabel ? (customBrandEl?.value || '').trim() : '';
 
     const origin = window.location.origin.startsWith('http') ? window.location.origin : 'https://scores.mynorra.xyz';
     const apiKey = embedSnippetMeta.apiKey || 'YOUR_API_KEY';
 
-    const snippetParams = new URLSearchParams({ api_key: apiKey, theme, league, status });
-    if (accent && accent.toLowerCase() !== '#3b82f6') snippetParams.set('accent', accent);
+    const snippetParams = new URLSearchParams({ api_key: apiKey, offering, theme, league, status });
+    if (allowCustomAccent && accent && accent.toLowerCase() !== '#3b82f6') snippetParams.set('accent', accent);
     if (compact) snippetParams.set('compact', 'true');
     if (brand) snippetParams.set('brand', brand);
     if (hideBranding) snippetParams.set('hideBranding', 'true');
@@ -934,16 +978,17 @@ function updateEmbedConfigurator() {
     const snippetUrl = `${origin}/embed/scores?${snippetParams.toString()}`;
     const bgHex = theme === 'light' ? '#f8fafc' : '#0b1120';
     const borderCss = theme === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(148,163,184,0.2)';
-    const iframeCode = `<iframe src="${snippetUrl}" width="100%" height="${height}" frameborder="0" loading="lazy" style="border: 1px solid ${borderCss}; border-radius: 12px; overflow: hidden; background: ${bgHex};" title="${brand || 'Norra Scores Live Football'}"></iframe>`;
+    const iframeCode = `<iframe src="${snippetUrl}" width="100%" height="${height}" frameborder="0" loading="lazy" style="border: 1px solid ${borderCss}; border-radius: 12px; overflow: hidden; background: ${bgHex};" title="${brand || 'Scores by Norra AI'}"></iframe>`;
 
     const attrs = [
         `     data-api-key="${apiKey}"`,
+        `     data-offering="${offering}"`,
         `     data-theme="${theme}"`,
         `     data-league="${league}"`,
         `     data-status="${status}"`,
         `     data-height="${height}"`
     ];
-    if (accent && accent.toLowerCase() !== '#3b82f6') attrs.push(`     data-accent="${accent}"`);
+    if (allowCustomAccent && accent && accent.toLowerCase() !== '#3b82f6') attrs.push(`     data-accent="${accent}"`);
     if (compact) attrs.push(`     data-compact="true"`);
     if (brand) attrs.push(`     data-brand="${brand.replace(/"/g, '&quot;')}"`);
     if (hideBranding) attrs.push(`     data-hide-branding="true"`);
@@ -955,9 +1000,10 @@ function updateEmbedConfigurator() {
     if (iframeCodeEl) iframeCodeEl.textContent = iframeCode;
     if (jsCodeEl) jsCodeEl.textContent = jsCode;
 
-    // Live interactive preview uses same-origin web-client mode (no API key needed in preview URL)
-    const previewParams = new URLSearchParams({ theme, league, status });
-    if (accent && accent.toLowerCase() !== '#3b82f6') previewParams.set('accent', accent);
+    // Live interactive preview uses the exact same tier/offering params (including real api_key if active)
+    const previewParams = new URLSearchParams({ offering, theme, league, status });
+    if (apiKey && apiKey !== 'YOUR_API_KEY') previewParams.set('api_key', apiKey);
+    if (allowCustomAccent && accent && accent.toLowerCase() !== '#3b82f6') previewParams.set('accent', accent);
     if (compact) previewParams.set('compact', 'true');
     if (brand) previewParams.set('brand', brand);
     if (hideBranding) previewParams.set('hideBranding', 'true');

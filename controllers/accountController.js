@@ -1030,31 +1030,37 @@ router.get('/api/account/whitelabel-snippet', requireUser, async (req, res) => {
             rateLimitPerMinute: { $gt: 0 }
         }).lean();
 
-        const plan = String(apiKey?.plan || req.user?.plan || 'free').toLowerCase();
-        const isEnterprise = plan === 'whitelabel' || plan === 'enterprise' || req.user?.role === 'admin';
+        const { resolveEmbedCapabilities } = require('./adController');
+        const effectivePlan = String(apiKey?.plan || req.user?.plan || 'free').toLowerCase();
+        const offering = String(req.query.offering || req.query.mode || 'tier').toLowerCase() === 'full' ? 'full' : 'tier';
+        const caps = resolveEmbedCapabilities({ plan: effectivePlan }, offering);
+        const isEnterprise = caps.allowWhitelabel || req.user?.role === 'admin';
         const keyVal = apiKey?.key || 'YOUR_API_KEY';
         const siteUrl = (config.PUBLIC_SITE_URL || 'https://scores.mynorra.xyz').replace(/\/+$/, '');
-        const defaultLeague = plan === 'free' ? 'eng.1' : 'all';
+        const defaultLeague = caps.allowAllLeagues ? 'all' : 'eng.1';
 
         const embedParams = new URLSearchParams({
             api_key: keyVal,
+            offering,
             theme: 'dark',
             league: defaultLeague,
             status: 'all'
         });
-        if (isEnterprise) embedParams.set('hideBranding', 'true');
+        if (caps.allowHideBranding && offering === 'tier') embedParams.set('hideBranding', 'true');
 
         const embedUrl = `${siteUrl}/embed/scores?${embedParams.toString()}`;
         const iframeSnippet = `<iframe src="${embedUrl}" width="100%" height="680" frameborder="0" loading="lazy" style="border: 1px solid rgba(148,163,184,0.2); border-radius: 12px; overflow: hidden; background: #0b1120;" title="Live Football Scores"></iframe>`;
 
-        const jsSnippet = `<!-- Norra Scores Live Football Widget -->\n<div class="norra-scores-widget"\n     data-api-key="${keyVal}"\n     data-theme="dark"\n     data-league="${defaultLeague}"\n     data-status="all"\n     data-height="680"${isEnterprise ? '\n     data-hide-branding="true"' : ''}></div>\n<script src="${siteUrl}/widget.js" async></script>`;
+        const jsSnippet = `<!-- Norra Scores Live Football Widget -->\n<div class="norra-scores-widget"\n     data-api-key="${keyVal}"\n     data-offering="${offering}"\n     data-theme="dark"\n     data-league="${defaultLeague}"\n     data-status="all"\n     data-height="680"${caps.allowHideBranding && offering === 'tier' ? '\n     data-hide-branding="true"' : ''}></div>\n<script src="${siteUrl}/widget.js" async></script>`;
 
         return res.json({
             iframeSnippet,
             jsSnippet,
             embedUrl,
             widgetScriptUrl: `${siteUrl}/widget.js`,
-            plan,
+            plan: caps.plan,
+            offering,
+            capabilities: caps,
             isEnterprise,
             defaultLeague,
             apiKey: keyVal
