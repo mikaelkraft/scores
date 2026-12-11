@@ -3053,11 +3053,25 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 } else if (slug.startsWith('aut.') && m.league) {
                     m.league.country = 'Austria';
                 }
-                // Pre-kickoff guard on scoreboard: a match whose kickoff is > 5m in the future cannot show FT/Live or a score
+                // Pre-kickoff & Postponed guard on scoreboard:
+                // - Postponed/cancelled/abandoned matches NEVER display a scoreline (e.g. 1-0) or FT
+                // - Matches whose kickoff is > 5m in the future cannot show FT/Live or a score
                 const fixKickoffMs = m.date ? new Date(m.date).getTime() : NaN;
                 const fixDetailStr = String(m.status?.detail || m.status?.clock || '');
-                const fixIsPostp = /^(Postp|Canc|Abd)/i.test(fixDetailStr);
-                if (Number.isFinite(fixKickoffMs) && (fixKickoffMs - Date.now() > 5 * 60 * 1000) && !fixIsPostp) {
+                const fixStatusName = String(m.status?.name || '');
+                const fixIsPostp = /^(Postp|Canc|Abd|PST|PPD)/i.test(fixDetailStr) || /POSTPONED|CANCELED|CANCELLED|ABANDONED/i.test(fixStatusName);
+                if (fixIsPostp) {
+                    const postpLbl = /^Canc|CANCEL/i.test(`${fixDetailStr} ${fixStatusName}`) ? 'Canc.' : 'Postp.';
+                    if (m.status) {
+                        m.status.state = 'post';
+                        m.status.completed = true;
+                        m.status.isLive = false;
+                        m.status.clock = postpLbl;
+                        m.status.detail = postpLbl;
+                    }
+                    if (m.home) { m.home.score = null; m.home.winner = false; }
+                    if (m.away) { m.away.score = null; m.away.winner = false; }
+                } else if (Number.isFinite(fixKickoffMs) && (fixKickoffMs - Date.now() > 5 * 60 * 1000)) {
                     if (m.status) {
                         m.status.state = 'pre';
                         m.status.completed = false;
@@ -6506,17 +6520,22 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                 console.warn('LiveScore incidents fetch failed:', e.message);
             }
         }
-        // SportScore supplemental timeline + logos (date- & orientation-validated; never attach incidents/boxscore to unplayed/future matches)
+        // SportScore supplemental timeline + logos (date- & orientation-validated; never attach incidents/boxscore to unplayed/postponed/future matches)
         try {
             const matchKickoffMs = match.date ? new Date(match.date).getTime() : NaN;
+            const isPostpMatchApi = /^(Postp|Canc|Abd|PST|PPD)/i.test(String(match.status?.detail || match.status?.clock || ''))
+                || /POSTPONED|CANCELED|CANCELLED|ABANDONED/i.test(String(match.status?.name || ''));
             const isFutureMatch = Number.isFinite(matchKickoffMs) && (matchKickoffMs - Date.now() > 5 * 60 * 1000);
-            const isPreMatchApi = isFutureMatch || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
+            const isPreMatchApi = isPostpMatchApi || isFutureMatch || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
             const hName = match.home?.display_name || match.home?.name || match.home?.displayName || '';
             const aName = match.away?.display_name || match.away?.name || match.away?.displayName || '';
             if (isPreMatchApi) {
                 timelinePlays = [];
             } else if (hName && aName) {
-                const ssMatch = await fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date });
+                const ssMatch = await Promise.race([
+                    fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date }).catch(() => null),
+                    new Promise(r => setTimeout(() => r(null), 2200))
+                ]);
                 if (ssMatch) {
                     if ((!match.home?.logo || /placeholder|unknown/i.test(String(match.home.logo))) && ssMatch.home_logo) {
                         match.home.logo = ssMatch.home_logo;

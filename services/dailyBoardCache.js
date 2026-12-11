@@ -755,8 +755,46 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
 
     const kickoffTs = comp.date ? Date.parse(comp.date) : (boardMatch?.date ? Date.parse(boardMatch.date) : NaN);
     const elapsedMs = Number.isFinite(kickoffTs) ? (nowMs - kickoffTs) : NaN;
-    const isPostponedHint = candidates.some(c => /^(Postp|Canc|Abd)/i.test(String(c.status.detail || c.status.clock || '')));
+    const isPostponedHint = candidates.some(c => /^(Postp|Canc|Abd|PST|PPD)/i.test(String(c.status.detail || c.status.clock || '')) || /STATUS_POSTPONED|STATUS_CANCELED/i.test(String(comp.status?.name || comp.status?.type?.name || '')));
     const isFutureUnplayed = Number.isFinite(kickoffTs) && kickoffTs > (nowMs + 5 * 60 * 1000) && !isPostponedHint;
+
+    // Hard postponed/cancelled guard: postponed matches never played and must NEVER display a scoreline (e.g. 1-0) or FT
+    if (isPostponedHint) {
+        const postpLabel = candidates.some(c => /^Canc/i.test(String(c.status.detail || c.status.clock || ''))) ? 'Canc.' : 'Postp.';
+        homeComp.score = '';
+        awayComp.score = '';
+        homeComp.winner = false;
+        awayComp.winner = false;
+        summary.keyEvents = [];
+        comp.details = [];
+        comp.status = {
+            ...(comp.status || {}),
+            state: 'post',
+            displayClock: postpLabel,
+            clock: postpLabel,
+            detail: postpLabel,
+            completed: true,
+            isLive: false,
+            type: {
+                ...(comp.status?.type || {}),
+                name: postpLabel === 'Canc.' ? 'STATUS_CANCELED' : 'STATUS_POSTPONED',
+                state: 'post',
+                completed: true,
+                shortDetail: postpLabel,
+                detail: postpLabel,
+                description: postpLabel === 'Canc.' ? 'Cancelled' : 'Postponed'
+            }
+        };
+        return {
+            summary,
+            boardNeedsHeal: false,
+            reconciled: {
+                homeScore: null,
+                awayScore: null,
+                status: { state: 'post', completed: true, isLive: false, clock: postpLabel, detail: postpLabel }
+            }
+        };
+    }
 
     // Hard pre-kickoff guard: a match whose kickoff is in the future cannot be Live, Finished, or carry a score/timeline
     if (isFutureUnplayed) {

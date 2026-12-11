@@ -859,8 +859,12 @@
         }
         if (stateName === 'post' || status.completed || type.completed) {
             const label = type.shortDetail || status.detail || 'FT';
-            const isExplicitPostp = /^(Postp|Canc|Abd)/i.test(String(label || ''));
-            if (isKickoffFuture && !isExplicitPostp) {
+            const isExplicitPostp = /^(Postp|Canc|Abd|PST|PPD)/i.test(String(label || '')) || /POSTPONED|CANCELED|CANCELLED/i.test(String(status.name || type.name || ''));
+            if (isExplicitPostp) {
+                const postpLbl = /^Canc|CANCEL/i.test(`${label} ${status.name || ''}`) ? 'Canc.' : 'Postp.';
+                return { state: 'postponed', label: postpLbl, pillClass: 'post' };
+            }
+            if (isKickoffFuture) {
                 const kickoffTime = formatTime(event?.date);
                 return { state: 'scheduled', label: kickoffTime || 'Upcoming', pillClass: 'pre' };
             }
@@ -868,7 +872,7 @@
         }
         const isKickoffPast = kickoffMs && (Date.now() - kickoffMs > 3 * 60 * 60 * 1000);
         if (isKickoffPast && !looksLive) {
-            return { state: 'finished', label: 'Postp.', pillClass: 'post' };
+            return { state: 'postponed', label: 'Postp.', pillClass: 'post' };
         }
         const kickoffTime = formatTime(event?.date);
         return { state: 'scheduled', label: kickoffTime || status.detail || type.shortDetail || 'Upcoming', pillClass: 'pre' };
@@ -4217,7 +4221,8 @@
             away.team.logo = event.away?.logo || event.away?.team?.logo || away.logo || '';
         }
         const status = statusInfo(event);
-        const hasScore = status.state !== 'scheduled';
+        const isPostponed = status.state === 'postponed' || /^(Postp|Canc|Abd|PST|PPD)/i.test(String(status.label || ''));
+        const hasScore = status.state !== 'scheduled' && !isPostponed;
         const homeName = escapeHtml(home.team?.displayName || home.team?.name || 'Home');
         const awayName = escapeHtml(away.team?.displayName || away.team?.name || 'Away');
         const isLive = status.state === 'live';
@@ -4229,8 +4234,10 @@
 
         const timeOrStatus = isLive
             ? `<div class="fs-status-live-col"><span class="live-pulse-dot"></span><span class="fs-status-live">${escapeHtml(status.label)}</span></div>`
+            : isPostponed
+            ? `<div class="fs-status-finished-col"><span class="fs-status-ft" style="color:#f59e0b;">${escapeHtml(status.label || 'Postp.')}</span><span class="fs-status-time-sub">${kickoffTime}</span></div>`
             : status.state === 'finished'
-            ? `<div class="fs-status-finished-col"><span class="fs-status-ft">FT</span><span class="fs-status-time-sub">${kickoffTime}</span></div>`
+            ? `<div class="fs-status-finished-col"><span class="fs-status-ft">${escapeHtml(status.label || 'FT')}</span><span class="fs-status-time-sub">${kickoffTime}</span></div>`
             : `<span class="fs-status-time">${kickoffTime}</span>`;
 
         return `
@@ -4568,7 +4575,39 @@
             return;
         }
 
-        // Show sleek telemetry skeleton immediately instead of empty "No play-by-play" shell, then hydrate fast
+        // Instant 0ms optimistic render from in-memory matchObj so the user sees teams, crests, score & clock immediately
+        if (matchObj && elements['dialog-content']) {
+            try {
+                const { home: mH, away: mA } = competitorsFromEvent(matchObj);
+                const optimisticComp = {
+                    date: matchObj.date,
+                    status: matchObj.status || matchObj.competitions?.[0]?.status || {},
+                    competitors: [
+                        { homeAway: 'home', score: mH.score, winner: mH.winner, team: mH.team || matchObj.home || {} },
+                        { homeAway: 'away', score: mA.score, winner: mA.winner, team: mA.team || matchObj.away || {} }
+                    ],
+                    details: []
+                };
+                const optimisticSummary = {
+                    _isOptimistic: true,
+                    header: {
+                        league: matchObj.league || state.league || { slug: leagueSlug || 'all', name: matchObj.note || 'Competition' },
+                        competitions: [optimisticComp]
+                    },
+                    boxscore: { teams: [] },
+                    keyEvents: [],
+                    rosters: []
+                };
+                renderMatchDetails(optimisticSummary, [], null, false);
+                // Show lightweight inline syncing indicator inside Timeline & Stats while telemetry loads (~1-2s)
+                const tlTab = elements['dialog-content'].querySelector('#drawer-tab-timeline');
+                if (tlTab) tlTab.insertAdjacentHTML('beforeend', '<p class="optimistic-sync-hint" style="color:var(--color-primary); font-size:12px; margin-top:8px;">⏳ Syncing live telemetry &amp; stats…</p>');
+                await loadMatchDetails(eventId, true, leagueSlug, matchObj);
+                return;
+            } catch (_) {}
+        }
+
+        // Fallback skeleton if matchObj wasn't in memory (e.g. deep link)
         await loadMatchDetails(eventId, false, leagueSlug, matchObj);
     }
 
@@ -4626,20 +4665,22 @@
         const base = `/get/soccer/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`;
 
         // Kick off predictions-context in parallel WITHOUT blocking timeline/stats/lineups rendering
-        const predPromise = fetchJson(`/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`).catch(() => null);
-        const [summaryResult, playsResult] = await Promise.allSettled([
-            fetchJson(base),
-            fetchJson(`${base}/plays?important=true&limit=300`)
-        ]);
+        const predPromise = fetchJson(`/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`, { timeoutMs: 8000 }).catch(() => null);
+        // Fetch summary FIRST without blocking on /plays (summary already embeds keyEvents from ESPN/LiveScore/SportScore)
+        let summary = null;
+        let summaryError = null;
+        try {
+            summary = await fetchJson(base, { timeoutMs: 5500 });
+        } catch (err) {
+            summaryError = err;
+        }
 
         if (state.currentEventId !== eventId) return;
-
-        let summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null;
 
         if (!summary) {
             // Fallback to global match API endpoint with ESPN / LiveScore enrichment
             try {
-                const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`);
+                const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`, { timeoutMs: 6000 });
                 if (matchApiRes?.summary || matchApiRes?.match) {
                     summary = matchApiRes.summary || matchApiRes.match;
                 }
@@ -4649,22 +4690,15 @@
         if (state.currentEventId !== eventId) return;
 
         if (!summary) {
-            // Last-chance: try with league slug "all" and raw match API
+            // Last-chance: try with league slug "all"
             try {
-                const alt = await fetchJson(`/get/soccer/all/events/${encodeURIComponent(eventId)}`, { timeoutMs: 12000 });
+                const alt = await fetchJson(`/get/soccer/all/events/${encodeURIComponent(eventId)}`, { timeoutMs: 6000 });
                 if (alt && (alt.header || alt.boxscore || alt.competitions)) summary = alt;
             } catch (_) {}
-            if (!summary) {
-                try {
-                    const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`, { timeoutMs: 12000 });
-                    summary = matchApiRes?.summary || matchApiRes?.match || null;
-                } catch (_) {}
-            }
         }
         if (!summary) {
-            const errMsg = (summaryResult.status === 'rejected' && summaryResult.reason?.message)
-                || 'Match details could not be loaded. Try again in a moment.';
-            if (elements['dialog-content']) {
+            const errMsg = summaryError?.message || 'Match details could not be loaded. Try again in a moment.';
+            if (elements['dialog-content'] && !elements['dialog-content'].querySelector('.drawer-tabs')) {
                 elements['dialog-content'].innerHTML = `<div class="content-state"><span class="empty-icon">!</span><p>${escapeHtml(errMsg)}</p>
                 <button type="button" class="btn-secondary" style="margin-top:12px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">Retry</button></div>`;
             }
@@ -4672,22 +4706,35 @@
             return;
         }
 
-        let plays = playsResult.status === 'fulfilled' ? (playsResult.value?.items || []) : [];
-        if (!plays.length && summary.timeline?.length) {
-            plays = summary.timeline;
-        }
+        let plays = Array.isArray(summary.timeline) && summary.timeline.length ? summary.timeline : [];
+        const hasEmbeddedEvents = Boolean(plays.length || summary.keyEvents?.length || summary.header?.competitions?.[0]?.details?.length);
+        const compStateFast = summary.header?.competitions?.[0]?.status?.type?.state || summary.header?.competitions?.[0]?.status?.state;
+        const playsPromise = (!hasEmbeddedEvents && (compStateFast === 'in' || compStateFast === 'post'))
+            ? fetchJson(`${base}/plays?important=true&limit=300`, { timeoutMs: 3500 }).catch(() => null)
+            : Promise.resolve(null);
 
         reconcileClientSummaryWithBoard(summary, plays, matchContext, eventId);
 
-        // Stage 1: Render Timeline, Stats, Lineups & Match Info immediately (~300ms)
+        // Stage 1: Render Timeline, Stats, Lineups & Match Info immediately
         const existingCachedPred = matchDetailsClientCache.get(String(eventId))?.predictions || null;
         try {
-            renderMatchDetails(summary, plays, existingCachedPred, silent);
+            // Force DOM paint when replacing optimistic shell (never skip due to silent=true)
+            const hasOptimisticHint = Boolean(elements['dialog-content']?.querySelector('.optimistic-sync-hint'));
+            renderMatchDetails(summary, plays, existingCachedPred, silent && !hasOptimisticHint);
         } catch (renderErr) {
             console.error('renderMatchDetails failed', renderErr);
             if (elements['dialog-content']) {
                 elements['dialog-content'].innerHTML = `<div class="content-state"><span class="empty-icon">!</span><p>Could not render match view. ${escapeHtml(renderErr.message || '')}</p></div>`;
             }
+        }
+
+        // Hydrate supplemental /plays if summary had no embedded events
+        const playsVal = await playsPromise;
+        if (state.currentEventId !== eventId) return;
+        if (playsVal?.items?.length) {
+            plays = playsVal.items;
+            reconcileClientSummaryWithBoard(summary, plays, matchContext, eventId);
+            try { renderMatchDetails(summary, plays, existingCachedPred, false); } catch (_) {}
         }
 
         const competition = summary.header?.competitions?.[0] || {};
@@ -4777,8 +4824,38 @@
 
         const kickoffTs = comp.date ? Date.parse(comp.date) : (matchContext?.date ? Date.parse(matchContext.date) : (ctxComp?.date ? Date.parse(ctxComp.date) : NaN));
         const elapsedMs = Number.isFinite(kickoffTs) ? (Date.now() - kickoffTs) : NaN;
-        const isPostpHint = /^(Postp|Canc|Abd)/i.test(sumDetail) || /^(Postp|Canc|Abd)/i.test(ctxDetail);
+        const isPostpHint = /^(Postp|Canc|Abd|PST|PPD)/i.test(sumDetail) || /^(Postp|Canc|Abd|PST|PPD)/i.test(ctxDetail) || /POSTPONED|CANCELED|CANCELLED/i.test(String(sumStatus.name || sumType.name || ''));
         const isFutureUnplayed = Number.isFinite(kickoffTs) && kickoffTs > (Date.now() + 5 * 60 * 1000) && !isPostpHint;
+
+        // Hard postponed/cancelled guard: never show a scoreline (e.g. 1-0) or timeline events on a postponed match
+        if (isPostpHint) {
+            const postpLabel = /^Canc|CANCEL/i.test(`${sumDetail} ${ctxDetail} ${sumStatus.name || ''}`) ? 'Canc.' : 'Postp.';
+            homeComp.score = '';
+            awayComp.score = '';
+            homeComp.winner = false;
+            awayComp.winner = false;
+            summary.keyEvents = [];
+            comp.details = [];
+            comp.status = {
+                ...sumStatus,
+                state: 'post',
+                completed: true,
+                isLive: false,
+                clock: postpLabel,
+                displayClock: postpLabel,
+                detail: postpLabel,
+                type: {
+                    ...sumType,
+                    name: postpLabel === 'Canc.' ? 'STATUS_CANCELED' : 'STATUS_POSTPONED',
+                    state: 'post',
+                    completed: true,
+                    shortDetail: postpLabel,
+                    detail: postpLabel,
+                    description: postpLabel === 'Canc.' ? 'Cancelled' : 'Postponed'
+                }
+            };
+            return;
+        }
 
         // Hard pre-kickoff guard: a match whose kickoff is in the future cannot be Live, Finished, or carry a score/timeline
         if (isFutureUnplayed) {
@@ -5241,8 +5318,9 @@
 
         // Do NOT synthesize fake figures! Keep stats empty if not yet recorded by the provider.
         const isLiveGame = status.state === 'live' || status.state === 'in';
+        const isPostponedGame = status.state === 'postponed' || /^(Postp|Canc|Abd|PST|PPD)/i.test(String(status.label || ''));
         const isFinishedGame = status.state === 'finished';
-        const isPreMatch = status.state === 'scheduled' || (!isLiveGame && !isFinishedGame);
+        const isPreMatch = isPostponedGame || status.state === 'scheduled' || (!isLiveGame && !isFinishedGame);
         if (summary.boxscore) {
             summary.boxscore.isDerivedTelemetry = false;
         }

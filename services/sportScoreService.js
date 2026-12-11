@@ -412,6 +412,8 @@ function isSportScoreOrientationCompatible(ssMatch, homeName, awayName) {
  * Fetch SportScore match detail (incidents, confirmed lineups, stats, logos) by team names or explicit slug.
  * Validates match date (±36h) and home/away orientation so historical or reverse fixtures never poison a live/FT match.
  */
+const matchDetailInFlight = new Map();
+
 async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate } = {}) {
     const dateBucket = matchDate
         ? (() => {
@@ -426,50 +428,54 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate 
         const entry = matchDetailCache.get(cacheKey);
         if (Date.now() - entry.ts < 5 * 60 * 1000) return entry.data;
     }
-
-    const candidates = [];
-    if (slug) candidates.push(slug);
-
-    // 1. Search cached live/recent SportScore matches for exact URL slug first (same orientation + date window)
-    await ensureSportScoreCache();
-    const hKey = normalizeKey(homeName);
-    const aKey = normalizeKey(awayName);
-    for (const m of cache.matches) {
-        if (!isSportScoreMatchDateCompatible(m, matchDate)) continue;
-        const mh = normalizeKey(m.home);
-        const ma = normalizeKey(m.away);
-        const sameForward = (mh === hKey && ma === aKey)
-            || (hKey && mh && (mh.includes(hKey) || hKey.includes(mh)) && aKey && ma && (ma.includes(aKey) || aKey.includes(ma)));
-        if (sameForward && m.url) {
-            const parts = String(m.url).split('/').filter(Boolean);
-            const idx = parts.indexOf('match');
-            if (idx >= 0 && parts[idx + 1]) candidates.unshift(parts[idx + 1]);
-        }
+    if (cacheKey && matchDetailInFlight.has(cacheKey)) {
+        return matchDetailInFlight.get(cacheKey);
     }
 
-    // 2. Generate canonical forward slug combinations (never probe reversed away-vs-home slugs,
-    // which return earlier reverse fixtures and inject phantom goals onto 0-0 matches)
-    if (homeName && awayName) {
-        const verifiedH = verifiedTeamSlugCache.get(hKey)?.slug;
-        const verifiedA = verifiedTeamSlugCache.get(aKey)?.slug;
-        if (verifiedH && verifiedA) {
-            candidates.push(`${verifiedH}-vs-${verifiedA}`);
+    const work = (async () => {
+        const candidates = [];
+        if (slug) candidates.push(slug);
+
+        // 1. Search already-warm SportScore cache (never block match-open waiting on a cold 50-match feed fetch!)
+        if (!cache.matches.length) {
+            ensureSportScoreCache().catch(() => {});
         }
-        const hVars = generateTeamSlugVariants(homeName).slice(0, 4);
-        const aVars = generateTeamSlugVariants(awayName).slice(0, 4);
-        for (const hv of hVars) {
-            for (const av of aVars) {
-                candidates.push(`${hv}-vs-${av}`);
+        const hKey = normalizeKey(homeName);
+        const aKey = normalizeKey(awayName);
+        for (const m of cache.matches) {
+            if (!isSportScoreMatchDateCompatible(m, matchDate)) continue;
+            const mh = normalizeKey(m.home);
+            const ma = normalizeKey(m.away);
+            const sameForward = (mh === hKey && ma === aKey)
+                || (hKey && mh && (mh.includes(hKey) || hKey.includes(mh)) && aKey && ma && (ma.includes(aKey) || aKey.includes(ma)));
+            if (sameForward && m.url) {
+                const parts = String(m.url).split('/').filter(Boolean);
+                const idx = parts.indexOf('match');
+                if (idx >= 0 && parts[idx + 1]) candidates.unshift(parts[idx + 1]);
             }
         }
-    }
 
-    const uniqueCandidates = Array.from(new Set(candidates.filter(Boolean))).slice(0, 10);
-    // Probe in small parallel batches for fast resolution
-    for (let i = 0; i < uniqueCandidates.length; i += 4) {
-        const batch = uniqueCandidates.slice(i, i + 4);
+        // 2. Generate canonical forward slug combinations (never probe reversed away-vs-home slugs,
+        // which return earlier reverse fixtures and inject phantom goals onto 0-0 matches)
+        if (homeName && awayName) {
+            const verifiedH = verifiedTeamSlugCache.get(hKey)?.slug;
+            const verifiedA = verifiedTeamSlugCache.get(aKey)?.slug;
+            if (verifiedH && verifiedA) {
+                candidates.push(`${verifiedH}-vs-${verifiedA}`);
+            }
+            const hVars = generateTeamSlugVariants(homeName).slice(0, 3);
+            const aVars = generateTeamSlugVariants(awayName).slice(0, 3);
+            for (const hv of hVars) {
+                for (const av of aVars) {
+                    candidates.push(`${hv}-vs-${av}`);
+                }
+            }
+        }
+
+        // Single fast parallel probe of top 6 candidates with crisp 2400ms timeout (eliminates 15s multi-batch stalls)
+        const uniqueCandidates = Array.from(new Set(candidates.filter(Boolean))).slice(0, 6);
         const results = await Promise.all(
-            batch.map((s) => fetchJson(`${BASE}/api/widget/match/?sport=football&slug=${encodeURIComponent(s)}`, 5500))
+            uniqueCandidates.map((s) => fetchJson(`${BASE}/api/widget/match/?sport=football&slug=${encodeURIComponent(s)}`, 2400).catch(() => null))
         );
         for (const data of results) {
             if (data?.match) {
@@ -480,9 +486,15 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate 
                 return data.match;
             }
         }
+        if (cacheKey) matchDetailCache.set(cacheKey, { ts: Date.now(), data: null });
+        return null;
+    })();
+
+    if (cacheKey) {
+        matchDetailInFlight.set(cacheKey, work);
+        work.finally(() => matchDetailInFlight.delete(cacheKey));
     }
-    if (cacheKey) matchDetailCache.set(cacheKey, { ts: Date.now(), data: null });
-    return null;
+    return work;
 }
 
 /**

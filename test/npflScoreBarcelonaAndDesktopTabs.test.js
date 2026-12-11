@@ -623,7 +623,7 @@ test('Austrian Bundesliga resolves to Austria (never Germany), Première Ligue W
     // 3. NPFL stage sync must call parseLiveScoreEsd (not undefined parseLiveScoreDate) & hide ESPN default grey shield
     assert.equal(syncSrc.includes('parseLiveScoreDate('), false, 'soccerSyncService must not call undefined parseLiveScoreDate');
     assert.ok(appJs.includes("slug === 'nga.1' && logoUrl && logoUrl.includes('espncdn.com')"), 'NPFL header must bypass ESPN grey placeholder shield for Nigerian flag');
-    assert.ok(appJs.includes('if (isKickoffFuture && !isExplicitPostp)'), 'Scoreboard statusInfo must not render FT on future kickoffs');
+    assert.ok(appJs.includes('if (isKickoffFuture) {'), 'Scoreboard statusInfo must not render FT on future kickoffs');
 
     // 4. Active Production API Key .key-box must wrap cleanly so Revoke & Generate New Key is never cut off
     assert.ok(accountHtml.includes('.key-box-value {'), 'account/index.html must define .key-box-value');
@@ -738,4 +738,46 @@ test('Embed tier policy enforces ads & no whitelabelling on Free, ad-free custom
     assert.ok(embedHtml.includes('id="embed-ad-top"'), 'Embed page must render platform ad slots on ad-supported tiers');
     assert.ok(accountHtml.includes('id="embed-opt-offering"'), 'Dashboard Embed Studio must offer Subscription Tier vs Full Offering mode');
     assert.ok(accountHtml.includes('id="embed-policy-banner"'), 'Dashboard Embed Studio must show active tier embed policy');
+});
+
+test('Postponed matches (e.g. Niger Tornadoes vs Shooting Stars SC) never show 1-0 or FT, and telemetry loads in parallel with in-flight caching & instant modal header', () => {
+    const dailyBoardCache = require('../services/dailyBoardCache');
+    const syncJs = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+    const ssJs = fs.readFileSync(path.join(ROOT, 'services', 'sportScoreService.js'), 'utf8');
+    const soccerCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'soccerController.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+
+    // 1. Postponed match with poisoned 1-0 score & timeline must be stripped to Postp. with empty scores & 0 events
+    const poisonedPostponed = {
+        header: {
+            competitions: [{
+                date: '2026-12-10T15:00:00Z',
+                status: { state: 'post', completed: true, detail: 'Postp.', clock: 'Postp.', name: 'STATUS_POSTPONED', type: { state: 'post', completed: true, shortDetail: 'Postp.' } },
+                competitors: [
+                    { homeAway: 'home', score: '1', winner: true, team: { displayName: 'Niger Tornadoes' } },
+                    { homeAway: 'away', score: '0', winner: false, team: { displayName: 'Shooting Stars SC' } }
+                ],
+                details: [{ scoringPlay: true, Sc: [1, 0], text: 'Penalty goal (1-0)' }]
+            }]
+        },
+        keyEvents: [{ scoringPlay: true, Sc: [1, 0], text: 'Penalty goal (1-0)' }]
+    };
+    dailyBoardCache.reconcileSummaryWithBoardAndEvents(poisonedPostponed, { nowMs: Date.now() });
+    const pComp = poisonedPostponed.header.competitions[0];
+    assert.equal(pComp.status.detail, 'Postp.');
+    assert.equal(pComp.competitors[0].score, '');
+    assert.equal(pComp.competitors[1].score, '');
+    assert.equal(pComp.competitors[0].winner, false);
+    assert.equal(poisonedPostponed.keyEvents.length, 0);
+
+    // Frontend scoreboard must never hardcode FT or show scores for postponed matches
+    assert.ok(appJs.includes("return { state: 'postponed', label: postpLbl, pillClass: 'post' };"), 'statusInfo must classify postponed matches as state: postponed');
+    assert.ok(appJs.includes("const hasScore = status.state !== 'scheduled' && !isPostponed;"), 'renderFlashscoreMatchRow must hide scores on postponed matches');
+
+    // 2. Telemetry acceleration invariants
+    assert.ok(syncJs.includes('const liveScoreDetailsCache = new Map();'), 'fetchLiveScoreMatchDetails must cache LiveScore match details');
+    assert.ok(syncJs.includes('const liveScoreDetailsInFlight = new Map();'), 'fetchLiveScoreMatchDetails must deduplicate in-flight requests');
+    assert.ok(ssJs.includes('const matchDetailInFlight = new Map();'), 'fetchSportScoreMatchDetail must deduplicate in-flight requests');
+    assert.ok(soccerCtrl.includes('const [espnData, lsData, ssMatch] = await Promise.all([espnTask, lsTask, ssTask]);'), 'soccerController must fetch ESPN, LiveScore, and SportScore telemetry in parallel');
+    assert.ok(appJs.includes('_isOptimistic: true'), 'openMatchDetails must render instant 0ms optimistic header from matchObj');
 });

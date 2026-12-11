@@ -831,11 +831,11 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date()) {
         const scoreboardDate = formatDateToScoreboard(parsedDate);
         const rawH = ev.Tr1;
         const rawA = ev.Tr2;
-        const hasScores = rawH !== undefined && rawH !== null && rawH !== '' && rawA !== undefined && rawA !== null && rawA !== '';
-        const homeScore = hasScores ? Number(rawH) : 0;
-        const awayScore = hasScores ? Number(rawA) : 0;
-        const safeH = Number.isFinite(homeScore) ? homeScore : 0;
-        const safeA = Number.isFinite(awayScore) ? awayScore : 0;
+        const hasScores = !isPostponed && state !== 'pre' && rawH !== undefined && rawH !== null && rawH !== '' && rawA !== undefined && rawA !== null && rawA !== '';
+        const homeScore = hasScores ? Number(rawH) : null;
+        const awayScore = hasScores ? Number(rawA) : null;
+        const safeH = (homeScore !== null && Number.isFinite(homeScore)) ? homeScore : null;
+        const safeA = (awayScore !== null && Number.isFinite(awayScore)) ? awayScore : null;
 
         const doc = {
             source: {
@@ -2757,17 +2757,34 @@ function formatLiveScoreLogo(img) {
     return `https://storage.livescore.com/images/team/medium/${clean}`;
 }
 
+const liveScoreDetailsCache = new Map();
+const liveScoreDetailsInFlight = new Map();
+
 async function fetchLiveScoreMatchDetails(eventId) {
     if (!eventId) return null;
     const eid = String(eventId).trim().replace(/^ls[_:]/i, '');
     if (!eid) return null;
 
+    const cached = liveScoreDetailsCache.get(eid);
+    if (cached && Date.now() < cached.expiresAt) {
+        return cached.data;
+    }
+    if (liveScoreDetailsInFlight.has(eid)) {
+        return liveScoreDetailsInFlight.get(eid);
+    }
+
+    const withFastTimeout = (p, ms = 2200) => Promise.race([
+        p.catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(null), ms))
+    ]);
+
+    const task = (async () => {
     try {
         const [statsData, incsData, lineupsData, infoData] = await Promise.all([
-            fetchJson(`https://prod-public-api.livescore.com/v1/api/app/statistics/soccer/${eid}`).catch(() => null),
-            fetchJson(`https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${eid}`).catch(() => null),
-            fetchJson(`https://prod-public-api.livescore.com/v1/api/app/lineups/soccer/${eid}`).catch(() => null),
-            fetchJson(`https://prod-public-api.livescore.com/v1/api/app/info/soccer/${eid}`).catch(() => null)
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/statistics/soccer/${eid}`), 2200),
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${eid}`), 2200),
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/lineups/soccer/${eid}`), 2200),
+            withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/info/soccer/${eid}`), 2200)
         ]);
 
         const result = {};
@@ -3059,10 +3076,23 @@ async function fetchLiveScoreMatchDetails(eventId) {
             };
         }
 
-        return Object.keys(result).length > 0 ? result : null;
+        const finalOut = Object.keys(result).length > 0 ? result : null;
+        if (finalOut) {
+            if (liveScoreDetailsCache.size >= 200) {
+                liveScoreDetailsCache.delete(liveScoreDetailsCache.keys().next().value);
+            }
+            const ttlMs = finalOut.status?.completed ? 120000 : 15000;
+            liveScoreDetailsCache.set(eid, { data: finalOut, expiresAt: Date.now() + ttlMs });
+        }
+        return finalOut;
     } catch {
         return null;
     }
+    })();
+
+    liveScoreDetailsInFlight.set(eid, task);
+    task.finally(() => liveScoreDetailsInFlight.delete(eid));
+    return task;
 }
 
 async function fetchEspnMatchDetails(leagueSlug, eventId) {
@@ -4582,24 +4612,26 @@ async function syncLiveScoreInPlay() {
                 const existingMatch = byEventId.get(eid) || exactSigMatch || safeDateMatch;
 
                 // Never overwrite a legitimately completed match with an in-play or scheduled match,
-                // EXCEPT revive prematurely finalized matches inside the < 102m impossible-FT window or with higher live score (< 155m)
+                // EXCEPT heal postponed/rescheduled matches or revive prematurely finalized matches inside < 102m window
                 if (existingMatch?.status?.completed && (state === 'in' || state === 'pre')) {
                     const exKickoff = existingMatch.date ? new Date(existingMatch.date).getTime() : NaN;
                     const exElapsed = Number.isFinite(exKickoff) ? (now.getTime() - exKickoff) : Infinity;
                     const exIsPostp = /^(Postp|Canc|Abd)/i.test(String(existingMatch.status?.detail || existingMatch.status?.clock || ''));
                     const exGoals = (Number(existingMatch.home?.score) || 0) + (Number(existingMatch.away?.score) || 0);
                     const inGoals = (isNaN(homeScore) ? 0 : homeScore) + (isNaN(awayScore) ? 0 : awayScore);
-                    const canReviveDb = state === 'in' && !exIsPostp && (
+                    const isFutureReschedule = state === 'pre' && matchDate && (matchDate.getTime() - now.getTime() > 5 * 60 * 1000);
+                    const canReviveDb = isFutureReschedule || (state === 'in' && !exIsPostp && (
                         (exElapsed >= 0 && exElapsed < 102 * 60 * 1000) ||
                         (exElapsed >= 0 && exElapsed < 155 * 60 * 1000 && inGoals > exGoals)
-                    );
+                    ));
                     if (!canReviveDb) continue;
                 }
 
-                // Prevent regressing an already-completed match's score downward from a lagging stage feed
-                let resolvedHomeScore = isNaN(homeScore) ? (existingMatch?.home?.score ?? 0) : homeScore;
-                let resolvedAwayScore = isNaN(awayScore) ? (existingMatch?.away?.score ?? 0) : awayScore;
-                if (existingMatch?.status?.completed && isFinished) {
+                // Prevent regressing an already-completed match's score downward from a lagging stage feed,
+                // while ALWAYS clearing bogus scores on postponed/cancelled or unstarted future matches
+                let resolvedHomeScore = (isPostponed || state === 'pre') ? null : (isNaN(homeScore) ? (existingMatch?.home?.score ?? 0) : homeScore);
+                let resolvedAwayScore = (isPostponed || state === 'pre') ? null : (isNaN(awayScore) ? (existingMatch?.away?.score ?? 0) : awayScore);
+                if (existingMatch?.status?.completed && isFinished && !isPostponed) {
                     const exH = Number(existingMatch.home?.score);
                     const exA = Number(existingMatch.away?.score);
                     if (Number.isFinite(exH) && Number.isFinite(exA) && (resolvedHomeScore + resolvedAwayScore) < (exH + exA)) {
