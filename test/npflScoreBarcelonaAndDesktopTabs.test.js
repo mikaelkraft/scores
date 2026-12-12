@@ -985,4 +985,11 @@ test('Initial load prioritizes Fixtures scoreboard over country/league list and 
     // Mirrors match
     assert.equal(appJs, appV9, 'public/app-v9.js must match public/app.js');
     assert.equal(appJs, appAndroid, 'android/assets/app.js must match public/app.js');
+
+    // 3. Hamburger menu toggle must share a single binding flag between app.js and shared-shell.js
+    // so clicking ☰ never fires two toggle listeners that immediately open and close the drawer
+    const sharedShellJs = fs.readFileSync(path.join(ROOT, 'public', 'shared-shell.js'), 'utf8');
+    assert.ok(sharedShellJs.includes('!ham.dataset.hamburgerBound && !ham.dataset.wired && !ham.dataset.shellBound'), 'shared-shell.js must guard against double-binding #mobile-hamburger-btn');
+    assert.ok(appJs.includes('!hamBtn.dataset.hamburgerBound && !hamBtn.dataset.wired && !hamBtn.dataset.shellBound'), 'app.js must guard against double-binding #mobile-hamburger-btn');
+    assert.ok(appJs.includes('bindEvents();\n        initMobileDrawerEvents();'), 'initialize() must wire #mobile-hamburger-btn immediately on load');
 });

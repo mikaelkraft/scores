@@ -2855,7 +2855,8 @@
 
     function initMobileDrawerEvents() {
         const hamBtn = document.getElementById('mobile-hamburger-btn');
-        if (hamBtn && !hamBtn.dataset.wired) {
+        if (hamBtn && !hamBtn.dataset.hamburgerBound && !hamBtn.dataset.wired && !hamBtn.dataset.shellBound) {
+            hamBtn.dataset.hamburgerBound = '1';
             hamBtn.dataset.wired = 'true';
             hamBtn.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -2869,7 +2870,8 @@
         }
 
         const closeBtn = document.getElementById('close-mobile-drawer');
-        if (closeBtn && !closeBtn.dataset.wired) {
+        if (closeBtn && !closeBtn.dataset.drawerCloseBound && !closeBtn.dataset.wired && !closeBtn.dataset.shellBound) {
+            closeBtn.dataset.drawerCloseBound = '1';
             closeBtn.dataset.wired = 'true';
             closeBtn.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -2878,7 +2880,8 @@
         }
 
         const overlay = document.getElementById('mobile-drawer-overlay');
-        if (overlay && !overlay.dataset.wired) {
+        if (overlay && !overlay.dataset.drawerCloseBound && !overlay.dataset.wired && !overlay.dataset.shellBound) {
+            overlay.dataset.drawerCloseBound = '1';
             overlay.dataset.wired = 'true';
             overlay.addEventListener('click', () => {
                 closeMobileDrawer();
@@ -8436,6 +8439,7 @@
         setupBackToTop();
         setupTimezones();
         bindEvents();
+        initMobileDrawerEvents();
         initGoalAlertToggle();
         initLiveEventStream();
         initBookingConverter();

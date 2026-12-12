@@ -421,30 +421,37 @@
         var ham = document.getElementById('mobile-hamburger-btn');
         var closeBtn = document.getElementById('close-mobile-drawer');
         var overlay = document.getElementById('mobile-drawer-overlay');
-        if (ham && !ham.dataset.shellBound) {
+        // Share a single binding flag with app.js so we NEVER attach duplicate toggle listeners
+        // (two toggle listeners on one click immediately open and re-close the drawer!).
+        if (ham && !ham.dataset.hamburgerBound && !ham.dataset.wired && !ham.dataset.shellBound) {
+            ham.dataset.hamburgerBound = '1';
             ham.dataset.shellBound = '1';
             ham.addEventListener('click', function (e) {
                 e.preventDefault();
-                // If homepage app.js already handles it, still OK to toggle our classes
                 var drawer = document.getElementById('mobile-country-drawer') || document.getElementById('shell-mobile-drawer');
                 if (drawer && drawer.classList.contains('active')) closeShellDrawer();
                 else openShellDrawer();
             });
         }
-        if (closeBtn && !closeBtn.dataset.shellBound) {
+        if (closeBtn && !closeBtn.dataset.drawerCloseBound && !closeBtn.dataset.wired && !closeBtn.dataset.shellBound) {
+            closeBtn.dataset.drawerCloseBound = '1';
             closeBtn.dataset.shellBound = '1';
             closeBtn.addEventListener('click', function (e) {
                 e.preventDefault();
                 closeShellDrawer();
             });
         }
-        if (overlay && !overlay.dataset.shellBound) {
+        if (overlay && !overlay.dataset.drawerCloseBound && !overlay.dataset.wired && !overlay.dataset.shellBound) {
+            overlay.dataset.drawerCloseBound = '1';
             overlay.dataset.shellBound = '1';
             overlay.addEventListener('click', closeShellDrawer);
         }
-        document.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') closeShellDrawer();
-        });
+        if (!window.__norraDrawerEscBound) {
+            window.__norraDrawerEscBound = true;
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') closeShellDrawer();
+            });
+        }
     }
 
     function init() {
