@@ -993,3 +993,60 @@ test('Initial load prioritizes Fixtures scoreboard over country/league list and 
     assert.ok(appJs.includes('!hamBtn.dataset.hamburgerBound && !hamBtn.dataset.wired && !hamBtn.dataset.shellBound'), 'app.js must guard against double-binding #mobile-hamburger-btn');
     assert.ok(appJs.includes('bindEvents();\n        initMobileDrawerEvents();'), 'initialize() must wire #mobile-hamburger-btn immediately on load');
 });
+
+test('H2H prevents false never-met-before & city-rival leaks, proxyManager supports CONNECT & relay templates, and admin/user save buttons animate + admin logout is styled', () => {
+    const footballCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const h2hSvc = fs.readFileSync(path.join(ROOT, 'services', 'h2hAggregatorService.js'), 'utf8');
+    const ssSvc = fs.readFileSync(path.join(ROOT, 'services', 'sportScoreService.js'), 'utf8');
+    const syncSvc = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+    const soccerCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'soccerController.js'), 'utf8');
+    const adminHtml = fs.readFileSync(path.join(ROOT, 'public', 'admin', 'index.html'), 'utf8');
+    const adminJs = fs.readFileSync(path.join(ROOT, 'public', 'admin', 'admin.js'), 'utf8');
+    const accountHtml = fs.readFileSync(path.join(ROOT, 'public', 'account', 'index.html'), 'utf8');
+    const accountJs = fs.readFileSync(path.join(ROOT, 'public', 'account', 'account.js'), 'utf8');
+    const proxyManager = require('../services/proxyManager');
+
+    // 1. H2H backend: parallel ESPN headToHeadGames + LiveScore H2H + SportScore/TheSportsDB, cache, and strict team-pair verification
+    assert.ok(footballCtrl.includes('const predictionsContextCache = new Map();'), 'predictions-context must cache H2H & predictions responses');
+    assert.ok(footballCtrl.includes('espnSummary?.headToHeadGames'), 'predictions-context must parse ESPN headToHeadGames');
+    assert.ok(footballCtrl.includes('/v1/api/app/h2h/soccer/'), 'predictions-context must query LiveScore direct H2H endpoint in parallel');
+    assert.ok(footballCtrl.includes('if (!matchesForward && !matchesReverse) continue;'), 'Loose H2H fallback must reject cross-club leaks (e.g. Man United in Man City vs Chelsea)');
+    assert.ok(h2hSvc.includes('EMPTY_CACHE_TTL_MS = 60 * 1000'), 'h2hAggregatorService must not cache empty/null H2H failures for 30 minutes');
+
+    // Frontend H2H must show loading skeleton while predictions fetch is in flight (never premature "never met before")
+    assert.ok(appJs.includes('Loading lifetime Head-to-Head archive'), 'H2H tab must show loading skeleton while predictions-context loads');
+    assert.ok(appJs.includes('Head-to-Head Archive Timed Out'), 'H2H tab must show retry state on timeout instead of never-met-before');
+
+    // 2. ProxyManager real CONNECT & relay template support wired across all providers
+    assert.equal(proxyManager.isRelayTemplate('https://myproxy.app/fetch?url={url}'), true);
+    assert.equal(proxyManager.isRelayTemplate('https://myproxy.app/fetch?url='), true);
+    assert.equal(proxyManager.isRelayTemplate('http://user:pass@1.2.3.4:8080'), false);
+    assert.equal(
+        proxyManager.buildRelayUrl('https://myproxy.app/fetch?url={url}', 'https://sportscore.com/api'),
+        'https://myproxy.app/fetch?url=https%3A%2F%2Fsportscore.com%2Fapi'
+    );
+    assert.ok(syncSvc.includes('proxyManager.fetchJson('), 'soccerSyncService must route fetchJson through proxyManager');
+    assert.ok(ssSvc.includes('proxyManager.fetchJson('), 'sportScoreService must route fetchJson through proxyManager');
+    assert.ok(h2hSvc.includes('proxyManager.fetchJson('), 'h2hAggregatorService must route fetchJson through proxyManager');
+    assert.ok(soccerCtrl.includes('proxyManager.fetchJson('), 'soccerController must route fetchJson through proxyManager');
+
+    // 3. Animated save/update buttons & styled Admin logout button
+    assert.ok(adminHtml.includes('id="btn-admin-logout"') && adminHtml.includes('.btn-logout'), 'Admin console must style logout button with .btn-logout');
+    assert.ok(adminHtml.includes('.btn-spinner') && adminHtml.includes('@keyframes norraBtnSpin'), 'Admin console must define button spinner animation');
+    assert.ok(accountHtml.includes('.btn-spinner') && accountHtml.includes('@keyframes norraBtnSpin'), 'User account dashboard must define button spinner animation');
+    assert.ok(adminJs.includes('function setButtonLoading(') && adminJs.includes('setButtonLoading(triggerBtn, true, loadingLabel)'), 'Admin save buttons must animate via setButtonLoading');
+    assert.ok(accountJs.includes('function setButtonLoading(') && accountJs.includes("setButtonLoading(btn, true, 'Saving Changes…')"), 'User save buttons must animate via setButtonLoading');
+
+    // 4. League headers never show raw slug codes (irl.1, sco.lower, cze.lower, hun.lower, sui.lower) or INTERNATIONAL for domestic leagues
+    const footballMod = require('../controllers/footballApiController');
+    assert.equal(footballMod.humanizeLeagueSlug('irl.1', 'irl.1', 'Ireland'), 'League of Ireland Premier Division');
+    assert.equal(footballMod.humanizeLeagueSlug('nir.1', 'nir.1', 'Northern Ireland'), 'NIFL Premiership');
+    assert.equal(footballMod.humanizeLeagueSlug('sco.lower', 'sco.lower', 'Scotland'), 'Scottish Lower Divisions');
+    assert.equal(footballMod.humanizeLeagueSlug('cze.lower', 'cze.lower', 'Czech Republic'), 'Czech Lower Divisions');
+    assert.equal(footballMod.humanizeLeagueSlug('hun.lower', 'hun.lower', 'Hungary'), 'Hungarian Lower Divisions');
+    assert.equal(footballMod.humanizeLeagueSlug('sui.lower', 'sui.lower', 'Switzerland'), 'Swiss Lower Divisions');
+    assert.equal(footballMod.humanizeLeagueSlug('usa.w.usl', 'usa.w.usl', 'International'), 'USL Super League');
+    assert.ok(footballCtrl.includes('isFrenchWomensPair') && footballCtrl.includes('isNorthernIrelandPair'), 'Backend must reclassify French womens clubs & Northern Ireland clubs cleanly');
+    assert.ok(appJs.includes('function humanizeFrontendLeagueName('), 'Frontend must also humanize any raw league slug codes');
+});

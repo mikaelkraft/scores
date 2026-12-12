@@ -26,43 +26,15 @@ function extractLiveScoreIdFromMatch(match, fallbackEventId = '') {
     return null;
 }
 
+const proxyManager = require('../services/proxyManager');
+
 function fetchJson(url, timeoutMs = 5200) {
-    return new Promise((resolve, reject) => {
-        const req = https.get(url, {
-            headers: {
-                'User-Agent': 'NorraScores/2.1',
-                'Accept-Encoding': 'gzip, deflate'
-            },
-            timeout: timeoutMs
-        }, (res) => {
-            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                return fetchJson(res.headers.location, timeoutMs).then(resolve).catch(reject);
-            }
-            if (res.statusCode !== 200) {
-                return reject(new Error(`Upstream returned ${res.statusCode}`));
-            }
-            const encoding = res.headers['content-encoding'];
-            let stream = res;
-            if (encoding === 'gzip') {
-                stream = res.pipe(zlib.createGunzip());
-            } else if (encoding === 'deflate') {
-                stream = res.pipe(zlib.createInflate());
-            }
-            let data = '';
-            stream.on('data', chunk => { data += chunk; });
-            stream.on('end', () => {
-                try {
-                    resolve(JSON.parse(data));
-                } catch (e) {
-                    reject(e);
-                }
-            });
-        });
-        req.on('error', reject);
-        req.on('timeout', () => {
-            req.destroy();
-            reject(new Error('Request timeout'));
-        });
+    return proxyManager.fetchJson(url, {
+        headers: {
+            'User-Agent': 'NorraScores/2.1',
+            'Accept-Encoding': 'gzip, deflate'
+        },
+        timeoutMs
     });
 }
 

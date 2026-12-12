@@ -23,6 +23,28 @@ function togglePasswordVisibility(inputId, btnEl) {
 }
 window.togglePasswordVisibility = togglePasswordVisibility;
 
+function setButtonLoading(btn, isLoading, loadingText = 'Saving…') {
+    const target = btn || (typeof window !== 'undefined' && window.event ? (window.event.currentTarget || window.event.target?.closest?.('button')) : null);
+    if (!target) return null;
+    if (isLoading) {
+        if (!target.dataset.origHtml) target.dataset.origHtml = target.innerHTML;
+        target.disabled = true;
+        target.classList.add('is-loading');
+        target.setAttribute('aria-busy', 'true');
+        target.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${escapeHtml(loadingText)}</span>`;
+    } else {
+        target.disabled = false;
+        target.classList.remove('is-loading');
+        target.removeAttribute('aria-busy');
+        if (target.dataset.origHtml !== undefined) {
+            target.innerHTML = target.dataset.origHtml;
+            delete target.dataset.origHtml;
+        }
+    }
+    return target;
+}
+window.setButtonLoading = setButtonLoading;
+
 function checkAuth() {
     const authOverlay = document.getElementById('auth-overlay');
     if (!adminToken) {
@@ -503,7 +525,7 @@ function collectFooterLinksFromEditor(containerId) {
     return out;
 }
 
-async function saveBrandingSettings() {
+async function saveBrandingSettings(btnEl) {
     const apkUrl = document.getElementById('setting-apk-url')?.value.trim() || '';
     const payload = {
         siteTitle: document.getElementById('setting-site-title').value.trim(),
@@ -525,10 +547,10 @@ async function saveBrandingSettings() {
             bottomLinks: collectFooterLinksFromEditor('footer-bottom-links-editor')
         }
     };
-    await updateSettingsPayload(payload, 'Branding, footer & partner settings saved!');
+    await updateSettingsPayload(payload, 'Branding, footer & partner settings saved!', btnEl, 'Saving Branding…');
 }
 
-async function saveSocialSettings() {
+async function saveSocialSettings(btnEl) {
     const socialLinks = {
         twitter: document.getElementById('setting-social-twitter')?.value.trim() || '',
         telegram: document.getElementById('setting-social-telegram')?.value.trim() || '',
@@ -539,10 +561,10 @@ async function saveSocialSettings() {
         youtube: document.getElementById('setting-social-youtube')?.value.trim() || '',
         linkedin: document.getElementById('setting-social-linkedin')?.value.trim() || ''
     };
-    await updateSettingsPayload({ socialLinks }, 'Social media links saved successfully!');
+    await updateSettingsPayload({ socialLinks }, 'Social media links saved successfully!', btnEl, 'Saving Links…');
 }
 
-async function saveInfeedSettings() {
+async function saveInfeedSettings(btnEl) {
     const infeedSettings = {
         autoSyncEnabled: document.getElementById('setting-infeed-autosync')?.checked !== false,
         syncIntervalSeconds: Number(document.getElementById('setting-infeed-interval')?.value) || 45,
@@ -561,7 +583,7 @@ async function saveInfeedSettings() {
             customHtml: document.getElementById('setting-infeed-card-html')?.value.trim() || ''
         }
     };
-    await updateSettingsPayload({ infeedSettings }, 'Live infeed settings saved successfully!');
+    await updateSettingsPayload({ infeedSettings }, 'Live infeed settings saved successfully!', btnEl, 'Saving In-Feed…');
 }
 
 async function triggerInfeedSync(type = 'infeed') {
@@ -628,7 +650,7 @@ async function triggerInfeedSync(type = 'infeed') {
     }
 }
 
-async function saveBookiePromos() {
+async function saveBookiePromos(btnEl) {
     const promos = [];
     for (let i = 0; i < 3; i++) {
         promos.push({
@@ -641,10 +663,10 @@ async function saveBookiePromos() {
             active: document.getElementById(`promo-active-${i}`)?.checked !== false
         });
     }
-    await updateSettingsPayload({ bookiePromos: promos }, 'Bookmaker sponsor promos saved!');
+    await updateSettingsPayload({ bookiePromos: promos }, 'Bookmaker sponsor promos saved!', btnEl, 'Saving Promos…');
 }
 
-async function saveAdSettings() {
+async function saveAdSettings(btnEl) {
     const slotKeys = ['header', 'infeed', 'drawer', 'footer'];
     const ads = {};
     slotKeys.forEach(k => {
@@ -656,10 +678,10 @@ async function saveAdSettings() {
             htmlContent: document.getElementById(`ad-html-${k}`)?.value.trim() || ''
         };
     });
-    await updateSettingsPayload({ ads }, 'Ad slot settings saved!');
+    await updateSettingsPayload({ ads }, 'Ad slot settings saved!', btnEl, 'Saving Ad Slots…');
 }
 
-async function savePlanSettings() {
+async function savePlanSettings(btnEl) {
     const plans = {
         starter: {
             priceUsd: Number(document.getElementById('plan-starter-price').value) || 19,
@@ -674,27 +696,28 @@ async function savePlanSettings() {
             rateLimitPerMinute: Number(document.getElementById('plan-whitelabel-limit').value) || 5000
         }
     };
-    await updateSettingsPayload({ plans }, 'Plan pricing updated successfully!');
+    await updateSettingsPayload({ plans }, 'Plan pricing updated successfully!', btnEl, 'Updating Pricing…');
 }
 
-async function saveGatewaySettings() {
+async function saveGatewaySettings(btnEl) {
     const paymentSettings = {
         flutterwaveEnabled: document.getElementById('setting-flw-enabled').checked,
         paypalEnabled: document.getElementById('setting-pp-enabled').checked,
         baseCurrency: 'USD'
     };
-    await updateSettingsPayload({ paymentSettings }, 'Payment gateway preferences saved!');
+    await updateSettingsPayload({ paymentSettings }, 'Payment gateway preferences saved!', btnEl, 'Saving Gateways…');
 }
 
-async function saveBookingSettings() {
+async function saveBookingSettings(btnEl) {
     const bookingSettings = {
         hookEnabled: document.getElementById('setting-booking-hook-enabled').checked,
         referralCode: document.getElementById('setting-booking-referral').value.trim() || 'NORRA_AI'
     };
-    await updateSettingsPayload({ bookingSettings }, 'Betting hook settings saved!');
+    await updateSettingsPayload({ bookingSettings }, 'Betting hook settings saved!', btnEl, 'Saving Settings…');
 }
 
-async function updateSettingsPayload(payload, successMsg) {
+async function updateSettingsPayload(payload, successMsg, triggerBtn = null, loadingLabel = 'Saving…') {
+    const activeBtn = setButtonLoading(triggerBtn, true, loadingLabel);
     try {
         const res = await fetch('/api/admin/settings', {
             method: 'PUT',
@@ -713,6 +736,8 @@ async function updateSettingsPayload(payload, successMsg) {
         }
     } catch (err) {
         alert('Network error while saving settings.');
+    } finally {
+        setButtonLoading(activeBtn, false);
     }
 }
 
@@ -942,10 +967,7 @@ async function submitAdminIssueKey(event) {
     const submitBtn = document.getElementById('btn-admin-submit-key');
 
     if (errorEl) errorEl.style.display = 'none';
-    if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Generating...';
-    }
+    setButtonLoading(submitBtn, true, 'Generating Key…');
 
     try {
         const payload = {
@@ -996,10 +1018,7 @@ async function submitAdminIssueKey(event) {
             errorEl.style.display = 'block';
         }
     } finally {
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = '🔑 Issue API Key';
-        }
+        setButtonLoading(submitBtn, false);
     }
 }
 
@@ -1033,7 +1052,7 @@ function openIssueKeyModal() {
     toggleIssueKeyPanel(true);
 }
 
-async function saveAuthAndEmailSettings() {
+async function saveAuthAndEmailSettings(btnEl) {
     const authSettings = {
         googleClientId: document.getElementById('setting-google-client-id').value.trim(),
         requireEmailVerification: document.getElementById('setting-require-verification').checked
@@ -1052,6 +1071,7 @@ async function saveAuthAndEmailSettings() {
     const passVal = document.getElementById('setting-smtp-pass').value;
     if (passVal && passVal.trim()) smtpSettings.pass = passVal.replace(/\s+/g, '');
 
+    const activeBtn = setButtonLoading(btnEl, true, 'Saving Auth & Email…');
     try {
         const res = await fetch('/api/admin/settings', {
             method: 'PUT',
@@ -1069,6 +1089,8 @@ async function saveAuthAndEmailSettings() {
         }
     } catch (err) {
         alert('Connection error saving settings.');
+    } finally {
+        setButtonLoading(activeBtn, false);
     }
 }
 
@@ -1079,7 +1101,7 @@ async function sendTestSmtpEmail() {
     const smtpUserInput = document.getElementById('setting-smtp-user')?.value?.trim() || '';
     const toEmail = testToInput || (smtpUserInput.includes('@') ? smtpUserInput : '');
     if (resEl) resEl.innerHTML = '<span style="color:var(--text-muted);">Dispatching test email...</span>';
-    if (btn) btn.disabled = true;
+    setButtonLoading(btn, true, 'Sending Test Email…');
 
     try {
         const res = await fetch('/api/admin/test-smtp', {
@@ -1099,7 +1121,7 @@ async function sendTestSmtpEmail() {
     } catch (err) {
         if (resEl) resEl.innerHTML = `<span style="color:#ef4444;">Network error: ${escapeHtml(err.message)}</span>`;
     } finally {
-        if (btn) btn.disabled = false;
+        setButtonLoading(btn, false);
     }
 }
 

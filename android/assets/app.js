@@ -747,11 +747,88 @@
         return m ? parseInt(m[1], 10) : 0;
     }
 
+    const FRONTEND_COUNTRY_BY_SLUG_PREFIX = {
+        eng: 'England', esp: 'Spain', ita: 'Italy', ger: 'Germany', fra: 'France',
+        por: 'Portugal', ned: 'Netherlands', bel: 'Belgium', sco: 'Scotland', tur: 'Turkey',
+        aut: 'Austria', sui: 'Switzerland', den: 'Denmark', swe: 'Sweden', nor: 'Norway',
+        fin: 'Finland', pol: 'Poland', cze: 'Czech Republic', hun: 'Hungary', rou: 'Romania',
+        gre: 'Greece', cro: 'Croatia', srb: 'Serbia', ukr: 'Ukraine', rus: 'Russia',
+        irl: 'Ireland', nir: 'Northern Ireland', wal: 'Wales', isl: 'Iceland',
+        bra: 'Brazil', arg: 'Argentina', col: 'Colombia', chi: 'Chile', uru: 'Uruguay',
+        usa: 'United States', mex: 'Mexico', can: 'Canada',
+        jpn: 'Japan', kor: 'South Korea', chn: 'China', aus: 'Australia',
+        ksa: 'Saudi Arabia', sau: 'Saudi Arabia', qat: 'Qatar', uae: 'UAE',
+        nga: 'Nigeria', gha: 'Ghana', ken: 'Kenya', tza: 'Tanzania', egy: 'Egypt',
+        rsa: 'South Africa', mar: 'Morocco', alg: 'Algeria', tun: 'Tunisia'
+    };
+
+    const FRONTEND_SLUG_DISPLAY_NAMES = {
+        'sco.lower': 'Scottish Lower Divisions',
+        'cze.lower': 'Czech Lower Divisions',
+        'hun.lower': 'Hungarian Lower Divisions',
+        'sui.lower': 'Swiss Lower Divisions',
+        'eng.lower': 'English Lower Divisions',
+        'esp.lower': 'Spanish Lower Divisions',
+        'ita.lower': 'Italian Lower Divisions',
+        'ger.lower': 'German Lower Divisions',
+        'fra.lower': 'French Lower Divisions',
+        'por.lower': 'Portuguese Lower Divisions',
+        'ned.lower': 'Dutch Lower Divisions',
+        'bel.lower': 'Belgian Lower Divisions',
+        'aut.lower': 'Austrian Lower Divisions',
+        'pol.lower': 'Polish Lower Divisions',
+        'tur.lower': 'Turkish Lower Divisions',
+        'rou.lower': 'Romanian Lower Divisions',
+        'srb.lower': 'Serbian Prva Liga',
+        'mex.lower': 'Liga Premier de México',
+        'irl.1': 'League of Ireland Premier Division',
+        'nir.1': 'NIFL Premiership',
+        'usa.w.usl': 'USL Super League'
+    };
+
+    function humanizeFrontendLeagueName(slug = '', rawName = '', country = '') {
+        const s = String(slug || '').toLowerCase().trim();
+        const cleanRaw = String(rawName || '').trim();
+        const isRawCode = !cleanRaw || /^[a-z]{2,5}(?:\.[a-z0-9_]+)+$/i.test(cleanRaw);
+        if (!isRawCode) return cleanRaw;
+        if (FRONTEND_SLUG_DISPLAY_NAMES[s]) return FRONTEND_SLUG_DISPLAY_NAMES[s];
+        const prefix = s.split('.')[0];
+        const cLabel = (country && !/^(international|world|other)$/i.test(country))
+            ? country
+            : (FRONTEND_COUNTRY_BY_SLUG_PREFIX[prefix] || '');
+        if (s.endsWith('.lower')) return cLabel ? `${cLabel} Lower Divisions` : 'Domestic Lower Divisions';
+        if (s.includes('.w.')) return cLabel ? `${cLabel} Women's League` : "Women's Football";
+        if (s.endsWith('.cup')) return cLabel ? `${cLabel} Domestic Cup` : 'Domestic Cup';
+        if (s.endsWith('.2')) return cLabel ? `${cLabel} Second Division` : 'Second Division';
+        if (s.endsWith('.3')) return cLabel ? `${cLabel} Third Division` : 'Third Division';
+        if (s.endsWith('.1')) return cLabel ? `${cLabel} Premier Division` : 'Premier Division';
+        return cleanRaw || 'Football Competition';
+    }
+
     function canonicalizeLeagueGroupKey(league) {
         const rawSlug = String(league?.slug || '').toLowerCase().trim();
         const rawName = String(league?.name || '').trim();
         const rawCountry = String(league?.country || '').trim();
         const blob = `${rawSlug} ${rawName} ${rawCountry}`.toLowerCase();
+
+        // Fix domestic leagues mislabeled as International & humanize raw slug codes (irl.1, sco.lower, cze.lower, etc.)
+        if (/usl\s+super\s+league/i.test(blob) || rawSlug === 'usa.w.usl') {
+            league.slug = 'usa.w.usl';
+            league.name = 'USL Super League';
+            league.country = 'United States';
+            return 'usa.w.usl';
+        }
+        if (/liga\s+portugal|primeira\s+liga/i.test(blob) || rawSlug === 'por.1') {
+            league.country = 'Portugal';
+            if (!rawName || /^[a-z]{2,5}(?:\.[a-z0-9_]+)+$/i.test(rawName)) league.name = 'Liga Portugal';
+        }
+        const slugPrefix = rawSlug.split('.')[0];
+        if ((!league.country || /^(international|world|other)$/i.test(league.country)) && FRONTEND_COUNTRY_BY_SLUG_PREFIX[slugPrefix]) {
+            league.country = FRONTEND_COUNTRY_BY_SLUG_PREFIX[slugPrefix];
+        }
+        if (!league.name || /^[a-z]{2,5}(?:\.[a-z0-9_]+)+$/i.test(league.name)) {
+            league.name = humanizeFrontendLeagueName(rawSlug, rawName, league.country);
+        }
 
         // Unify French Première Ligue (women's top flight) & Austrian Bundesliga so split/mislabeled feeds collapse into one header
         if (/\bpremi[eè]re\s+ligue\b|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(blob)) {
@@ -4671,7 +4748,9 @@
         const base = `/get/soccer/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`;
 
         // Kick off predictions-context in parallel WITHOUT blocking timeline/stats/lineups rendering
-        const predPromise = fetchJson(`/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`, { timeoutMs: 12000 }).catch(() => null);
+        const predUrl = `/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`;
+        const predPromise = fetchJson(predUrl, { timeoutMs: 18000 })
+            .catch(() => fetchJson(predUrl, { timeoutMs: 12000 }).catch(() => null));
         // Fetch summary FIRST without blocking on /plays (summary already embeds keyEvents from ESPN/LiveScore/SportScore)
         let summary = null;
         let summaryError = null;
@@ -4736,6 +4815,9 @@
 
         // Stage 1: Render Timeline, Stats, Lineups & Match Info immediately
         const existingCachedPred = matchDetailsClientCache.get(String(eventId))?.predictions || null;
+        if (!existingCachedPred) {
+            summary._predictionsLoading = true;
+        }
         try {
             // Force DOM paint when replacing optimistic shell (never skip due to silent=true)
             const hasOptimisticHint = Boolean(elements['dialog-content']?.querySelector('.optimistic-sync-hint'));
@@ -4770,6 +4852,9 @@
         const predictions = await predPromise;
         if (state.currentEventId !== eventId) return;
 
+        summary._predictionsLoading = false;
+        summary._predictionsFailed = !predictions && !existingCachedPred;
+
         matchDetailsClientCache.set(String(eventId), {
             summary,
             plays,
@@ -4777,12 +4862,10 @@
             ts: Date.now()
         });
 
-        if (predictions) {
-            try {
-                // On initial open (!silent), always apply predictions even if user switched to Predictions/Info tab
-                renderMatchDetails(summary, plays, predictions, silent);
-            } catch (_) {}
-        }
+        try {
+            // Always paint when hydrating initial predictions/H2H (never silently drop H2H behind silent=true!)
+            renderMatchDetails(summary, plays, predictions || existingCachedPred, Boolean(existingCachedPred && silent));
+        } catch (_) {}
     }
 
     function matchEventKind(event) {
@@ -6360,12 +6443,27 @@
                                 ${renderRecentMatchesList(awayAnalytics.recentMatches)}
                             </div>
                         </div>
+                    ` : (!predictions && !summary?._predictionsFailed) ? `
+                        <div class="skel-match-modal" style="padding:18px 8px;">
+                            <div class="skel-line skel-wide"></div>
+                            <div class="skel-stats-grid"><div class="skel-line"></div><div class="skel-line"></div><div class="skel-line"></div><div class="skel-line"></div></div>
+                            <div class="skel-line skel-mid"></div>
+                            <p class="skel-caption">Loading lifetime Head-to-Head archive…</p>
+                        </div>
+                    ` : (!predictions && summary?._predictionsFailed) ? `
+                        <div style="background:var(--bg-canvas); border:1px dashed var(--border-subtle); border-radius:10px; padding:20px 16px; text-align:center; margin-bottom:20px;">
+                            <div style="font-size:24px; margin-bottom:6px;">↻</div>
+                            <div style="font-size:14px; font-weight:700; color:var(--text-main); margin-bottom:4px;">Head-to-Head Archive Timed Out</div>
+                            <p style="font-size:12.5px; color:var(--text-muted); margin:0 auto 12px; max-width:440px;">Could not load historical meetings on this attempt. Tap below to reload.</p>
+                            <button type="button" class="btn-secondary" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">↻ Reload Head-to-Head</button>
+                        </div>
                     ` : `
-                        <!-- First Recorded Meeting Fallback: Render each team's last 5 played games -->
+                        <!-- First Recorded Meeting Fallback: Only shown when H2H API actually confirmed 0 historical meetings -->
                         <div style="background:var(--bg-canvas); border:1px dashed var(--border-subtle); border-radius:10px; padding:18px 16px; text-align:center; margin-bottom:20px;">
                             <div style="font-size:24px; margin-bottom:4px;">⚔️</div>
                             <div style="font-size:14.5px; font-weight:700; color:var(--text-main); margin-bottom:4px;">First Recorded Encounter</div>
-                            <p style="font-size:12.5px; color:var(--text-muted); margin:0 auto; max-width:480px;">These clubs have never met before in recorded official competitions. Showing each team's last 5 played matches below to compare current form.</p>
+                            <p style="font-size:12.5px; color:var(--text-muted); margin:0 auto; max-width:480px;">No prior official meetings were found across our archive. Showing each team's last 5 played matches below to compare current form.</p>
+                            <button type="button" class="btn-secondary" style="margin-top:10px; font-size:11.5px; padding:4px 12px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">↻ Re-check H2H</button>
                         </div>
 
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-bottom:20px;">

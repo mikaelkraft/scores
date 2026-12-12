@@ -17,6 +17,26 @@ const CURRENCY_RATES = {
     GBP: { symbol: '£', rate: 0.77 }
 };
 
+function setButtonLoading(btn, isLoading, loadingText = 'Saving…') {
+    if (!btn) return null;
+    if (isLoading) {
+        if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.classList.add('is-loading');
+        btn.setAttribute('aria-busy', 'true');
+        btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${String(loadingText).replace(/[<>&]/g, '')}</span>`;
+    } else {
+        btn.disabled = false;
+        btn.classList.remove('is-loading');
+        btn.removeAttribute('aria-busy');
+        if (btn.dataset.origHtml !== undefined) {
+            btn.innerHTML = btn.dataset.origHtml;
+            delete btn.dataset.origHtml;
+        }
+    }
+    return btn;
+}
+
 function detectUserCurrency() {
     const locale = navigator.language || 'en-US';
     if (locale.includes('NG')) return 'NGN';
@@ -406,10 +426,7 @@ async function saveProfileChanges(event) {
 
     if (successAlert) successAlert.style.display = 'none';
     if (errorAlert) errorAlert.style.display = 'none';
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Saving...';
-    }
+    setButtonLoading(btn, true, 'Saving Changes…');
 
     const payload = {
         fullName: document.getElementById('profile-fullname').value.trim(),
@@ -451,10 +468,7 @@ async function saveProfileChanges(event) {
             errorAlert.style.display = 'block';
         }
     } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Save Profile Changes';
-        }
+        setButtonLoading(btn, false);
     }
 }
 
@@ -525,10 +539,7 @@ async function changeAccountPassword(event) {
         return;
     }
 
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Updating...';
-    }
+    setButtonLoading(btn, true, 'Updating Password…');
 
     try {
         const res = await fetch('/api/account/change-password', {
@@ -562,10 +573,7 @@ async function changeAccountPassword(event) {
             errorAlert.style.display = 'block';
         }
     } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Update Password';
-        }
+        setButtonLoading(btn, false);
     }
 }
 
@@ -660,9 +668,9 @@ async function loadKeys() {
     }
 }
 
-async function generateApiKeyForUser() {
-    const btn = document.getElementById('btn-generate-api-key');
-    if (btn) btn.disabled = true;
+async function generateApiKeyForUser(triggerBtn = null) {
+    const btn = triggerBtn || document.getElementById('btn-generate-api-key');
+    setButtonLoading(btn, true, 'Generating Key…');
 
     try {
         const res = await fetch('/api/account/keys/generate', {
@@ -694,7 +702,7 @@ async function generateApiKeyForUser() {
     } catch (err) {
         alert('Connection error generating API key.');
     } finally {
-        if (btn) btn.disabled = false;
+        setButtonLoading(btn, false);
     }
 }
 
@@ -726,6 +734,8 @@ function dismissKeyRevealBox() {
 
 async function revokeApiKeyForUser() {
     if (!confirm('Are you sure you want to revoke your API key? All applications using this key will immediately receive 401 Unauthorized.')) return;
+    const btn = document.getElementById('btn-revoke-api-key');
+    setButtonLoading(btn, true, 'Revoking Key…');
     try {
         const res = await fetch('/api/account/keys/revoke', {
             method: 'POST',
@@ -746,6 +756,8 @@ async function revokeApiKeyForUser() {
         }
     } catch (err) {
         alert('Connection error revoking API key.');
+    } finally {
+        setButtonLoading(btn, false);
     }
 }
 
@@ -758,7 +770,7 @@ function copyApiKey() {
 }
 
 async function regenerateApiKey() {
-    return generateApiKeyForUser();
+    return generateApiKeyForUser(document.getElementById('btn-regenerate-api-key'));
 }
 
 async function loadUpgradePlans() {
@@ -1561,8 +1573,7 @@ async function sendTestWebhook() {
     const eventType = eventTypeSelect ? eventTypeSelect.value : 'match.goal';
     const secret = secretInput ? secretInput.value.trim() : '';
 
-    if (btn) btn.disabled = true;
-    if (label) label.textContent = 'Sending Webhook...';
+    setButtonLoading(btn, true, 'Sending Webhook…');
 
     try {
         const res = await fetch('/api/v1/football/webhooks/test', {
@@ -1604,8 +1615,7 @@ async function sendTestWebhook() {
             payloadPre.textContent = err.stack || err.message;
         }
     } finally {
-        if (btn) btn.disabled = false;
-        if (label) label.textContent = 'Send Test Webhook Ping';
+        setButtonLoading(btn, false);
     }
 }
 

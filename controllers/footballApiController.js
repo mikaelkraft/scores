@@ -595,6 +595,81 @@ function inferMatchCountry(m) {
     return 'International';
 }
 
+const COUNTRY_LABEL_BY_SLUG_PREFIX = {
+    eng: 'England', esp: 'Spain', ita: 'Italy', ger: 'Germany', fra: 'France',
+    por: 'Portugal', ned: 'Netherlands', bel: 'Belgium', sco: 'Scotland', tur: 'Turkey',
+    aut: 'Austria', sui: 'Switzerland', den: 'Denmark', swe: 'Sweden', nor: 'Norway',
+    fin: 'Finland', pol: 'Poland', cze: 'Czech Republic', hun: 'Hungary', rou: 'Romania',
+    gre: 'Greece', cro: 'Croatia', srb: 'Serbia', ukr: 'Ukraine', rus: 'Russia',
+    bul: 'Bulgaria', svk: 'Slovakia', svn: 'Slovenia', irl: 'Ireland', nir: 'Northern Ireland',
+    wal: 'Wales', isl: 'Iceland', isr: 'Israel', cyp: 'Cyprus', geo: 'Georgia',
+    bra: 'Brazil', arg: 'Argentina', col: 'Colombia', chi: 'Chile', uru: 'Uruguay',
+    par: 'Paraguay', per: 'Peru', ecu: 'Ecuador', ven: 'Venezuela', bol: 'Bolivia',
+    usa: 'United States', mex: 'Mexico', can: 'Canada', crc: 'Costa Rica', slv: 'El Salvador',
+    jpn: 'Japan', kor: 'South Korea', chn: 'China', aus: 'Australia', ind: 'India',
+    ksa: 'Saudi Arabia', sau: 'Saudi Arabia', qat: 'Qatar', uae: 'UAE', irn: 'Iran',
+    nga: 'Nigeria', gha: 'Ghana', ken: 'Kenya', tza: 'Tanzania', egy: 'Egypt',
+    rsa: 'South Africa', mar: 'Morocco', alg: 'Algeria', tun: 'Tunisia', cmr: 'Cameroon',
+    sen: 'Senegal', zam: 'Zambia', zim: 'Zimbabwe', eth: 'Ethiopia', uga: 'Uganda'
+};
+
+const LOWER_LEAGUE_DISPLAY_NAMES = {
+    'sco.lower': 'Scottish Lower Divisions',
+    'cze.lower': 'Czech Lower Divisions',
+    'hun.lower': 'Hungarian Lower Divisions',
+    'sui.lower': 'Swiss Lower Divisions',
+    'eng.lower': 'English Lower Divisions',
+    'esp.lower': 'Spanish Lower Divisions',
+    'ita.lower': 'Italian Lower Divisions',
+    'ger.lower': 'German Lower Divisions',
+    'fra.lower': 'French Lower Divisions',
+    'por.lower': 'Portuguese Lower Divisions',
+    'ned.lower': 'Dutch Lower Divisions',
+    'bel.lower': 'Belgian Lower Divisions',
+    'aut.lower': 'Austrian Lower Divisions',
+    'pol.lower': 'Polish Lower Divisions',
+    'tur.lower': 'Turkish Lower Divisions',
+    'rou.lower': 'Romanian Lower Divisions',
+    'den.lower': 'Danish Lower Divisions',
+    'swe.lower': 'Swedish Lower Divisions',
+    'nor.lower': 'Norwegian Lower Divisions',
+    'gre.lower': 'Greek Lower Divisions',
+    'cro.lower': 'Croatian Lower Divisions',
+    'srb.lower': 'Serbian Prva Liga',
+    'bra.lower': 'Brazilian Lower Divisions',
+    'arg.lower': 'Argentine Lower Divisions',
+    'mex.lower': 'Liga Premier de México',
+    'irl.1': 'League of Ireland Premier Division',
+    'nir.1': 'NIFL Premiership',
+    'usa.w.usl': 'USL Super League'
+};
+
+function looksLikeRawLeagueSlug(name = '') {
+    const s = String(name || '').trim();
+    if (!s) return true;
+    return /^[a-z]{2,5}(?:\.[a-z0-9_]+)+$/i.test(s);
+}
+
+function humanizeLeagueSlug(slug = '', rawName = '', country = '') {
+    const s = String(slug || '').toLowerCase().trim();
+    const cleanRaw = String(rawName || '').trim();
+    if (cleanRaw && !looksLikeRawLeagueSlug(cleanRaw)) return cleanRaw;
+    if (LOWER_LEAGUE_DISPLAY_NAMES[s]) return LOWER_LEAGUE_DISPLAY_NAMES[s];
+    const target = TARGET_LEAGUES.find(l => l.slug === s);
+    if (target?.name) return target.name;
+    const prefix = s.split('.')[0];
+    const cLabel = (country && !/^(international|world|other)$/i.test(country))
+        ? country
+        : (COUNTRY_LABEL_BY_SLUG_PREFIX[prefix] || '');
+    if (s.endsWith('.lower')) return cLabel ? `${cLabel} Lower Divisions` : 'Domestic Lower Divisions';
+    if (s.includes('.w.')) return cLabel ? `${cLabel} Women's League` : "Women's Football";
+    if (s.endsWith('.cup')) return cLabel ? `${cLabel} Domestic Cup` : 'Domestic Cup';
+    if (s.endsWith('.2')) return cLabel ? `${cLabel} Second Division` : 'Second Division';
+    if (s.endsWith('.3')) return cLabel ? `${cLabel} Third Division` : 'Third Division';
+    if (s.endsWith('.1')) return cLabel ? `${cLabel} Premier Division` : 'Premier Division';
+    return cleanRaw || (cLabel ? `${cLabel} Football` : 'Football Competition');
+}
+
 function makeFlexibleTeamRegex(rawName, isWomen = false) {
     if (!rawName) return null;
     const isFemale = Boolean(isWomen) || /\b(women|woman|ladies|femenil|frauen|\(w\))\b|\s+w$/i.test(String(rawName));
@@ -1858,13 +1933,19 @@ router.get(['/live', '/livescores'], optionalApiKeyAuth, async (req, res) => {
                     'status.state': 'in',
                     date: { $gte: liveCutoff, $lte: futureCutoff }
                 }).maxTimeMS(2500).sort({ date: 1 }).limit(80).lean().catch(() => []);
-                matches = (dbLive || []).map((m) => ({
+                matches = (dbLive || []).map((m) => {
+                    const mSlug = String(m.league_slug || '').toLowerCase();
+                    const mCountry = (m.league_country && !/^(international|world|other)$/i.test(m.league_country))
+                        ? m.league_country
+                        : (COUNTRY_LABEL_BY_SLUG_PREFIX[mSlug.split('.')[0]] || inferCountryFromLeagueMeta(mSlug, m.league_name || m.note || ''));
+                    const mName = humanizeLeagueSlug(mSlug, m.league_name || m.note || '', mCountry);
+                    return {
                     id: String(m.source?.event_id || m.source?.livescore_id || m.source?.espn_id || m._id),
                     uid: m.source?.uid || String(m._id),
                     league: {
                         slug: m.league_slug,
-                        name: m.league_name || m.league_slug,
-                        country: m.league_country || 'International',
+                        name: mName,
+                        country: mCountry,
                         logo: m.league_logo || ''
                     },
                     date: m.date,
@@ -1892,7 +1973,8 @@ router.get(['/live', '/livescores'], optionalApiKeyAuth, async (req, res) => {
                         score: m.away?.score
                     },
                     source: m.source || {}
-                }));
+                    };
+                });
             } catch (_) {}
         }
 
@@ -2669,8 +2751,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 uid: m.source?.uid || m.uid || '',
                 league: {
                     slug: leagueSlug,
-                    name: lg.name || (targetLg?.name) || m.note || leagueSlug,
-                    abbreviation: lg.abbreviation || (targetLg?.abbreviation) || leagueSlug,
+                    name: humanizeLeagueSlug(leagueSlug, lg.name || (targetLg?.name) || m.note || '', lg.country || targetLg?.country || ''),
+                    abbreviation: lg.abbreviation || (targetLg?.abbreviation) || humanizeLeagueSlug(leagueSlug, '', ''),
                     country: (function(){ const inferred = inferMatchCountry({ ...m, league: { ...(m.league||{}), name: lg.name || m.league?.name, slug: lg.slug || m.league_slug }, league_slug: lg.slug || m.league_slug }); const c = (lg.country && lg.country !== 'International') ? lg.country : ((targetLg?.country && targetLg.country !== 'International') ? targetLg.country : inferred); return (c && c !== 'International') ? c : inferred; })(),
                     logo: lg.logo || (targetLg?.logo) || ''
                 },
@@ -3032,15 +3114,43 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     if (m.league) m.league.slug = slug;
                     m.league_slug = slug;
                 }
-                // Canonicalize French Première Ligue (women's top flight) & Austrian Bundesliga country
+                // Canonicalize French Première Ligue (women's top flight), USL Super League, Liga Portugal, Northern Ireland & Austrian Bundesliga
                 const lgNameRaw = String(m.league?.name || m.note || '');
-                if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(lgNameRaw)) {
+                const teamPairBlob = `${hName} ${aName}`.toLowerCase();
+                const isFrenchWomensPair = /\b(fleury\s*91|le\s*havre|montpellier|strasbourg|saint[\s-]?malo|lens|toulouse|paris\s*saint[\s-]?germain|psg|paris\s*fc|lyon|olympique\s*lyonnais|dijon|nantes|guingamp|reims|saint[\s-]?[eé]tienne|lille|marseille)\b/i.test(hName)
+                    && /\b(fleury\s*91|le\s*havre|montpellier|strasbourg|saint[\s-]?malo|lens|toulouse|paris\s*saint[\s-]?germain|psg|paris\s*fc|lyon|olympique\s*lyonnais|dijon|nantes|guingamp|reims|saint[\s-]?[eé]tienne|lille|marseille)\b/i.test(aName);
+                const isNorthernIrelandPair = /\b(glentoran|portadown|linfield|larne|cliftonville|crusaders|coleraine|ballymena|glenavon|dungannon|carrick\s*rangers|loughgall|bangor)\b/i.test(hName)
+                    && /\b(glentoran|portadown|linfield|larne|cliftonville|crusaders|coleraine|ballymena|glenavon|dungannon|carrick\s*rangers|loughgall|bangor)\b/i.test(aName);
+
+                if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(lgNameRaw)
+                    || ((slug === 'w.international' || slug === 'w.other' || /women'?s\s+international/i.test(lgNameRaw)) && isFrenchWomensPair)) {
                     slug = 'fra.w.1';
                     m.league_slug = 'fra.w.1';
                     if (m.league) {
                         m.league.slug = 'fra.w.1';
                         m.league.name = 'Première Ligue';
                         m.league.country = 'France';
+                    }
+                } else if (/usl\s+super\s+league/i.test(lgNameRaw) || slug === 'usa.w.usl') {
+                    slug = 'usa.w.usl';
+                    m.league_slug = 'usa.w.usl';
+                    if (m.league) {
+                        m.league.slug = 'usa.w.usl';
+                        m.league.name = 'USL Super League';
+                        m.league.country = 'United States';
+                    }
+                } else if (/liga\s+portugal|primeira\s+liga/i.test(lgNameRaw) || slug === 'por.1') {
+                    if (m.league) {
+                        m.league.country = 'Portugal';
+                        if (!m.league.name || looksLikeRawLeagueSlug(m.league.name)) m.league.name = 'Liga Portugal';
+                    }
+                } else if ((slug === 'irl.1' || slug === 'nir.1' || slug === 'irl.lower') && isNorthernIrelandPair) {
+                    slug = 'nir.1';
+                    m.league_slug = 'nir.1';
+                    if (m.league) {
+                        m.league.slug = 'nir.1';
+                        m.league.name = 'NIFL Premiership';
+                        m.league.country = 'Northern Ireland';
                     }
                 } else if (/austrian\s+bundesliga/i.test(lgNameRaw) || slug === 'aut.1') {
                     slug = 'aut.1';
@@ -3150,6 +3260,20 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                             }
                         }
                         m.league_slug = slug;
+                    }
+                }
+                // Final guarantee: never leave domestic leagues as "International" or display raw slug codes (irl.1, sco.lower, cze.lower, etc.)
+                if (m.league) {
+                    const effectiveSlug = String(m.league.slug || slug || '').toLowerCase();
+                    const slugPrefix = effectiveSlug.split('.')[0];
+                    if (!m.league.country || /^(international|world|other)$/i.test(String(m.league.country).trim())) {
+                        const inferred = COUNTRY_LABEL_BY_SLUG_PREFIX[slugPrefix] || inferCountryFromLeagueMeta(effectiveSlug, m.league.name || m.note || '');
+                        if (inferred && inferred !== 'International') {
+                            m.league.country = inferred;
+                        }
+                    }
+                    if (!m.league.name || looksLikeRawLeagueSlug(m.league.name)) {
+                        m.league.name = humanizeLeagueSlug(effectiveSlug, m.league.name, m.league.country);
                     }
                 }
             } catch (_) {}
@@ -3858,10 +3982,18 @@ function recomputeAnalyticsFromFormattedRecent(formattedList, baseAnalytics = {}
     };
 }
 
+const predictionsContextCache = new Map();
+
 router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res) => {
     if (!requireFeature(req, res, 'predictions', 'Predictions context')) return;
     try {
         const eventId = String(req.params.eventId).trim();
+        const cacheKey = `${eventId}::${String(req.query.home || '').toLowerCase()}::${String(req.query.away || '').toLowerCase()}`;
+        const cachedPred = predictionsContextCache.get(cacheKey);
+        if (cachedPred && Date.now() < cachedPred.expiresAt) {
+            res.set('Cache-Control', `public, max-age=${cachedPred.ttlSec}`);
+            return res.json(cachedPred.payload);
+        }
         const cleanEventId = eventId.replace(/^ls[_:]/i, '');
         const eventIdVariants = Array.from(new Set([eventId, cleanEventId].filter(Boolean)));
         const isMongoId = /^[0-9a-fA-F]{24}$/.test(eventId);
@@ -4190,13 +4322,19 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     ]
                 }).sort({ date: -1 }).limit(500).lean();
                 if (loose?.length) {
-                    // Merge loose hits into primary set (drop self-play and senior vs youth of same club)
+                    // Merge loose hits into primary set ONLY when BOTH teams match our two clubs
+                    // (prevents city-rival leaks like "Chelsea vs Manchester United" into "Manchester City vs Chelsea"!)
                     const seen = new Set((h2hMatches || []).map(m => String(m.source?.event_id || m._id)));
                     for (const m of loose) {
                         const id = String(m.source?.event_id || m._id);
-                        const lH = normalizeTeamName(m.home?.name || m.home?.display_name || '');
-                        const lA = normalizeTeamName(m.away?.name || m.away?.display_name || '');
+                        const rawH = m.home?.display_name || m.home?.name || '';
+                        const rawA = m.away?.display_name || m.away?.name || '';
+                        const lH = normalizeTeamName(rawH);
+                        const lA = normalizeTeamName(rawA);
                         if (!lH || !lA || lH === lA) continue;
+                        const matchesForward = areTeamNamesMatching(rawH, hName, leagueSlug, leagueSlug) && areTeamNamesMatching(rawA, aName, leagueSlug, leagueSlug);
+                        const matchesReverse = areTeamNamesMatching(rawH, aName, leagueSlug, leagueSlug) && areTeamNamesMatching(rawA, hName, leagueSlug, leagueSlug);
+                        if (!matchesForward && !matchesReverse) continue;
                         if (!seen.has(id)) { h2hMatches.push(m); seen.add(id); }
                     }
                 }
@@ -4229,71 +4367,158 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             });
         });
 
-        // Enrich with real historical H2H archive and 5-game form from ESPN summary
+        // Enrich with real historical H2H archive IN PARALLEL across:
+        // 1. ESPN summary (headToHeadGames + seasonseries + lastFiveGames)
+        // 2. LiveScore direct H2H endpoint (h2h/soccer/{lsId})
+        // 3. Multi-provider H2H aggregator (SportScore + TheSportsDB)
         let seriesSummary = '';
         let seriesScore = '';
+        let parsedSeriesTotal = 0;
         let espnSummary = null;
-        const queryEspnId = targetEspnId || (/^\d{6,}$/.test(eventId) ? eventId : null);
-        if (queryEspnId) {
-            try {
-                const https = require('https');
-                const zlib = require('zlib');
-                espnSummary = await new Promise((resolve) => {
-                    const req = https.get(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, {
-                        headers: { 'User-Agent': 'NorraScores/2.1', 'Accept-Encoding': 'gzip, deflate' },
-                        timeout: 6000
-                    }, res => {
-                        if (res.statusCode !== 200) return resolve(null);
-                        let stream = res.headers['content-encoding'] === 'gzip' ? res.pipe(zlib.createGunzip()) : res;
-                        let d = '';
-                        stream.on('data', c => d += c);
-                        stream.on('end', () => {
-                            try { resolve(JSON.parse(d)); } catch { resolve(null); }
+        const curHName = match.home?.display_name || match.home?.displayName || match.home?.name || '';
+        const curAName = match.away?.display_name || match.away?.displayName || match.away?.name || '';
+        const isLiveScorePrimary = String(match.source?.provider || '').toLowerCase() === 'livescore'
+            || /^ls[_:]/i.test(String(eventId || ''))
+            || /^ls:/i.test(String(match.source?.uid || ''));
+        const queryEspnId = targetEspnId || (!isLiveScorePrimary && /^\d{6,}$/.test(eventId) ? eventId : null);
+        const rawLsH2hId = match.source?.livescore_id
+            || (isLiveScorePrimary ? String(match.source?.event_id || cleanEventId) : null);
+        const lsH2hId = rawLsH2hId ? String(rawLsH2hId).replace(/^ls[_:]/i, '') : null;
+
+        const proxyManager = require('../services/proxyManager');
+        const { fetchAggregatedH2H } = require('../services/h2hAggregatorService');
+        const withPredBudget = (p, ms = 4800) => Promise.race([
+            Promise.resolve(p).catch(() => null),
+            new Promise(r => setTimeout(() => r(null), ms))
+        ]);
+
+        const [espnRes, lsH2hRes, ssData] = await Promise.all([
+            queryEspnId ? withPredBudget(
+                proxyManager.fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, { timeoutMs: 4500 }),
+                4800
+            ) : Promise.resolve(null),
+            lsH2hId ? withPredBudget(
+                proxyManager.fetchJson(`https://prod-public-api.livescore.com/v1/api/app/h2h/soccer/${encodeURIComponent(lsH2hId)}`, { timeoutMs: 4200 }),
+                4500
+            ) : Promise.resolve(null),
+            (h2hMap.size < 8 && curHName && curAName) ? withPredBudget(
+                fetchAggregatedH2H({ homeName: curHName, awayName: curAName }),
+                5200
+            ) : Promise.resolve(null)
+        ]);
+        espnSummary = espnRes;
+
+        // 1a. Parse ESPN seasonseries
+        if (espnSummary?.seasonseries?.length) {
+            const series = espnSummary.seasonseries.find(s => s.type === 'head-to-head') || espnSummary.seasonseries[0];
+            seriesSummary = series.summary || '';
+            seriesScore = series.seriesScore || '';
+
+            if (Array.isArray(series.events) && series.events.length > 0) {
+                for (const ev of series.events) {
+                    const comps = ev.competitors || [];
+                    const hComp = comps.find(c => c.homeAway === 'home') || comps[0] || {};
+                    const aComp = comps.find(c => c.homeAway === 'away') || comps[1] || {};
+                    if (hComp.score == null || aComp.score == null || hComp.score === '' || aComp.score === '') continue;
+                    const hScore = Number(hComp.score);
+                    const aScore = Number(aComp.score);
+                    if (!Number.isFinite(hScore) || !Number.isFinite(aScore)) continue;
+                    const evHName = hComp.team?.displayName || curHName || 'Home';
+                    const evAName = aComp.team?.displayName || curAName || 'Away';
+                    const winnerName = hComp.winner ? evHName : aComp.winner ? evAName : (hScore > aScore ? evHName : aScore > hScore ? evAName : 'Draw');
+                    const id = String(ev.id);
+
+                    if (!h2hMap.has(id)) {
+                        const isHomeTeamH = String(hComp.team?.id) === homeId || normalizeTeamName(evHName) === normalizeTeamName(curHName);
+                        h2hMap.set(id, {
+                            id,
+                            date: ev.date,
+                            homeTeam: evHName,
+                            awayTeam: evAName,
+                            score: `${hScore} - ${aScore}`,
+                            winner: winnerName,
+                            homeScore: hScore,
+                            awayScore: aScore,
+                            isHomeOriginal: isHomeTeamH
                         });
-                    });
-                    req.on('error', () => resolve(null));
-                    req.on('timeout', () => { req.destroy(); resolve(null); });
-                });
-
-            if (espnSummary?.seasonseries?.length) {
-                const series = espnSummary.seasonseries.find(s => s.type === 'head-to-head') || espnSummary.seasonseries[0];
-                seriesSummary = series.summary || '';
-                seriesScore = series.seriesScore || '';
-
-                if (Array.isArray(series.events) && series.events.length > 0) {
-                    for (const ev of series.events) {
-                        const comps = ev.competitors || [];
-                        const hComp = comps.find(c => c.homeAway === 'home') || comps[0] || {};
-                        const aComp = comps.find(c => c.homeAway === 'away') || comps[1] || {};
-                        const hScore = Number(hComp.score) || 0;
-                        const aScore = Number(aComp.score) || 0;
-                        const hName = hComp.team?.displayName || match.home?.displayName || 'Home';
-                        const aName = aComp.team?.displayName || match.away?.displayName || 'Away';
-                        const winnerName = hComp.winner ? hName : aComp.winner ? aName : (hScore > aScore ? hName : aScore > hScore ? aName : 'Draw');
-                        const id = String(ev.id);
-
-                        if (!h2hMap.has(id)) {
-                            const isHomeTeamH = String(hComp.team?.id) === homeId || hName.toLowerCase() === (match.home?.displayName || match.home?.name || '').toLowerCase();
-                            h2hMap.set(id, {
-                                id,
-                                date: ev.date,
-                                homeTeam: hName,
-                                awayTeam: aName,
-                                score: `${hScore} - ${aScore}`,
-                                winner: winnerName,
-                                homeScore: hScore,
-                                awayScore: aScore,
-                                isHomeOriginal: isHomeTeamH
-                            });
-                        }
                     }
                 }
             }
-        } catch {}
-    }
+        }
+
+        // 1b. Parse ESPN headToHeadGames (primary historical H2H archive for EPL, La Liga, UCL, etc.)
+        if (Array.isArray(espnSummary?.headToHeadGames) && espnSummary.headToHeadGames.length > 0) {
+            for (const block of espnSummary.headToHeadGames) {
+                const blockTeamName = block?.team?.displayName || block?.team?.name || '';
+                const blockTeamId = String(block?.team?.id || '');
+                const evList = Array.isArray(block?.events) ? block.events : [];
+                for (const ev of evList) {
+                    if (!ev) continue;
+                    const id = String(ev.id || `${ev.gameDate}_${ev.score}`);
+                    if (h2hMap.has(id)) continue;
+                    const rawScore = String(ev.score || '').trim();
+                    const scMatch = rawScore.match(/(\d+)\s*[-–:]\s*(\d+)/);
+                    if (!scMatch) continue;
+                    const s1 = Number(scMatch[1]);
+                    const s2 = Number(scMatch[2]);
+                    const oppName = ev.opponent?.displayName || ev.opponent?.name || '';
+                    const isBlockHome = ev.atVs !== '@';
+                    const evHName = isBlockHome ? (blockTeamName || curHName) : (oppName || curAName);
+                    const evAName = isBlockHome ? (oppName || curAName) : (blockTeamName || curHName);
+                    const hScore = isBlockHome ? s1 : s2;
+                    const aScore = isBlockHome ? s2 : s1;
+                    const winnerName = hScore === aScore ? 'Draw' : (hScore > aScore ? evHName : evAName);
+                    const isHomeTeamH = (blockTeamId && blockTeamId === homeId && isBlockHome) || normalizeTeamName(evHName) === normalizeTeamName(curHName);
+                    h2hMap.set(id, {
+                        id,
+                        date: ev.gameDate || ev.date || new Date().toISOString(),
+                        homeTeam: evHName,
+                        awayTeam: evAName,
+                        score: `${hScore} - ${aScore}`,
+                        winner: winnerName,
+                        homeScore: hScore,
+                        awayScore: aScore,
+                        isHomeOriginal: isHomeTeamH,
+                        competition: ev.leagueName || ev.competitionName || 'League',
+                        source: 'espn_h2h'
+                    });
+                }
+            }
+        }
+
+        // 2. Parse LiveScore direct H2H endpoint
+        if (Array.isArray(lsH2hRes?.H2H) && lsH2hRes.H2H.length > 0) {
+            for (const lv of lsH2hRes.H2H) {
+                if (!lv) continue;
+                const eps = String(lv.Eps || '').trim();
+                if (/^(NS|Postp|Canc|Abd|PST|PPD)/i.test(eps)) continue;
+                if (lv.Tr1 === undefined || lv.Tr1 === null || lv.Tr1 === '' || lv.Tr2 === undefined || lv.Tr2 === null || lv.Tr2 === '') continue;
+                const hScore = Number(lv.Tr1);
+                const aScore = Number(lv.Tr2);
+                if (!Number.isFinite(hScore) || !Number.isFinite(aScore)) continue;
+                const lvHName = lv.T1?.[0]?.Nm || curHName || 'Home';
+                const lvAName = lv.T2?.[0]?.Nm || curAName || 'Away';
+                const lvId = `ls_h2h_${lv.Eid || `${lvHName}_${lvAName}_${lv.Esd}`}`;
+                if (h2hMap.has(lvId)) continue;
+                const lvDate = parseLiveScoreEsd(lv.Esd);
+                const winnerName = hScore === aScore ? 'Draw' : (hScore > aScore ? lvHName : lvAName);
+                h2hMap.set(lvId, {
+                    id: lvId,
+                    date: lvDate ? lvDate.toISOString() : new Date().toISOString(),
+                    homeTeam: lvHName,
+                    awayTeam: lvAName,
+                    score: `${hScore} - ${aScore}`,
+                    winner: winnerName,
+                    homeScore: hScore,
+                    awayScore: aScore,
+                    isHomeOriginal: normalizeTeamName(lvHName) === normalizeTeamName(curHName),
+                    competition: lv.Snm || 'League',
+                    source: 'livescore_h2h'
+                });
+            }
+        }
 
         // Parse lifetime series total from summary/seriesScore if available
-        let parsedSeriesTotal = 0;
         if (seriesSummary) {
             const m = seriesSummary.match(/(\d+)[\s-]+(\d+)(?:[\s-]+(\d+))?/);
             if (m) {
@@ -4307,46 +4532,36 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             }
         }
 
-        // Enrich with multi-provider H2H aggregator (SportScore + TheSportsDB canonical delegation)
-        const curHName = match.home?.displayName || match.home?.name || '';
-        const curAName = match.away?.displayName || match.away?.name || '';
-        if (h2hMap.size < 8 && curHName && curAName) {
-            try {
-                const { fetchAggregatedH2H } = require('../services/h2hAggregatorService');
-                const ssData = await fetchAggregatedH2H({ homeName: curHName, awayName: curAName });
-                if (ssData?.matches && Array.isArray(ssData.matches) && ssData.matches.length > 0) {
-                    for (const sm of ssData.matches) {
-                        const smId = sm.url || `${sm.home}_vs_${sm.away}_${sm.time}`;
-                        if (!h2hMap.has(smId)) {
-                            const smHScore = Number(sm.home_score || 0);
-                            const smAScore = Number(sm.away_score || 0);
-                            const smHName = sm.home || 'Home';
-                            const smAName = sm.away || 'Away';
-                            const smWinner = smHScore === smAScore ? 'Draw' : (smHScore > smAScore ? smHName : smAName);
-                            const isHomeTeamOrig = normalizeTeamName(smHName) === normalizeTeamName(curHName);
-                            h2hMap.set(smId, {
-                                id: smId,
-                                date: sm.time || new Date().toISOString(),
-                                homeTeam: smHName,
-                                awayTeam: smAName,
-                                homeLogo: sm.home_logo || '',
-                                awayLogo: sm.away_logo || '',
-                                score: `${smHScore} - ${smAScore}`,
-                                winner: smWinner,
-                                homeScore: smHScore,
-                                awayScore: smAScore,
-                                isHomeOriginal: isHomeTeamOrig,
-                                competition: sm.competition || 'League',
-                                source: 'sportscore'
-                            });
-                        }
-                    }
-                    if (ssData.summary?.meetings && !parsedSeriesTotal) {
-                        parsedSeriesTotal = ssData.summary.meetings;
-                    }
+        // 3. Merge SportScore + TheSportsDB H2H results
+        if (ssData?.matches && Array.isArray(ssData.matches) && ssData.matches.length > 0) {
+            for (const sm of ssData.matches) {
+                const smId = sm.url || `${sm.home}_vs_${sm.away}_${sm.time}`;
+                if (!h2hMap.has(smId)) {
+                    const smHScore = Number(sm.home_score || 0);
+                    const smAScore = Number(sm.away_score || 0);
+                    const smHName = sm.home || 'Home';
+                    const smAName = sm.away || 'Away';
+                    const smWinner = smHScore === smAScore ? 'Draw' : (smHScore > smAScore ? smHName : smAName);
+                    const isHomeTeamOrig = normalizeTeamName(smHName) === normalizeTeamName(curHName);
+                    h2hMap.set(smId, {
+                        id: smId,
+                        date: sm.time || new Date().toISOString(),
+                        homeTeam: smHName,
+                        awayTeam: smAName,
+                        homeLogo: sm.home_logo || '',
+                        awayLogo: sm.away_logo || '',
+                        score: `${smHScore} - ${smAScore}`,
+                        winner: smWinner,
+                        homeScore: smHScore,
+                        awayScore: smAScore,
+                        isHomeOriginal: isHomeTeamOrig,
+                        competition: sm.competition || 'League',
+                        source: sm.source || 'sportscore'
+                    });
                 }
-            } catch (ssErr) {
-                console.warn('SportScore H2H enrichment failed:', ssErr.message);
+            }
+            if (ssData.summary?.meetings && !parsedSeriesTotal) {
+                parsedSeriesTotal = ssData.summary.meetings;
             }
         }
 
@@ -4396,6 +4611,12 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                 const youthRe = /\b(u[-_]?\s*(?:15|16|17|18|19|20|21|23)|youth|academy|reserves?|primavera|sub[-_]?\d+)\b/i;
                 if ((youthRe.test(rawH) && rawH.includes(a)) || (youthRe.test(rawA) && rawA.includes(h))) {
                     return false;
+                }
+                // Verify both teams belong to the actual matchup (prevents Manchester United leaking into Manchester City H2H)
+                if (curHName && curAName) {
+                    const fOk = areTeamNamesMatching(m.homeTeam || '', curHName, leagueSlug, leagueSlug) && areTeamNamesMatching(m.awayTeam || '', curAName, leagueSlug, leagueSlug);
+                    const rOk = areTeamNamesMatching(m.homeTeam || '', curAName, leagueSlug, leagueSlug) && areTeamNamesMatching(m.awayTeam || '', curHName, leagueSlug, leagueSlug);
+                    if (!fOk && !rOk) return false;
                 }
                 return true;
             })
@@ -4965,31 +5186,22 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     || (String(match.source?.provider || '').toLowerCase() === 'livescore' ? match.source?.event_id : null)
                     || (/^(?:ls[_:])?\d{5,9}$/i.test(eventId) ? eventId.replace(/^ls[_:]/i, '') : null);
                 const lsId = rawLs ? String(rawLs).replace(/^ls[_:]/i, '') : null;
-                if (lsId) {
-                    const lsDetails = await Promise.race([
-                        fetchLiveScoreMatchDetails(lsId),
-                        new Promise(r => setTimeout(() => r(null), 3000))
-                    ]);
-                    if (lsDetails?.boxscore?.teams?.length) {
-                        hydratedHomeStats = { ...hydratedHomeStats, ...extractBoxscoreStatsMap(lsDetails.boxscore, 'home') };
-                        hydratedAwayStats = { ...hydratedAwayStats, ...extractBoxscoreStatsMap(lsDetails.boxscore, 'away') };
-                        providersUsed.push('livescore');
-                    }
-                }
-            } catch (_) {}
-        }
-
-        if (isLiveOrPost && Object.keys(hydratedHomeStats).length < 4 && hName && aName) {
-            try {
-                const ssMatch = await Promise.race([
-                    fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date }),
-                    new Promise(r => setTimeout(() => r(null), 3000))
+                const [lsDetails, ssMatch] = await Promise.all([
+                    lsId ? Promise.race([fetchLiveScoreMatchDetails(lsId), new Promise(r => setTimeout(() => r(null), 3200))]).catch(() => null) : Promise.resolve(null),
+                    (hName && aName) ? Promise.race([fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date }), new Promise(r => setTimeout(() => r(null), 3200))]).catch(() => null) : Promise.resolve(null)
                 ]);
-                const ssBox = ssMatch ? statisticsToBoxscore(ssMatch) : null;
-                if (ssBox?.teams?.length) {
-                    hydratedHomeStats = { ...hydratedHomeStats, ...extractBoxscoreStatsMap(ssBox, 'home') };
-                    hydratedAwayStats = { ...hydratedAwayStats, ...extractBoxscoreStatsMap(ssBox, 'away') };
-                    providersUsed.push('sportscore');
+                if (lsDetails?.boxscore?.teams?.length) {
+                    hydratedHomeStats = { ...hydratedHomeStats, ...extractBoxscoreStatsMap(lsDetails.boxscore, 'home') };
+                    hydratedAwayStats = { ...hydratedAwayStats, ...extractBoxscoreStatsMap(lsDetails.boxscore, 'away') };
+                    providersUsed.push('livescore');
+                }
+                if (Object.keys(hydratedHomeStats).length < 4 && ssMatch) {
+                    const ssBox = statisticsToBoxscore(ssMatch);
+                    if (ssBox?.teams?.length) {
+                        hydratedHomeStats = { ...hydratedHomeStats, ...extractBoxscoreStatsMap(ssBox, 'home') };
+                        hydratedAwayStats = { ...hydratedAwayStats, ...extractBoxscoreStatsMap(ssBox, 'away') };
+                        providersUsed.push('sportscore');
+                    }
                 }
             } catch (_) {}
         }
@@ -5045,8 +5257,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             statMetricsCount: Math.max(Object.keys(hydratedHomeStats).length, Object.keys(hydratedAwayStats).length)
         } : null;
 
-        res.set('Cache-Control', 'public, max-age=15');
-        return res.json({
+        const responsePayload = {
             status: 'success',
             match: {
                 id: match.source?.event_id,
@@ -5095,7 +5306,16 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             inPlayTelemetry: inPlayTelemetryObj,
             telemetryQuality,
             norraAiPredictionHints
-        });
+        };
+
+        const ttlSec = match.status?.state === 'in' ? 15 : (totalLifetimeMeetings > 0 ? 180 : 20);
+        if (predictionsContextCache.size >= 250) {
+            predictionsContextCache.delete(predictionsContextCache.keys().next().value);
+        }
+        predictionsContextCache.set(cacheKey, { payload: responsePayload, expiresAt: Date.now() + ttlSec * 1000, ttlSec });
+
+        res.set('Cache-Control', `public, max-age=${ttlSec}`);
+        return res.json(responsePayload);
     } catch (err) {
         console.error('Error compiling prediction context:', err.message);
         return res.status(500).json({ error: 'Failed to compile predictions context: ' + err.message });
@@ -7143,3 +7363,4 @@ module.exports.fetchEspnDayBoardExtras = fetchEspnDayBoardExtras;
 module.exports.getMatchUtcDateKey = getMatchUtcDateKey;
 module.exports.isActivelyLiveMatch = isActivelyLiveMatch;
 module.exports.doesMatchBelongToDate = doesMatchBelongToDate;
+module.exports.humanizeLeagueSlug = humanizeLeagueSlug;

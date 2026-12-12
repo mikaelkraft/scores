@@ -118,6 +118,29 @@
             border-color: #dc2626;
             color: #ffffff;
         }
+        .btn-loading,
+        button.is-loading {
+            opacity: 0.85;
+            cursor: wait !important;
+            pointer-events: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        .btn-spinner {
+            width: 14px;
+            height: 14px;
+            border: 2px solid currentColor;
+            border-right-color: transparent;
+            border-radius: 50%;
+            display: inline-block;
+            flex-shrink: 0;
+            animation: norraBtnSpin 0.65s linear infinite;
+        }
+        @keyframes norraBtnSpin {
+            to { transform: rotate(360deg); }
+        }
         .portal-nav {
             display: flex;
             flex-wrap: wrap;

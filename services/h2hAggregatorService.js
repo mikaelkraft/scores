@@ -6,7 +6,7 @@
  *  2. TheSportsDB Open API (human-readable Home_vs_Away lookup -> supplies both fallback meetings
  *     AND canonical full club names that unlock SportScore slugs for abbreviated teams)
  */
-const https = require('https');
+const proxyManager = require('./proxyManager');
 const { fetchSportScoreH2H, normalizeKey } = require('./sportScoreService');
 
 const THESPORTSDB_KEY = process.env.THESPORTSDB_API_KEY || '123';
@@ -15,31 +15,13 @@ const UA = 'NorraScores/2.2 (+https://scores.mynorra.xyz; H2H aggregator)';
 
 const aggregatedH2hCache = new Map();
 const CACHE_TTL_MS = 30 * 60 * 1000;
+const EMPTY_CACHE_TTL_MS = 60 * 1000;
 
-function fetchJson(url, timeoutMs = 4500) {
-    return new Promise((resolve) => {
-        try {
-            const req = https.get(url, {
-                headers: { 'User-Agent': UA, Accept: 'application/json' },
-                timeout: timeoutMs
-            }, (res) => {
-                if (res.statusCode !== 200) {
-                    res.resume();
-                    return resolve(null);
-                }
-                let data = '';
-                res.on('data', (c) => { data += c; });
-                res.on('end', () => {
-                    try { resolve(JSON.parse(data)); } catch { resolve(null); }
-                });
-                res.on('error', () => resolve(null));
-            });
-            req.on('error', () => resolve(null));
-            req.on('timeout', () => { req.destroy(); resolve(null); });
-        } catch {
-            resolve(null);
-        }
-    });
+function fetchJson(url, timeoutMs = 5000) {
+    return proxyManager.fetchJson(url, {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        timeoutMs
+    }).catch(() => null);
 }
 
 function cleanQueryTeam(name = '') {
@@ -122,11 +104,16 @@ async function fetchAggregatedH2H({ homeName, awayName } = {}) {
     const cacheKey = [normalizeKey(homeName), normalizeKey(awayName)].sort().join('::');
     if (aggregatedH2hCache.has(cacheKey)) {
         const cached = aggregatedH2hCache.get(cacheKey);
-        if (Date.now() - cached.ts < CACHE_TTL_MS) return cached.data;
+        const ttl = cached.data?.matches?.length ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
+        if (Date.now() - cached.ts < ttl) return cached.data;
     }
 
-    // 1. Primary: SportScore verified slug resolver
-    let ssData = await fetchSportScoreH2H({ homeName, awayName }).catch(() => null);
+    // Run SportScore + TheSportsDB IN PARALLEL so neither stalls the other
+    const [ssPrimary, tsdb] = await Promise.all([
+        fetchSportScoreH2H({ homeName, awayName }).catch(() => null),
+        fetchTheSportsDbH2H(homeName, awayName).catch(() => ({ matches: [] }))
+    ]);
+    let ssData = ssPrimary;
     const mergedByKey = new Map();
     const addMatch = (m) => {
         if (!m) return;
@@ -139,21 +126,16 @@ async function fetchAggregatedH2H({ homeName, awayName } = {}) {
     if (ssData?.matches?.length) {
         for (const m of ssData.matches) addMatch(m);
     }
+    for (const m of (tsdb?.matches || [])) addMatch(m);
 
-    // 2. Delegation fallback: if SportScore returned < 3 meetings, consult TheSportsDB
-    if (mergedByKey.size < 3) {
-        const tsdb = await fetchTheSportsDbH2H(homeName, awayName).catch(() => ({ matches: [] }));
-        for (const m of (tsdb.matches || [])) addMatch(m);
-
-        // If TheSportsDB uncovered fuller canonical club names, retry SportScore once to unlock full archive
-        const retryHome = tsdb.canonicalHome || homeName;
-        const retryAway = tsdb.canonicalAway || awayName;
-        if (mergedByKey.size < 3 && (retryHome !== homeName || retryAway !== awayName)) {
-            const ssRetry = await fetchSportScoreH2H({ homeName: retryHome, awayName: retryAway }).catch(() => null);
-            if (ssRetry?.matches?.length) {
-                for (const m of ssRetry.matches) addMatch(m);
-                if (!ssData) ssData = ssRetry;
-            }
+    // If TheSportsDB uncovered fuller canonical club names and SportScore had < 3 matches, retry SportScore once
+    const retryHome = tsdb?.canonicalHome || homeName;
+    const retryAway = tsdb?.canonicalAway || awayName;
+    if (mergedByKey.size < 3 && (retryHome !== homeName || retryAway !== awayName)) {
+        const ssRetry = await fetchSportScoreH2H({ homeName: retryHome, awayName: retryAway }).catch(() => null);
+        if (ssRetry?.matches?.length) {
+            for (const m of ssRetry.matches) addMatch(m);
+            if (!ssData) ssData = ssRetry;
         }
     }
 
@@ -164,6 +146,9 @@ async function fetchAggregatedH2H({ homeName, awayName } = {}) {
         sources: Array.from(new Set(matches.map((m) => m.source || 'sportscore')))
     } : null;
 
+    if (aggregatedH2hCache.size >= 400) {
+        aggregatedH2hCache.delete(aggregatedH2hCache.keys().next().value);
+    }
     aggregatedH2hCache.set(cacheKey, { ts: Date.now(), data: result });
     return result;
 }

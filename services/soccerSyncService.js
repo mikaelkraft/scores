@@ -174,6 +174,7 @@ const TARGET_LEAGUES = [
     { slug: 'bel.w.1', name: 'Belgian Super League Women', abbreviation: 'Super League W', country: 'Belgium', kind: 'club', sort_order: 108 },
     { slug: 'sco.w.1', name: 'Scottish Women\'s Premier League', abbreviation: 'SWPL', country: 'Scotland', kind: 'club', sort_order: 109 },
     { slug: 'bra.w.1', name: 'Brasileirão Feminino', abbreviation: 'Brasileirão Fem', country: 'Brazil', kind: 'club', sort_order: 110 },
+    { slug: 'usa.w.usl', name: 'USL Super League', abbreviation: 'USL Super League', country: 'United States', kind: 'club', sort_order: 110 },
     { slug: 'w.international', name: 'Women\'s International Football', abbreviation: 'Women Intl', country: 'International', kind: 'international', sort_order: 111 },
     { slug: 'eng.u21', name: 'Premier League 2', abbreviation: 'PL2 / U21', country: 'England', kind: 'club', sort_order: 112 },
     { slug: 'eng.5', name: 'National League', abbreviation: 'National League', country: 'England', kind: 'club', sort_order: 104 },
@@ -276,57 +277,13 @@ const ESPN_STANDINGS_SLUGS = new Set([
 
 const proxyManager = require('./proxyManager');
 
-function fetchJson(url) {
-    return new Promise((resolve, reject) => {
-        const proxy = proxyManager.hasProxies() ? proxyManager.getNextProxy() : null;
-        const options = {
-            headers: {
-                'User-Agent': 'NorraScores/2.1',
-                'Accept-Encoding': 'gzip, deflate'
-            }
-        };
-
-        const req = https.get(url, options, (res) => {
-            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                if (proxy) proxyManager.recordSuccess(proxy);
-                return fetchJson(res.headers.location).then(resolve).catch(reject);
-            }
-            if (res.statusCode !== 200) {
-                if (proxy) proxyManager.recordFailure(proxy);
-                return reject(new Error(`HTTP ${res.statusCode} fetching ${url}`));
-            }
-
-            if (proxy) proxyManager.recordSuccess(proxy);
-            const encoding = res.headers['content-encoding'];
-            let stream = res;
-            if (encoding === 'gzip') {
-                stream = res.pipe(zlib.createGunzip());
-            } else if (encoding === 'deflate') {
-                stream = res.pipe(zlib.createInflate());
-            }
-
-            let data = '';
-            stream.on('data', chunk => data += chunk);
-            stream.on('end', () => {
-                try {
-                    resolve(JSON.parse(data));
-                } catch (e) {
-                    reject(e);
-                }
-            });
-            stream.on('error', (err) => {
-                if (proxy) proxyManager.recordFailure(proxy);
-                reject(err);
-            });
-        });
-        req.on('error', (err) => {
-            if (proxy) proxyManager.recordFailure(proxy);
-            reject(err);
-        });
-        req.setTimeout(14000, () => {
-            if (proxy) proxyManager.recordFailure(proxy);
-            req.destroy(new Error(`Timeout fetching ${url}`));
-        });
+function fetchJson(url, timeoutMs = 14000) {
+    return proxyManager.fetchJson(url, {
+        headers: {
+            'User-Agent': 'NorraScores/2.1',
+            'Accept-Encoding': 'gzip, deflate'
+        },
+        timeoutMs
     });
 }
 

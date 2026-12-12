@@ -4,8 +4,7 @@
  * Free tier requires visible dofollow attribution (handled via partnerAttributions footer).
  * Docs: https://sportscore.com/developers/
  */
-const https = require('https');
-const zlib = require('zlib');
+const proxyManager = require('./proxyManager');
 
 const BASE = process.env.SPORTSCORE_API_BASE || 'https://sportscore.com';
 const UA = process.env.SPORTSCORE_UA || 'NorraScores/2.2 (+https://scores.mynorra.xyz; supplemental feed)';
@@ -31,36 +30,14 @@ function normalizeKey(name = '') {
 }
 
 function fetchJson(url, timeoutMs = 6000) {
-    return new Promise((resolve) => {
-        try {
-            const req = https.get(url, {
-                headers: {
-                    'User-Agent': UA,
-                    Accept: 'application/json',
-                    'Accept-Encoding': 'gzip, deflate'
-                },
-                timeout: timeoutMs
-            }, (res) => {
-                if (res.statusCode !== 200) {
-                    res.resume();
-                    return resolve(null);
-                }
-                let stream = res;
-                if (res.headers['content-encoding'] === 'gzip') stream = res.pipe(zlib.createGunzip());
-                else if (res.headers['content-encoding'] === 'deflate') stream = res.pipe(zlib.createInflate());
-                let d = '';
-                stream.on('data', (c) => { d += c; });
-                stream.on('end', () => {
-                    try { resolve(JSON.parse(d)); } catch { resolve(null); }
-                });
-                stream.on('error', () => resolve(null));
-            });
-            req.on('error', () => resolve(null));
-            req.on('timeout', () => { req.destroy(); resolve(null); });
-        } catch {
-            resolve(null);
-        }
-    });
+    return proxyManager.fetchJson(url, {
+        headers: {
+            'User-Agent': UA,
+            Accept: 'application/json',
+            'Accept-Encoding': 'gzip, deflate'
+        },
+        timeoutMs
+    }).catch(() => null);
 }
 
 function indexLogosFromMatches(matches = []) {
