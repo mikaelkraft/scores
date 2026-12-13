@@ -254,7 +254,7 @@ const {
     isConcreteClock,
     formatMatchClock
 } = require('../services/soccerSerializer');
-const { normalizeTeamName, areTeamNamesMatching, getTeamCategory, getMatchTier, resolveMatchEspnId, resolveLeagueSlug, enforceCountryOnSlug, isReserveOrBTeamName, formatLiveScoreLogo, TARGET_LEAGUES, inferCountryFromTeamNames, demoteIfNotTopFlight, demoteToJuniorOrLowerTier, isSeniorTopLeagueSlug, syncLiveScoreStandingsForLeague, syncEspnStandingsForLeague, ensureFreshStandings, LIVESCORE_STAGE_TABLE_MAP } = require('../services/soccerSyncService');
+const { normalizeTeamName, applyTeamAlias, areTeamNamesMatching, getTeamCategory, getMatchTier, resolveMatchEspnId, resolveLeagueSlug, enforceCountryOnSlug, isReserveOrBTeamName, formatLiveScoreLogo, TARGET_LEAGUES, inferCountryFromTeamNames, demoteIfNotTopFlight, demoteToJuniorOrLowerTier, isSeniorTopLeagueSlug, syncLiveScoreStandingsForLeague, syncEspnStandingsForLeague, ensureFreshStandings, LIVESCORE_STAGE_TABLE_MAP } = require('../services/soccerSyncService');
 
 function formatDateKey(d = new Date()) {
     const y = d.getUTCFullYear();
@@ -3050,7 +3050,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             let s = String(slug || '').toLowerCase();
             const ln = String(leagueName || '').toLowerCase();
             // Alias El Salvador / Saudi Pro League / French Première Ligue / Austrian Bundesliga
-            if (/salvador|slv\./.test(s)) s = 'slv.1';
+            if (/salvador|slv\./.test(s) || /primera\s+divisi[oó]n\s+de\s+el\s+salvador|el\s+salvador/.test(ln)) s = 'slv.1';
             if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') s = 'ksa.1';
             if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/.test(ln)) s = 'fra.w.1';
             if (/austrian\s+bundesliga/.test(ln)) s = 'aut.1';
@@ -3064,8 +3064,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const softKey = (m) => {
             const hRaw = m.home?.name || m.home?.displayName || m.home?.display_name || '';
             const aRaw = m.away?.name || m.away?.displayName || m.away?.display_name || '';
-            const h = normalizeTeamName(hRaw);
-            const a = normalizeTeamName(aRaw);
+            const h = applyTeamAlias(normalizeTeamName(hRaw));
+            const a = applyTeamAlias(normalizeTeamName(aRaw));
             const pair = [h, a].filter(Boolean).sort().join('_vs_');
             let d = String(m.scoreboard_date || m.scoreboardDate || '');
             if (/^\d{8}$/.test(d)) d = `${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`;
@@ -3151,6 +3151,14 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.slug = 'nir.1';
                         m.league.name = 'NIFL Premiership';
                         m.league.country = 'Northern Ireland';
+                    }
+                } else if (/primera\s+divisi[oó]n\s+de\s+el\s+salvador/i.test(lgNameRaw) || slug === 'slv.1' || /salvadoran\.primera/i.test(slug)) {
+                    slug = 'slv.1';
+                    m.league_slug = 'slv.1';
+                    if (m.league) {
+                        m.league.slug = 'slv.1';
+                        m.league.name = 'Primera División de El Salvador';
+                        m.league.country = 'El Salvador';
                     }
                 } else if (/austrian\s+bundesliga/i.test(lgNameRaw) || slug === 'aut.1') {
                     slug = 'aut.1';

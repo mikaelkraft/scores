@@ -977,7 +977,7 @@ test('Initial load prioritizes Fixtures scoreboard over country/league list and 
 
     // 2. Optimistic modal must show loading skeleton (not premature "No play-by-play events recorded yet.") and longer timeout budgets
     assert.ok(appJs.includes('const isOptimisticLoading = Boolean(summary?._isOptimistic);'), 'renderMatchDetails must detect optimistic shell');
-    assert.ok(appJs.includes('Retry Loading Stats &amp; Timeline'), 'Failed telemetry fetch must show Retry even when optimistic shell is open');
+    assert.ok(appJs.includes('Retry Stats &amp; Timeline'), 'Failed telemetry fetch must show Retry even when optimistic shell is open');
     assert.ok(appJs.includes('summary = await fetchJson(base, { timeoutMs: 12000 });'), 'Client summary fetch must allow 12s before aborting');
     assert.ok(soccerCtrl.includes('const ttl = isLive ? 5 : (isFinished ? (hasTelemetryPayload ? 600 : 15) : 30);'), 'Empty finished telemetry must use short 15s cache TTL instead of 600s');
     assert.ok(syncJs.includes('withFastTimeout(fetchJson(`https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${eid}`), 4800)'), 'LiveScore incidents fetch must allow 4.8s instead of aborting at 2.2s');
@@ -1049,4 +1049,61 @@ test('H2H prevents false never-met-before & city-rival leaks, proxyManager suppo
     assert.equal(footballMod.humanizeLeagueSlug('usa.w.usl', 'usa.w.usl', 'International'), 'USL Super League');
     assert.ok(footballCtrl.includes('isFrenchWomensPair') && footballCtrl.includes('isNorthernIrelandPair'), 'Backend must reclassify French womens clubs & Northern Ireland clubs cleanly');
     assert.ok(appJs.includes('function humanizeFrontendLeagueName('), 'Frontend must also humanize any raw league slug codes');
+});
+
+test('Live 0-0 ET board overrides stale 0-1 summary (Rosario vs River Plate), live goals resist lagging 0-0 infoData VAR false-positive, El Salvador Inter FA deduplicates, and retry UI is styled', () => {
+    const dailyBoardCache = require('../services/dailyBoardCache');
+    const syncSvc = require('../services/soccerSyncService');
+    const stylesCss = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+    const syncJs = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+
+    // 1. Rosario Central 0-0 River Plate (board at 112', summary stuck at 90+7' 0-1 with only 3 yellow cards & 0 goals)
+    const rosarioSummary = {
+        header: {
+            competitions: [{
+                date: new Date(Date.now() - 125 * 60 * 1000).toISOString(),
+                status: { state: 'in', isLive: true, completed: false, clock: "90+7'", detail: "90+7'", type: { state: 'in', completed: false, shortDetail: "90+7'" } },
+                competitors: [
+                    { homeAway: 'home', score: '0', winner: false, team: { displayName: 'Rosario Central' } },
+                    { homeAway: 'away', score: '1', winner: false, team: { displayName: 'River Plate' } }
+                ],
+                details: [
+                    { clock: "18'", scoringPlay: false, yellowCard: true, text: 'Yellow Card: Gonzalo Sandez', type: { text: 'Yellow Card' } },
+                    { clock: "63'", scoringPlay: false, yellowCard: true, text: 'Yellow Card: Marcos Acuña', type: { text: 'Yellow Card' } },
+                    { clock: "90'", scoringPlay: false, yellowCard: true, text: 'Yellow Card: Ignacio Ovando', type: { text: 'Yellow Card' } }
+                ]
+            }]
+        },
+        keyEvents: [
+            { clock: "18'", scoringPlay: false, yellowCard: true, text: 'Yellow Card: Gonzalo Sandez', type: { text: 'Yellow Card' } },
+            { clock: "63'", scoringPlay: false, yellowCard: true, text: 'Yellow Card: Marcos Acuña', type: { text: 'Yellow Card' } },
+            { clock: "90'", scoringPlay: false, yellowCard: true, text: 'Yellow Card: Ignacio Ovando', type: { text: 'Yellow Card' } }
+        ]
+    };
+    const liveBoardMatch = {
+        id: 'ros-riv-1',
+        league_slug: 'arg.1',
+        date: rosarioSummary.header.competitions[0].date,
+        status: { state: 'in', isLive: true, completed: false, clock: "112'", detail: "112'" },
+        home: { name: 'Rosario Central', score: 0 },
+        away: { name: 'River Plate', score: 0 }
+    };
+    dailyBoardCache.reconcileSummaryWithBoardAndEvents(rosarioSummary, { boardMatch: liveBoardMatch, nowMs: Date.now() });
+    const rComp = rosarioSummary.header.competitions[0];
+    assert.equal(rComp.status.detail, "112'", 'Modal must adopt fresher 112 minute clock from live board');
+    assert.equal(rComp.competitors[0].score, '0', 'Modal must adopt live 0-0 score over stale 0-1');
+    assert.equal(rComp.competitors[1].score, '0', 'Modal must adopt live 0-0 score over stale 0-1');
+
+    // 2. LiveScore incident parser must not use lagging live infoData 0-0 to mark valid live goal as VAR disallowed
+    assert.ok(syncJs.includes('const canStrictDemoteGoals = hasAuthScore && (isFinishedPre || incsHasTr);'), 'Live VAR demotion must require FT or incsData Tr1/Tr2 (never lagging live infoData)');
+
+    // 3. El Salvador alias unifies Internacional Santa Tecla & Inter FA
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Internacional Santa Tecla')), 'intersantatecla');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Inter FA')), 'intersantatecla');
+    assert.ok(appJs.includes("'intersantatecla'") && appJs.includes("return 'slv.1';"), 'Frontend must unify El Salvador league & Inter FA alias');
+
+    // 4. Beautified telemetry retry buttons & card styles
+    assert.ok(stylesCss.includes('.btn-telemetry-retry') && stylesCss.includes('.telemetry-retry-card'), 'styles.css must define beautified telemetry retry button and card');
+    assert.ok(appJs.includes('class="btn-telemetry-retry"'), 'Telemetry modal retry buttons must use .btn-telemetry-retry');
 });

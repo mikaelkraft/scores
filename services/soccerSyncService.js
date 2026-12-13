@@ -1617,6 +1617,16 @@ const TEAM_NAME_ALIASES = {
     'red star belgrade': 'red star belgrade',
     'sint-truidense': 'sint truiden',
     'sint truidense': 'sint truiden',
+    'internacional santa tecla': 'intersantatecla',
+    'internacionalsantatecla': 'intersantatecla',
+    'inter santa tecla': 'intersantatecla',
+    'intersantatecla': 'intersantatecla',
+    'inter fa': 'intersantatecla',
+    'interfa': 'intersantatecla',
+    'cd luis angel firpo': 'luisangelfirpo',
+    'cdluisangelfirpo': 'luisangelfirpo',
+    'luis angel firpo': 'luisangelfirpo',
+    'luisangelfirpo': 'luisangelfirpo',
     'st.truiden': 'sint truiden',
     'st truiden': 'sint truiden',
     'sint-truiden': 'sint truiden',
@@ -2970,12 +2980,19 @@ async function fetchLiveScoreMatchDetails(eventId) {
             }
         }
 
-        // Pre-extract authentic score from LiveScore incidents/info payloads so incident parsing can validate against Tr1/Tr2
-        const rawTr1 = incsData?.Tr1 ?? infoData?.Tr1;
-        const rawTr2 = incsData?.Tr2 ?? infoData?.Tr2;
+        // Pre-extract authentic score from LiveScore incidents/info payloads so incident parsing can validate against Tr1/Tr2.
+        // Note: On LIVE matches, infoData often lags by several minutes at 0-0 after a goal is scored in incsData!
+        // Only treat Tr1/Tr2 as a strict VAR-overturn ceiling when the match is FINISHED or incsData itself carries Tr1/Tr2.
+        const rawEpsPre = String(incsData?.Eps || infoData?.Eps || '').trim();
+        const isFinishedPre = /^(FT|AET|AP|Final)/i.test(rawEpsPre);
+        const incsHasTr = incsData?.Tr1 !== undefined && incsData?.Tr1 !== null && incsData?.Tr1 !== ''
+            && incsData?.Tr2 !== undefined && incsData?.Tr2 !== null && incsData?.Tr2 !== '';
+        const rawTr1 = incsHasTr ? incsData.Tr1 : infoData?.Tr1;
+        const rawTr2 = incsHasTr ? incsData.Tr2 : infoData?.Tr2;
         const parsedAuthH = (rawTr1 !== undefined && rawTr1 !== null && rawTr1 !== '') ? Number(rawTr1) : NaN;
         const parsedAuthA = (rawTr2 !== undefined && rawTr2 !== null && rawTr2 !== '') ? Number(rawTr2) : NaN;
         const hasAuthScore = Number.isFinite(parsedAuthH) && Number.isFinite(parsedAuthA);
+        const canStrictDemoteGoals = hasAuthScore && (isFinishedPre || incsHasTr);
 
         // 2. Key events / match timeline (goals, cards, substitutions)
         if (incsData?.Incs) {
@@ -3071,10 +3088,11 @@ async function fetchLiveScoreMatchDetails(eventId) {
                 }
             }
 
-            // Drop/demote scoring events that exceed authoritative Tr1/Tr2 or final Sc progression (VAR overturns & phantom incidents)
+            // Drop/demote scoring events that exceed authoritative Tr1/Tr2 (ONLY when match is FT or incsData itself has Tr1/Tr2,
+            // never letting a lagging 0-0 infoData falsely mark a valid live goal as "VAR disallowed"!)
             if (keyEvents.length) {
-                let lastH = hasAuthScore ? parsedAuthH : null;
-                let lastA = hasAuthScore ? parsedAuthA : null;
+                let lastH = canStrictDemoteGoals ? parsedAuthH : null;
+                let lastA = canStrictDemoteGoals ? parsedAuthA : null;
                 if (lastH == null || lastA == null) {
                     for (const ke of keyEvents) {
                         if (ke.scoringPlay && Array.isArray(ke.Sc) && ke.Sc.length >= 2) {
@@ -3088,8 +3106,8 @@ async function fetchLiveScoreMatchDetails(eventId) {
                     for (const ke of keyEvents) {
                         if (ke.scoringPlay && Array.isArray(ke.Sc) && ke.Sc.length >= 2) {
                             const nh = Number(ke.Sc[0]), na = Number(ke.Sc[1]);
-                            // Skip goal events that regress or exceed authoritative final Tr1/Tr2
-                            if ((nh + na < runH + runA) || (hasAuthScore && (nh > lastH || na > lastA))) {
+                            // Skip goal events that regress or exceed authoritative final/incs Tr1/Tr2
+                            if ((nh + na < runH + runA) || (canStrictDemoteGoals && (nh > lastH || na > lastA))) {
                                 ke.scoringPlay = false;
                                 ke.Sc = undefined;
                                 ke.type = { text: 'VAR', type: 'VAR' };
@@ -3103,7 +3121,7 @@ async function fetchLiveScoreMatchDetails(eventId) {
                     // If still more scoring markers than final total (including 0-0 draws), demote extras from the end
                     const finalTot = lastH + lastA;
                     let scored = cleaned.filter(k => k.scoringPlay).length;
-                    if (scored > finalTot && finalTot >= 0) {
+                    if (canStrictDemoteGoals && scored > finalTot && finalTot >= 0) {
                         for (let i = cleaned.length - 1; i >= 0 && scored > finalTot; i--) {
                             if (cleaned[i].scoringPlay) {
                                 cleaned[i].scoringPlay = false;
@@ -3123,11 +3141,11 @@ async function fetchLiveScoreMatchDetails(eventId) {
         }
 
         // 2b. Extract authentic score & status from LiveScore incidents/info payloads (or latest goal Sc)
-        if (hasAuthScore) {
+        if (canStrictDemoteGoals) {
             result.score = { home: parsedAuthH, away: parsedAuthA };
         } else if (Array.isArray(result.keyEvents) && result.keyEvents.length) {
-            let bestH = -1;
-            let bestA = -1;
+            let bestH = hasAuthScore ? parsedAuthH : -1;
+            let bestA = hasAuthScore ? parsedAuthA : -1;
             for (const ke of result.keyEvents) {
                 if (ke.scoringPlay && Array.isArray(ke.Sc) && ke.Sc.length >= 2) {
                     const hNum = Number(ke.Sc[0]);
@@ -3141,6 +3159,8 @@ async function fetchLiveScoreMatchDetails(eventId) {
             if (bestH >= 0 && bestA >= 0) {
                 result.score = { home: bestH, away: bestA };
             }
+        } else if (hasAuthScore) {
+            result.score = { home: parsedAuthH, away: parsedAuthA };
         }
 
         const rawEps = String(incsData?.Eps || infoData?.Eps || '').trim();

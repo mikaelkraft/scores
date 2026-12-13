@@ -830,6 +830,13 @@
             league.name = humanizeFrontendLeagueName(rawSlug, rawName, league.country);
         }
 
+        // Unify El Salvador Primera División variants so ESPN & LiveScore never split into two headers
+        if (/primera\s+divisi[oó]n\s+de\s+el\s+salvador/i.test(blob) || rawSlug === 'slv.1' || /salvadoran\.primera/i.test(rawSlug)) {
+            league.slug = 'slv.1';
+            league.name = 'Primera División de El Salvador';
+            league.country = 'El Salvador';
+            return 'slv.1';
+        }
         // Unify French Première Ligue (women's top flight) & Austrian Bundesliga so split/mislabeled feeds collapse into one header
         if (/\bpremi[eè]re\s+ligue\b|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(blob)) {
             league.slug = 'fra.w.1';
@@ -1148,6 +1155,8 @@
             .replace(/\b(?:fk\s+)?crvena\s+zvezda\b|\bred\s+star\s+belgrade\b/g, 'redstarbelgrade')
             .replace(/\bsint[- ]?truidense\b|\bst\.?\s*truiden\b|\bsint[- ]?truiden\b/g, 'sinttruiden')
             .replace(/\binter\s+club\s+d['']?escaldes\b|\binter\s+d['']?escaldes\b|\binter\s+escaldes\b/g, 'interescaldes')
+            .replace(/\binternacional\s+santa\s+tecla\b|\binter\s+santa\s+tecla\b|\binter\s+fa\b/g, 'intersantatecla')
+            .replace(/\b(?:cd\s+)?luis\s+angel\s+firpo\b/g, 'luisangelfirpo')
             .replace(/\bf\.?\s*c\.?\s*k[oø]benhavn\b|\bfc\s+copenhagen\b|\bcopenhagen\b|\bkobenhavn\b/g, 'fccopenhagen')
             .replace(/\bborac\s+banja\s+luka\b/g, 'boracbanjaluka')
             .replace(/\bstade\s+rennais\b|\brennes\b/g, 'rennes')
@@ -4786,19 +4795,19 @@
             loadMatchDetails(eventId, false, leagueSlug, matchContext);
         };
         if (!summary) {
-            const errMsg = summaryError?.message || 'Match telemetry timed out. Tap Retry to fetch stats and timeline.';
+            const errMsg = summaryError?.message || 'Match telemetry timed out. Tap below to reload live stats and events.';
+            const retrySvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+            const retryBox = `<div class="telemetry-retry-card"><span class="telemetry-retry-icon" aria-hidden="true">${retrySvg}</span><h4 class="telemetry-retry-title">Telemetry Sync Interrupted</h4><p class="telemetry-retry-desc">${escapeHtml(errMsg)}</p><button type="button" class="btn-telemetry-retry" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">${retrySvg}<span>Retry Stats &amp; Timeline</span></button></div>`;
             if (elements['dialog-content']) {
                 const optHint = elements['dialog-content'].querySelector('.optimistic-sync-hint');
                 const tlTab = elements['dialog-content'].querySelector('#drawer-tab-timeline');
                 const stTab = elements['dialog-content'].querySelector('#drawer-tab-stats');
                 if (optHint) optHint.remove();
                 if (tlTab || stTab) {
-                    const retryBox = `<div class="content-state" style="padding:18px 12px;"><span class="empty-icon">↻</span><p style="font-size:13px; color:var(--text-muted); margin:6px 0 10px;">${escapeHtml(errMsg)}</p><button type="button" class="btn-secondary" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">Retry Loading Stats &amp; Timeline</button></div>`;
                     if (tlTab) tlTab.innerHTML = retryBox;
                     if (stTab) stTab.innerHTML = retryBox;
                 } else {
-                    elements['dialog-content'].innerHTML = `<div class="content-state"><span class="empty-icon">!</span><p>${escapeHtml(errMsg)}</p>
-                    <button type="button" class="btn-secondary" style="margin-top:12px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">Retry</button></div>`;
+                    elements['dialog-content'].innerHTML = retryBox;
                 }
             }
             return;
@@ -5005,18 +5014,19 @@
             bestDetail = 'FT';
         }
 
-        // Reconcile score across summary header, home board matchContext (both flat & ESPN-shaped), and goal timeline score tags
+        // Reconcile score & clock across summary header, home board matchContext (both flat & ESPN-shaped), and goal timeline score tags
         let bestH = parseScore(homeComp.score);
         let bestA = parseScore(awayComp.score);
         const ctxH = parseScore(matchContext?.home?.score ?? ctxHomeComp?.score);
         const ctxA = parseScore(matchContext?.away?.score ?? ctxAwayComp?.score);
-
-        if (ctxH !== null && ctxA !== null && (bestH === null || bestA === null || (ctxH + ctxA) > (bestH + bestA))) {
-            bestH = ctxH;
-            bestA = ctxA;
-        }
+        const sumClockRank = parseLiveClockRank(bestDetail);
+        const ctxClockRank = parseLiveClockRank(ctxDetail);
+        const ctxIsLive = !ctxCompleted && Boolean(ctxStatus.isLive || ctxState === 'in');
 
         const allEvs = [...(summary.keyEvents || []), ...(comp.details || []), ...(plays || [])];
+        let confirmedGoalCount = 0;
+        let timelineBestH = null;
+        let timelineBestA = null;
         for (const ev of allEvs) {
             const typeStr = String(ev?.type?.text || ev?.type || '');
             const evText = String(ev?.text || '');
@@ -5026,23 +5036,54 @@
                 /\b(goal|own goal|penalty\s*-\s*scored|penalty\s+goal)\b/i.test(typeStr)
             );
             if (!isGoal) continue;
+            confirmedGoalCount++;
             if (Array.isArray(ev.Sc) && ev.Sc.length >= 2) {
                 const gh = parseScore(ev.Sc[0]);
                 const ga = parseScore(ev.Sc[1]);
-                if (gh !== null && ga !== null && (bestH === null || bestA === null || (gh + ga) > (bestH + bestA))) {
-                    bestH = gh;
-                    bestA = ga;
+                if (gh !== null && ga !== null && (timelineBestH === null || (gh + ga) >= (timelineBestH + timelineBestA))) {
+                    timelineBestH = gh;
+                    timelineBestA = ga;
                 }
             }
             const mTag = evText.match(/\((\d+)\s*[-–:]\s*(\d+)\)\s*$/);
             if (mTag) {
                 const gh = parseScore(mTag[1]);
                 const ga = parseScore(mTag[2]);
-                if (gh !== null && ga !== null && (bestH === null || bestA === null || (gh + ga) > (bestH + bestA))) {
-                    bestH = gh;
-                    bestA = ga;
+                if (gh !== null && ga !== null && (timelineBestH === null || (gh + ga) >= (timelineBestH + timelineBestA))) {
+                    timelineBestH = gh;
+                    timelineBestA = ga;
                 }
             }
+        }
+
+        // Advance live clock if home board is ahead (e.g. board at 112' vs stale summary at 90+7')
+        if (!bestCompleted && ctxIsLive && ctxClockRank > sumClockRank && ctxDetail) {
+            bestLive = true;
+            bestDetail = ctxDetail;
+        }
+
+        // VAR overturn / stale summary score guard:
+        // If live board is strictly newer in clock (e.g. 112' vs 90+7') OR at same/newer clock with 0 confirmed goals
+        // in a populated timeline (e.g. only yellow cards), trust the live board score (e.g. 0-0) over stale 0-1/1-0!
+        const boardOverridesStaleScore = Boolean(
+            ctxH !== null && ctxA !== null &&
+            bestH !== null && bestA !== null &&
+            (ctxH + ctxA) < (bestH + bestA) &&
+            confirmedGoalCount === 0 &&
+            (ctxClockRank >= sumClockRank + 2 || (ctxClockRank >= sumClockRank && allEvs.length > 0))
+        );
+
+        if (boardOverridesStaleScore) {
+            bestH = ctxH;
+            bestA = ctxA;
+        } else if (ctxH !== null && ctxA !== null && (bestH === null || bestA === null || (ctxH + ctxA) > (bestH + bestA))) {
+            bestH = ctxH;
+            bestA = ctxA;
+        }
+
+        if (!boardOverridesStaleScore && timelineBestH !== null && timelineBestA !== null && (bestH === null || bestA === null || (timelineBestH + timelineBestA) > (bestH + bestA))) {
+            bestH = timelineBestH;
+            bestA = timelineBestA;
         }
 
         const finalState = bestCompleted ? 'post' : (bestLive ? 'in' : (sumState || 'pre'));
@@ -6196,7 +6237,7 @@
                             <span style="min-width:42px; font-weight:700; color:var(--color-primary);">${escapeHtml(goal.clock || '—')}</span>
                             <span>⚽ <strong>${escapeHtml(athleteName)}</strong>${teamName ? ` <span style="color:var(--text-muted);">(${escapeHtml(teamName)})</span>` : ''}</span>
                         </div>`;
-                    }).join('') : '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;"><p style="color:var(--text-muted); font-size:13px; margin:0;">No play-by-play events recorded yet.</p><button type="button" class="btn-secondary" style="font-size:11.5px; padding:4px 10px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">↻ Refresh events</button></div>')))}</div>
+                    }).join('') : '<div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:12px 14px; border-radius:12px; background:var(--bg-canvas); border:1px solid var(--border-subtle);"><p style="color:var(--text-muted); font-size:13px; margin:0;">No play-by-play events recorded yet.</p><button type="button" class="btn-telemetry-retry compact" onclick="window.__norraRetryMatch && window.__norraRetryMatch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh Events</span></button></div>')))}</div>
                     <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-muted);">
                         <span>Live telemetry &amp; incidents</span>
                         <a href="https://sportscore.com/" rel="dofollow" target="_blank" title="Powered by SportScore" aria-label="Powered by SportScore" style="display:inline-flex; align-items:center; gap:5px; text-decoration:none; color:inherit; font-weight:600;">
@@ -6451,19 +6492,19 @@
                             <p class="skel-caption">Loading lifetime Head-to-Head archive…</p>
                         </div>
                     ` : (!predictions && summary?._predictionsFailed) ? `
-                        <div style="background:var(--bg-canvas); border:1px dashed var(--border-subtle); border-radius:10px; padding:20px 16px; text-align:center; margin-bottom:20px;">
-                            <div style="font-size:24px; margin-bottom:6px;">↻</div>
-                            <div style="font-size:14px; font-weight:700; color:var(--text-main); margin-bottom:4px;">Head-to-Head Archive Timed Out</div>
-                            <p style="font-size:12.5px; color:var(--text-muted); margin:0 auto 12px; max-width:440px;">Could not load historical meetings on this attempt. Tap below to reload.</p>
-                            <button type="button" class="btn-secondary" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">↻ Reload Head-to-Head</button>
+                        <div class="telemetry-retry-card">
+                            <span class="telemetry-retry-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></span>
+                            <h4 class="telemetry-retry-title">Head-to-Head Archive Timed Out</h4>
+                            <p class="telemetry-retry-desc">Could not load historical meetings on this attempt. Tap below to reload.</p>
+                            <button type="button" class="btn-telemetry-retry" onclick="window.__norraRetryMatch && window.__norraRetryMatch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Reload Head-to-Head</span></button>
                         </div>
                     ` : `
                         <!-- First Recorded Meeting Fallback: Only shown when H2H API actually confirmed 0 historical meetings -->
-                        <div style="background:var(--bg-canvas); border:1px dashed var(--border-subtle); border-radius:10px; padding:18px 16px; text-align:center; margin-bottom:20px;">
+                        <div style="background:var(--bg-canvas); border:1px dashed var(--border-subtle); border-radius:12px; padding:18px 16px; text-align:center; margin-bottom:20px;">
                             <div style="font-size:24px; margin-bottom:4px;">⚔️</div>
                             <div style="font-size:14.5px; font-weight:700; color:var(--text-main); margin-bottom:4px;">First Recorded Encounter</div>
-                            <p style="font-size:12.5px; color:var(--text-muted); margin:0 auto; max-width:480px;">No prior official meetings were found across our archive. Showing each team's last 5 played matches below to compare current form.</p>
-                            <button type="button" class="btn-secondary" style="margin-top:10px; font-size:11.5px; padding:4px 12px;" onclick="window.__norraRetryMatch && window.__norraRetryMatch()">↻ Re-check H2H</button>
+                            <p style="font-size:12.5px; color:var(--text-muted); margin:0 auto 12px; max-width:480px;">No prior official meetings were found across our archive. Showing each team's last 5 played matches below to compare current form.</p>
+                            <button type="button" class="btn-telemetry-retry compact" onclick="window.__norraRetryMatch && window.__norraRetryMatch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Re-check H2H</span></button>
                         </div>
 
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-bottom:20px;">

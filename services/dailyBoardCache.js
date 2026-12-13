@@ -860,12 +860,12 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
         };
     }
 
-    // 1. Resolve authoritative status
+    // 1. Resolve authoritative status (always pick the live candidate with the HIGHEST clock minute!)
     let bestStatus = curStatus;
-    const anyLiveWithConcreteClock = candidates.find(c =>
-        c.status.isLive &&
-        /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(String(c.status.clock || c.status.detail || '').trim())
-    );
+    const liveCandidatesWithClock = candidates
+        .filter(c => c.status.isLive && /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(String(c.status.clock || c.status.detail || '').trim()))
+        .sort((a, b) => parseClockMinutes({ status: b.status }) - parseClockMinutes({ status: a.status }));
+    const anyLiveWithConcreteClock = liveCandidatesWithClock[0] || null;
     const anyCompleted = candidates.find(c => c.status.completed);
 
     if (anyCompleted) {
@@ -896,13 +896,33 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
     }
 
     // 2. Resolve authoritative score:
-    // If LiveScore explicitly reports a completed FT score (Tr1/Tr2), trust it over stale/corrupted higher scores;
-    // otherwise take the highest non-regressing score among authoritative candidates.
+    // - If LiveScore explicitly reports a completed FT score (Tr1/Tr2), trust it over stale/corrupted higher scores.
+    // - During live play, if a strictly fresher live clock (e.g. board at 112' vs stale summary at 90+7') reports
+    //   a lower score (e.g. 0-0 after VAR overturn or entering ET with 0 confirmed goals in timeline), trust the fresher live clock!
+    // - Otherwise take the highest non-regressing score among authoritative candidates.
     let bestH = curH;
     let bestA = curA;
+    const scoredLiveWithClock = liveCandidatesWithClock.filter(c => c.home !== null && c.away !== null);
+    const freshestLive = scoredLiveWithClock[0] || null;
+    const curClockMin = parseClockMinutes({ status: curStatus });
+    const freshestClockMin = freshestLive ? parseClockMinutes({ status: freshestLive.status }) : 0;
+    const hasConfirmedTimelineGoals = Boolean(timelineScore && (timelineScore.home + timelineScore.away) > 0);
+    const summaryHasUnconfirmedHigherScore = Boolean(
+        freshestLive &&
+        curH !== null && curA !== null &&
+        (freshestLive.home + freshestLive.away) < (curH + curA) &&
+        (
+            (freshestClockMin >= curClockMin + 2 && !hasConfirmedTimelineGoals) ||
+            (freshestLive.source !== 'summary' && freshestClockMin >= curClockMin && !hasConfirmedTimelineGoals && Array.isArray(summary.keyEvents) && summary.keyEvents.length > 0)
+        )
+    );
+
     if (lsExplicitFinalScore) {
         bestH = lsExplicitFinalScore.home;
         bestA = lsExplicitFinalScore.away;
+    } else if (summaryHasUnconfirmedHigherScore) {
+        bestH = freshestLive.home;
+        bestA = freshestLive.away;
     } else {
         for (const c of candidates) {
             if (c.home === null || c.away === null) continue;
