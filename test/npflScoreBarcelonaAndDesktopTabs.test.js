@@ -1107,3 +1107,131 @@ test('Live 0-0 ET board overrides stale 0-1 summary (Rosario vs River Plate), li
     assert.ok(stylesCss.includes('.btn-telemetry-retry') && stylesCss.includes('.telemetry-retry-card'), 'styles.css must define beautified telemetry retry button and card');
     assert.ok(appJs.includes('class="btn-telemetry-retry"'), 'Telemetry modal retry buttons must use .btn-telemetry-retry');
 });
+
+test('Numeric clock seconds never display as 120 on freshly kicked-off matches, stale cross-date NPFL ESPN IDs are rejected & purged, and Guatemala/Israel leagues never double', async () => {
+    const serializer = require('../services/soccerSerializer');
+    const dailyBoardCache = require('../services/dailyBoardCache');
+    const syncSvc = require('../services/soccerSyncService');
+    const soccerCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'soccerController.js'), 'utf8');
+    const footballCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+    const syncJs = fs.readFileSync(path.join(ROOT, 'services', 'soccerSyncService.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+
+    // 1. Numeric seconds (clock: 120, 2700) convert to 2', 45' — NEVER 120', while displayClock takes priority over numeric seconds (60 -> 1') and bare minute 72 stays 72'!
+    assert.equal(serializer.formatClockString(120), "2'");
+    assert.equal(serializer.formatClockString(2700), "45'");
+    assert.equal(serializer.formatClockString(72), "72'");
+    assert.equal(serializer.formatMatchClock({ clock: 60, displayClock: "1'" }), "1'");
+    assert.equal(serializer.formatMatchClock({ clock: 120, displayClock: "2'" }), "2'");
+    assert.equal(serializer.formatClockString("6'"), "6'");
+
+    // Freshly kicked-off Inter Lagos vs Rivers United (6' elapsed) with numeric clock: 120 must stay 6', NEVER 120'!
+    const nowMs = Date.now();
+    const kickedOff6mAgo = new Date(nowMs - 6 * 60 * 1000).toISOString();
+    const freshSummary = {
+        header: {
+            competitions: [{
+                date: kickedOff6mAgo,
+                status: {
+                    state: 'in',
+                    isLive: true,
+                    completed: false,
+                    clock: 120,
+                    displayClock: "2'",
+                    detail: "2'",
+                    type: { state: 'in', completed: false, shortDetail: "2'" }
+                },
+                competitors: [
+                    { homeAway: 'home', score: '0', winner: false, team: { displayName: 'Inter Lagos' } },
+                    { homeAway: 'away', score: '0', winner: false, team: { displayName: 'Rivers United FC' } }
+                ],
+                details: []
+            }]
+        },
+        keyEvents: []
+    };
+    const freshBoardMatch = {
+        id: 'inter-lagos-rivers-1',
+        league_slug: 'nga.cup',
+        date: kickedOff6mAgo,
+        status: { state: 'in', isLive: true, completed: false, clock: "6'", detail: "6'" },
+        home: { name: 'Inter Lagos', score: 0 },
+        away: { name: 'Rivers United FC', score: 0 }
+    };
+    dailyBoardCache.reconcileSummaryWithBoardAndEvents(freshSummary, { boardMatch: freshBoardMatch, nowMs });
+    assert.equal(freshSummary.header.competitions[0].status.detail, "6'", 'Freshly kicked-off match must show 6 min from board, never 120');
+
+    // Even if a corrupt summary literally arrives with clock: "120'" 6 minutes after kickoff, elapsed-time plausibility blocks it!
+    const corrupt120Summary = {
+        header: {
+            competitions: [{
+                date: kickedOff6mAgo,
+                status: {
+                    state: 'in',
+                    isLive: true,
+                    completed: false,
+                    clock: "120'",
+                    displayClock: "120'",
+                    detail: "120'",
+                    type: { state: 'in', completed: false, shortDetail: "120'" }
+                },
+                competitors: [
+                    { homeAway: 'home', score: '0', winner: false, team: { displayName: 'Inter Lagos' } },
+                    { homeAway: 'away', score: '0', winner: false, team: { displayName: 'Rivers United FC' } }
+                ],
+                details: []
+            }]
+        },
+        keyEvents: []
+    };
+    dailyBoardCache.reconcileSummaryWithBoardAndEvents(corrupt120Summary, { boardMatch: freshBoardMatch, nowMs });
+    assert.equal(corrupt120Summary.header.competitions[0].status.detail, "6'", 'Implausible 120 clock on 6-minute-old match must be rejected in favor of 6');
+
+    // 2. Stale cross-date ESPN summary (May 24, 2026 FT 1-0) must NEVER heal/poison Dec 14, 2026 NPFL board entry
+    dailyBoardCache.clearBoardCache();
+    dailyBoardCache.setReadyBoard('20261214', [{
+        id: '1881289',
+        league_slug: 'nga.1',
+        scoreboard_date: '20261214',
+        date: '2026-12-14T15:00:00.000Z',
+        status: { state: 'pre', completed: false, isLive: false, detail: 'Scheduled', clock: '' },
+        home: { name: 'Shooting Stars SC', score: null },
+        away: { name: 'Niger Tornadoes', score: null }
+    }]);
+    const oldMay24Summary = {
+        header: {
+            competitions: [{
+                date: '2026-05-24T15:00:00.000Z',
+                status: { state: 'post', completed: true, isLive: false, detail: 'FT', clock: 'FT', type: { state: 'post', completed: true, shortDetail: 'FT' } },
+                competitors: [
+                    { homeAway: 'home', score: '1', winner: true, team: { displayName: 'Niger Tornadoes' } },
+                    { homeAway: 'away', score: '0', winner: false, team: { displayName: 'Shooting Stars SC' } }
+                ],
+                details: []
+            }]
+        },
+        keyEvents: []
+    };
+    dailyBoardCache.reconcileSummaryWithBoardAndEvents(oldMay24Summary, {
+        boardMatch: dailyBoardCache.getReadyBoard('20261214').matches[0],
+        matchId: '1881289',
+        nowMs: Date.parse('2026-12-14T15:05:00.000Z')
+    });
+    const npflBoardAfter = dailyBoardCache.getReadyBoard('20261214').matches[0];
+    assert.equal(npflBoardAfter.status.state, 'pre', 'May 24 FT summary must NOT overwrite Dec 14 scheduled NPFL board match');
+    assert.equal(npflBoardAfter.home.score, null, 'Dec 14 NPFL board score must remain null');
+    dailyBoardCache.clearBoardCache();
+
+    // Controllers must enforce ±3-day espnDateVerified and purge poisoned source.espn_id from MongoDB
+    assert.ok(soccerCtrl.includes('let espnDateVerified = true;') && soccerCtrl.includes("$unset: { 'source.espn_id': '' }"), 'soccerController must verify ESPN date proximity and purge poisoned source.espn_id');
+    assert.ok(footballCtrl.includes('let espnDateVerified = true;') && footballCtrl.includes('let espnBoxDateVerified = true;'), 'footballApiController must verify ESPN date proximity on summary and predictions-context');
+    assert.ok(syncJs.includes("slug === 'nga.1' || state === 'pre' || isPostponed"), 'ingestLiveScoreStageEvents must scrub poisoned source.espn_id on NPFL/pre/postponed rows');
+
+    // 3. Guatemala & Israel league dedup + team aliases + global identical-header merger
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Antigua Guatemala')), 'antiguagfc');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Antigua GFC')), 'antiguagfc');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Club Xelaju')), 'xelajumc');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Xelajú MC')), 'xelajumc');
+    assert.ok(appJs.includes("return 'gua.1';") && appJs.includes("return 'isr.1';"), 'Frontend must canonicalize Guatemalan Liga Nacional & Israeli Premier League');
+    assert.ok(appJs.includes('const mergedByHeader = new Map();'), 'renderAllLeaguesGrouped must globally merge groups with identical (name, country) headers');
+});

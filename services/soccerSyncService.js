@@ -882,7 +882,11 @@ async function ingestLiveScoreStageEvents(slug, stage, now = new Date(), { tzOff
         ops.push({
             updateOne: {
                 filter: { 'source.provider': 'livescore', league_slug: slug, 'source.event_id': eid },
-                update: { $set: doc, $setOnInsert: { created_at: now } },
+                update: {
+                    $set: doc,
+                    $setOnInsert: { created_at: now },
+                    ...(slug === 'nga.1' || state === 'pre' || isPostponed ? { $unset: { 'source.espn_id': '' } } : {})
+                },
                 upsert: true
             }
         });
@@ -1627,6 +1631,16 @@ const TEAM_NAME_ALIASES = {
     'cdluisangelfirpo': 'luisangelfirpo',
     'luis angel firpo': 'luisangelfirpo',
     'luisangelfirpo': 'luisangelfirpo',
+    'antigua guatemala': 'antiguagfc',
+    'antiguaguatemala': 'antiguagfc',
+    'antigua gfc': 'antiguagfc',
+    'antiguagfc': 'antiguagfc',
+    'antigua': 'antiguagfc',
+    'club xelaju': 'xelajumc',
+    'clubxelaju': 'xelajumc',
+    'xelaju mc': 'xelajumc',
+    'xelajumc': 'xelajumc',
+    'xelaju': 'xelajumc',
     'st.truiden': 'sint truiden',
     'st truiden': 'sint truiden',
     'sint-truiden': 'sint truiden',
@@ -3898,7 +3912,12 @@ async function findExistingMatch({ eventId, homeName, awayName, matchDate, score
 async function resolveMatchEspnId(match, rawEventId = '') {
     if (!match) return null;
     if (match.source?.espn_id && /^\d+$/.test(String(match.source.espn_id))) {
-        return String(match.source.espn_id);
+        // Never blindly trust cached espn_id on NPFL LiveScore records (ESPN's nga.1 calendar is a prior season)
+        const isNpflLs = String(match.league_slug || '').toLowerCase() === 'nga.1'
+            && (String(match.source?.provider || '').toLowerCase() === 'livescore' || /^ls:/i.test(String(match.source?.uid || '')));
+        if (!isNpflLs) {
+            return String(match.source.espn_id);
+        }
     }
     const provider = String(match.source?.provider || '').toLowerCase();
     const currentEventId = String(match.source?.event_id || rawEventId || '');

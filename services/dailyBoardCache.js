@@ -697,8 +697,13 @@ function normalizeCandidateState(statusObj) {
     if (!statusObj) return { state: 'unknown', completed: false, isLive: false, clock: '', detail: '' };
     const type = statusObj.type || {};
     const rawState = String(statusObj.state || type.state || '').toLowerCase();
-    const detail = String(statusObj.detail || statusObj.short_detail || type.shortDetail || type.detail || statusObj.clock || '').trim();
-    const clock = String(statusObj.clock || statusObj.displayClock || type.shortDetail || detail || '').trim();
+    // Numeric statusObj.clock (from ESPN / serializeStatus) is raw SECONDS (e.g. 120 = 2'), NEVER minutes!
+    const safeClockStr = (typeof statusObj.clock === 'number')
+        ? (statusObj.clock >= 60 ? `${Math.floor(statusObj.clock / 60)}'` : (statusObj.clock > 0 ? "1'" : ''))
+        : String(statusObj.clock || '').trim();
+    const displayClockStr = String(statusObj.displayClock || '').trim();
+    const detail = String(statusObj.detail || statusObj.short_detail || type.shortDetail || type.detail || displayClockStr || safeClockStr || '').trim();
+    const clock = String(displayClockStr || type.shortDetail || statusObj.short_detail || safeClockStr || detail || '').trim();
     const completed = Boolean(
         statusObj.completed ||
         type.completed ||
@@ -860,10 +865,21 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
         };
     }
 
-    // 1. Resolve authoritative status (always pick the live candidate with the HIGHEST clock minute!)
+    // 1. Resolve authoritative status (always pick the plausible live candidate with the HIGHEST clock minute!)
+    // Guard against bogus 120' clocks on games that just kicked off (e.g. 120 seconds serialized as 120 minutes).
     let bestStatus = curStatus;
-    const liveCandidatesWithClock = candidates
-        .filter(c => c.status.isLive && /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(String(c.status.clock || c.status.detail || '').trim()))
+    const elapsedMin = Number.isFinite(elapsedMs) ? (elapsedMs / 60000) : NaN;
+    const isClockPlausibleForElapsed = (cand) => {
+        if (!Number.isFinite(elapsedMin) || elapsedMin < -5 || elapsedMin > 115) return true;
+        const cMin = parseClockMinutes({ status: cand.status });
+        if (!Number.isFinite(cMin) || cMin <= 0) return true;
+        return cMin <= Math.max(elapsedMin + 25, 50);
+    };
+    const allLiveWithClock = candidates.filter(c =>
+        c.status.isLive && /^(HT|\d{1,3}(?:\+\d{1,2})?'?)$/i.test(String(c.status.clock || c.status.detail || '').trim())
+    );
+    const plausibleLiveWithClock = allLiveWithClock.filter(isClockPlausibleForElapsed);
+    const liveCandidatesWithClock = (plausibleLiveWithClock.length ? plausibleLiveWithClock : allLiveWithClock)
         .sort((a, b) => parseClockMinutes({ status: b.status }) - parseClockMinutes({ status: a.status }));
     const anyLiveWithConcreteClock = liveCandidatesWithClock[0] || null;
     const anyCompleted = candidates.find(c => c.status.completed);
@@ -978,8 +994,13 @@ function reconcileSummaryWithBoardAndEvents(summary, { boardMatch = null, liveMa
     };
 
     // Determine whether dailyBoardCache should be healed with the reconciled score/status
+    // Never let a mismatched-date summary (> 3 days apart) overwrite a live/scheduled board entry!
     let boardNeedsHeal = false;
-    if (boardMatch && bestH !== null && bestA !== null) {
+    const compDateMs = comp.date ? Date.parse(comp.date) : NaN;
+    const boardDateMs = boardMatch?.date ? Date.parse(boardMatch.date) : NaN;
+    const summaryDateMatchesBoard = !Number.isFinite(compDateMs) || !Number.isFinite(boardDateMs)
+        || Math.abs(compDateMs - boardDateMs) <= 3 * 24 * 3600 * 1000;
+    if (boardMatch && summaryDateMatchesBoard && bestH !== null && bestA !== null) {
         const bH = parseNumericScore(boardMatch.home?.score) ?? 0;
         const bA = parseNumericScore(boardMatch.away?.score) ?? 0;
         const bFinished = isMatchFinished(boardMatch);

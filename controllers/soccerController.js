@@ -684,12 +684,21 @@ async function sendSummary(req, res) {
 
         const [espnData, lsData, ssMatch] = await Promise.all([espnTask, lsTask, ssTask]);
 
-        // 1. Merge ESPN telemetry (verified team match to prevent numeric ID collisions)
+        // 1. Merge ESPN telemetry (verified team match AND ±3-day kickoff date match to prevent old matches hijacking current fixtures!)
         if (espnData) {
             let espnTeamsVerified = true;
-            if (espnData.header?.competitions?.[0]?.competitors?.length >= 2) {
+            let espnDateVerified = true;
+            const eComp = espnData.header?.competitions?.[0];
+            if (eComp?.date && match.date) {
+                const eTs = Date.parse(eComp.date);
+                const mTs = new Date(match.date).getTime();
+                if (Number.isFinite(eTs) && Number.isFinite(mTs) && Math.abs(eTs - mTs) > 3 * 24 * 3600 * 1000) {
+                    espnDateVerified = false;
+                }
+            }
+            if (eComp?.competitors?.length >= 2) {
                 const { areTeamNamesMatching } = require('../services/soccerSyncService');
-                const eComps = espnData.header.competitions[0].competitors;
+                const eComps = eComp.competitors;
                 const eH = eComps.find(c => c.homeAway === 'home') || eComps[0];
                 const eA = eComps.find(c => c.homeAway === 'away') || eComps[1];
                 const eHName = eH?.team?.displayName || eH?.team?.name || '';
@@ -699,14 +708,18 @@ async function sendSummary(req, res) {
                         && areTeamNamesMatching(eAName, aName, match.league_slug, match.league_slug);
                 }
             }
-            if (espnTeamsVerified) {
+            if ((!espnTeamsVerified || !espnDateVerified) && match._id && match.source?.espn_id) {
+                // Permanently scrub poisoned cross-date/reversed espn_id (e.g. May 24, 2026 ESPN 757605 on Dec 14 NPFL 1881289)
+                SoccerMatch.updateOne({ _id: match._id }, { $unset: { 'source.espn_id': '' } }).catch(() => {});
+            }
+            if (espnTeamsVerified && espnDateVerified) {
                 if (espnData.boxscore?.teams?.length) summary.boxscore = espnData.boxscore;
                 if (espnData.keyEvents?.length) summary.keyEvents = espnData.keyEvents;
                 if (espnData.rosters?.length) summary.rosters = espnData.rosters;
                 if (espnData.gameInfo) summary.gameInfo = espnData.gameInfo;
                 if (espnData.seasonseries?.length) summary.seasonseries = espnData.seasonseries;
                 if (espnData.lastFiveGames?.length) summary.lastFiveGames = espnData.lastFiveGames;
-                if (espnData.header?.competitions?.[0]) {
+                if (eComp) {
                     summary.header = summary.header || {};
                     summary.header.competitions = espnData.header.competitions;
                     if (espnData.header.season) summary.header.season = espnData.header.season;

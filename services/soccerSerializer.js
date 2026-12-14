@@ -210,19 +210,25 @@ function isConcreteClock(str) {
 
 function formatClockString(val) {
     if (val === undefined || val === null) return '';
+    // Numeric clock >= 120 from ESPN/serializeStatus is elapsed seconds (e.g. 120 -> 2', 180 -> 3', 2700 -> 45')
+    if (typeof val === 'number') {
+        if (!Number.isFinite(val) || val <= 0) return '';
+        if (val >= 120) return `${Math.floor(val / 60)}'`;
+        return `${Math.floor(val)}'`;
+    }
     const s = String(val).trim();
     if (!s) return '';
-    // Raw seconds (e.g. 2700 -> 45', 5400 -> 90')
+    // Raw seconds string (e.g. "120" -> 2', "2700" -> 45', "5400" -> 90')
     if (/^\d{3,}$/.test(s)) {
         const num = Number(s);
-        if (!isNaN(num) && num > 120) {
+        if (!isNaN(num) && num >= 120) {
             return `${Math.floor(num / 60)}'`;
         }
     }
     // Number without apostrophe (e.g. "64" -> "64'")
     if (/^\d{1,3}$/.test(s)) {
         const num = Number(s);
-        if (!isNaN(num) && num > 0 && num <= 130) {
+        if (!isNaN(num) && num > 0 && num < 120) {
             return `${num}'`;
         }
     }
@@ -232,12 +238,13 @@ function formatClockString(val) {
 function formatMatchClock(status = {}, type = {}) {
     const candidates = [
         status?.displayClock,
-        status?.clock,
+        typeof status?.clock === 'string' ? status.clock : null,
         status?.short_detail,
         status?.shortDetail,
         type?.shortDetail,
         status?.detail,
         type?.detail,
+        status?.clock,
         type?.clock
     ];
 
@@ -555,6 +562,7 @@ module.exports = {
     statsToArray,
     sanitizeLogoUrl,
     isConcreteClock,
+    formatClockString,
     formatMatchClock,
     serializeStatus,
     cleanCompetitionName

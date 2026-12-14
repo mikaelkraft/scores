@@ -3049,11 +3049,13 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const leagueFamily = (slug, leagueName = '') => {
             let s = String(slug || '').toLowerCase();
             const ln = String(leagueName || '').toLowerCase();
-            // Alias El Salvador / Saudi Pro League / French Première Ligue / Austrian Bundesliga
+            // Alias El Salvador / Saudi Pro League / French Première Ligue / Austrian Bundesliga / Guatemala / Israel
             if (/salvador|slv\./.test(s) || /primera\s+divisi[oó]n\s+de\s+el\s+salvador|el\s+salvador/.test(ln)) s = 'slv.1';
             if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') s = 'ksa.1';
             if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/.test(ln)) s = 'fra.w.1';
             if (/austrian\s+bundesliga/.test(ln)) s = 'aut.1';
+            if (/guatemalan\s+liga\s+nacional|liga\s+nacional\s+de\s+guatemala/.test(ln) || s === 'gua.1') s = 'gua.1';
+            if (/israeli\s+premier\s+league|ligat\s+ha'?al/.test(ln) || s === 'isr.1') s = 'isr.1';
             // Keep gender in family key
             const women = /\.w\./.test(s) || /women|femenil|feminine|premi[eè]re\s+ligue|arkema/.test(`${s} ${ln}`);
             s = s.replace(/\.w\./g, '.').replace(/\.w$/,'');
@@ -3159,6 +3161,22 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.slug = 'slv.1';
                         m.league.name = 'Primera División de El Salvador';
                         m.league.country = 'El Salvador';
+                    }
+                } else if (/guatemalan\s+liga\s+nacional|liga\s+nacional\s+de\s+guatemala/i.test(lgNameRaw) || slug === 'gua.1') {
+                    slug = 'gua.1';
+                    m.league_slug = 'gua.1';
+                    if (m.league) {
+                        m.league.slug = 'gua.1';
+                        m.league.name = 'Guatemalan Liga Nacional';
+                        m.league.country = 'Guatemala';
+                    }
+                } else if (/israeli\s+premier\s+league|ligat\s+ha'?al/i.test(lgNameRaw) || slug === 'isr.1') {
+                    slug = 'isr.1';
+                    m.league_slug = 'isr.1';
+                    if (m.league) {
+                        m.league.slug = 'isr.1';
+                        m.league.name = 'Israeli Premier League';
+                        m.league.country = 'Israel';
                     }
                 } else if (/austrian\s+bundesliga/i.test(lgNameRaw) || slug === 'aut.1') {
                     slug = 'aut.1';
@@ -5179,7 +5197,17 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
         let hydratedHomeStats = match.home?.stats instanceof Map ? Object.fromEntries(match.home.stats) : { ...(match.home?.stats || {}) };
         let hydratedAwayStats = match.away?.stats instanceof Map ? Object.fromEntries(match.away.stats) : { ...(match.away?.stats || {}) };
 
-        if (espnSummary?.boxscore?.teams?.length) {
+        // Verify ESPN summary belongs to THIS fixture date (±3 days) before merging match-level boxscore stats
+        // (keeps historical headToHeadGames/seasonseries intact while blocking stale prior-season boxscores)
+        let espnBoxDateVerified = true;
+        if (espnSummary?.header?.competitions?.[0]?.date && match.date) {
+            const eTs = Date.parse(espnSummary.header.competitions[0].date);
+            const mTs = new Date(match.date).getTime();
+            if (Number.isFinite(eTs) && Number.isFinite(mTs) && Math.abs(eTs - mTs) > 3 * 24 * 60 * 60 * 1000) {
+                espnBoxDateVerified = false;
+            }
+        }
+        if (espnSummary?.boxscore?.teams?.length && espnBoxDateVerified) {
             const eH = extractBoxscoreStatsMap(espnSummary.boxscore, 'home');
             const eA = extractBoxscoreStatsMap(espnSummary.boxscore, 'away');
             if (Object.keys(eH).length >= Object.keys(hydratedHomeStats).length) hydratedHomeStats = { ...hydratedHomeStats, ...eH };
@@ -6605,8 +6633,10 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                 });
 
                 let espnTeamsVerified = true;
+                let espnDateVerified = true;
                 if (espnData?.header?.competitions?.[0]?.competitors?.length >= 2) {
-                    const eComps = espnData.header.competitions[0].competitors;
+                    const eComp0 = espnData.header.competitions[0];
+                    const eComps = eComp0.competitors;
                     const eH = eComps.find(c => c.homeAway === 'home') || eComps[0];
                     const eA = eComps.find(c => c.homeAway === 'away') || eComps[1];
                     const eHName = eH?.team?.displayName || eH?.team?.name || '';
@@ -6617,9 +6647,21 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                         espnTeamsVerified = areTeamNamesMatching(eHName, mHName, match.league_slug, match.league_slug)
                             && areTeamNamesMatching(eAName, mAName, match.league_slug, match.league_slug);
                     }
+                    const espnDateRaw = eComp0.date || espnData.header?.competitions?.[0]?.startDate;
+                    if (espnDateRaw && match.date) {
+                        const eTs = Date.parse(espnDateRaw);
+                        const mTs = new Date(match.date).getTime();
+                        if (Number.isFinite(eTs) && Number.isFinite(mTs) && Math.abs(eTs - mTs) > 3 * 24 * 60 * 60 * 1000) {
+                            espnDateVerified = false;
+                        }
+                    }
                 }
 
-                if (espnData && espnTeamsVerified) {
+                if (espnData && (!espnTeamsVerified || !espnDateVerified) && match._id && match.source?.espn_id) {
+                    SoccerMatch.updateOne({ _id: match._id }, { $unset: { 'source.espn_id': '' } }).catch(() => {});
+                }
+
+                if (espnData && espnTeamsVerified && espnDateVerified) {
                     if (espnData.boxscore?.teams?.length) summary.boxscore = espnData.boxscore;
                     if (espnData.keyEvents?.length) summary.keyEvents = espnData.keyEvents;
                     if (espnData.rosters?.length) summary.rosters = espnData.rosters;

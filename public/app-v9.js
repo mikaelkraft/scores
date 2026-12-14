@@ -716,19 +716,25 @@
 
     function formatClockString(val) {
         if (val === undefined || val === null) return '';
+        // Numeric clock >= 120 from ESPN / serializeStatus is elapsed seconds (e.g. 120 -> 2', 180 -> 3', 2700 -> 45')
+        if (typeof val === 'number') {
+            if (!Number.isFinite(val) || val <= 0) return '';
+            if (val >= 120) return `${Math.floor(val / 60)}'`;
+            return `${Math.floor(val)}'`;
+        }
         const s = String(val).trim();
         if (!s || s === '0' || s === "0'" || s === '00' || s === '00:00') return '';
-        // If raw seconds (e.g. 2700 -> 45', 5400 -> 90')
+        // If raw seconds string (e.g. "120" -> 2', "2700" -> 45', "5400" -> 90')
         if (/^\d{3,}$/.test(s)) {
             const num = Number(s);
-            if (!isNaN(num) && num > 120) {
+            if (!isNaN(num) && num >= 120) {
                 return `${Math.floor(num / 60)}'`;
             }
         }
         // If number without apostrophe (e.g. "64" -> "64'")
         if (/^\d{1,3}$/.test(s)) {
             const num = Number(s);
-            if (!isNaN(num) && num > 0 && num <= 130) {
+            if (!isNaN(num) && num > 0 && num < 120) {
                 return `${num}'`;
             }
         }
@@ -755,7 +761,10 @@
         gre: 'Greece', cro: 'Croatia', srb: 'Serbia', ukr: 'Ukraine', rus: 'Russia',
         irl: 'Ireland', nir: 'Northern Ireland', wal: 'Wales', isl: 'Iceland',
         bra: 'Brazil', arg: 'Argentina', col: 'Colombia', chi: 'Chile', uru: 'Uruguay',
+        per: 'Peru', ecu: 'Ecuador', par: 'Paraguay', ven: 'Venezuela', bol: 'Bolivia',
         usa: 'United States', mex: 'Mexico', can: 'Canada',
+        gua: 'Guatemala', slv: 'El Salvador', crc: 'Costa Rica', hon: 'Honduras', pan: 'Panama',
+        isr: 'Israel',
         jpn: 'Japan', kor: 'South Korea', chn: 'China', aus: 'Australia',
         ksa: 'Saudi Arabia', sau: 'Saudi Arabia', qat: 'Qatar', uae: 'UAE',
         nga: 'Nigeria', gha: 'Ghana', ken: 'Kenya', tza: 'Tanzania', egy: 'Egypt',
@@ -830,12 +839,24 @@
             league.name = humanizeFrontendLeagueName(rawSlug, rawName, league.country);
         }
 
-        // Unify El Salvador Primera División variants so ESPN & LiveScore never split into two headers
+        // Unify El Salvador, Guatemala & Israel top-flight variants so multi-provider feeds never split into duplicate headers
         if (/primera\s+divisi[oó]n\s+de\s+el\s+salvador/i.test(blob) || rawSlug === 'slv.1' || /salvadoran\.primera/i.test(rawSlug)) {
             league.slug = 'slv.1';
             league.name = 'Primera División de El Salvador';
             league.country = 'El Salvador';
             return 'slv.1';
+        }
+        if (/guatemalan\s+liga\s+nacional|liga\s+nacional\s+de\s+guatemala/i.test(blob) || rawSlug === 'gua.1') {
+            league.slug = 'gua.1';
+            league.name = 'Guatemalan Liga Nacional';
+            league.country = 'Guatemala';
+            return 'gua.1';
+        }
+        if (/israeli\s+premier\s+league|ligat\s+ha'?al/i.test(blob) || rawSlug === 'isr.1') {
+            league.slug = 'isr.1';
+            league.name = 'Israeli Premier League';
+            league.country = 'Israel';
+            return 'isr.1';
         }
         // Unify French Première Ligue (women's top flight) & Austrian Bundesliga so split/mislabeled feeds collapse into one header
         if (/\bpremi[eè]re\s+ligue\b|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(blob)) {
@@ -897,15 +918,16 @@
     }
 
     function formatMatchClock(status, type = {}) {
-        // Collect all potential clock sources in priority order:
+        // Collect all potential clock sources in priority order (prefer formatted display strings before raw numeric clock seconds):
         const candidates = [
             status?.displayClock,
-            status?.clock,
+            typeof status?.clock === 'string' ? status.clock : null,
             status?.short_detail,
             status?.shortDetail,
             type?.shortDetail,
             status?.detail,
             type?.detail,
+            status?.clock,
             type?.clock
         ];
 
@@ -1157,6 +1179,8 @@
             .replace(/\binter\s+club\s+d['']?escaldes\b|\binter\s+d['']?escaldes\b|\binter\s+escaldes\b/g, 'interescaldes')
             .replace(/\binternacional\s+santa\s+tecla\b|\binter\s+santa\s+tecla\b|\binter\s+fa\b/g, 'intersantatecla')
             .replace(/\b(?:cd\s+)?luis\s+angel\s+firpo\b/g, 'luisangelfirpo')
+            .replace(/\bantigua\s+guatemala\b|\bantigua\s+g\.?f\.?c\.?\b|\bantigua\b/g, 'antiguagfc')
+            .replace(/\bclub\s+xelaju\b|\bxelaju\s+m\.?c\.?\b|\bxelaju\b/g, 'xelajumc')
             .replace(/\bf\.?\s*c\.?\s*k[oø]benhavn\b|\bfc\s+copenhagen\b|\bcopenhagen\b|\bkobenhavn\b/g, 'fccopenhagen')
             .replace(/\bborac\s+banja\s+luka\b/g, 'boracbanjaluka')
             .replace(/\bstade\s+rennais\b|\brennes\b/g, 'rennes')
@@ -3747,8 +3771,35 @@
 
         let totalCount = 0;
 
+        // Globally merge any league groups that share the exact same normalized (name, country) header
+        // so multi-provider slug variants (e.g. gua.1 vs gua.lower, isr.1 vs isr.lower) NEVER render duplicate league sections
+        const mergedByHeader = new Map();
+        for (const grp of (groupedData || [])) {
+            if (!grp || !grp.league) continue;
+            const normName = String(grp.league.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const normCountry = String(grp.league.country || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const headerKey = normName ? `${normCountry}__${normName}` : String(grp.league.slug || Math.random());
+            if (!mergedByHeader.has(headerKey)) {
+                mergedByHeader.set(headerKey, {
+                    league: { ...grp.league },
+                    events: [...(grp.events || [])]
+                });
+            } else {
+                const existing = mergedByHeader.get(headerKey);
+                const curSlug = String(existing.league.slug || '');
+                const nextSlug = String(grp.league.slug || '');
+                if ((!curSlug || curSlug === 'other' || curSlug.endsWith('.lower')) && nextSlug && nextSlug !== 'other' && !nextSlug.endsWith('.lower')) {
+                    existing.league.slug = nextSlug;
+                }
+                if (!existing.league.logo && grp.league.logo) {
+                    existing.league.logo = grp.league.logo;
+                }
+                existing.events.push(...(grp.events || []));
+            }
+        }
+
         // Group leagues by country (e.g. England: EPL -> Championship -> League One -> FA Cup; Brazil: Série A -> Série B)
-        const sortedGroups = sortLeagueGroupsByCountry(groupedData);
+        const sortedGroups = sortLeagueGroupsByCountry([...mergedByHeader.values()]);
 
         // Pinned Matches Section at the top (deduplicated)
         const pinnedEvents = [];
@@ -4918,7 +4969,16 @@
         const sumStatus = comp.status || {};
         const sumType = sumStatus.type || {};
         const sumState = String(sumStatus.state || sumType.state || '').toLowerCase();
-        const sumDetail = String(sumStatus.detail || sumStatus.clock || sumType.shortDetail || sumType.detail || '').trim();
+        const extractReconcileDetail = (st, tp) => {
+            const rawDetail = String(st?.displayClock || st?.short_detail || st?.shortDetail || tp?.shortDetail || st?.detail || tp?.detail || '').trim();
+            if (rawDetail && !/^(live|in\s*progress|0|0')$/i.test(rawDetail)) return formatClockString(rawDetail) || rawDetail;
+            if (st?.clock !== undefined && st?.clock !== null && st?.clock !== '') {
+                const formatted = formatClockString(st.clock);
+                if (formatted) return formatted;
+            }
+            return rawDetail;
+        };
+        const sumDetail = extractReconcileDetail(sumStatus, sumType);
         let bestCompleted = Boolean(sumStatus.completed || sumType.completed || sumState === 'post' || /^(FT|AET|AP|Final|Postp|Canc|Abd)/i.test(sumDetail));
         let bestLive = !bestCompleted && Boolean(sumStatus.isLive || sumState === 'in');
         let bestDetail = sumDetail;
@@ -4930,7 +4990,7 @@
 
         const ctxStatus = matchContext?.status || ctxComp?.status || {};
         const ctxState = String(ctxStatus.state || ctxStatus.type?.state || '').toLowerCase();
-        const ctxDetail = String(ctxStatus.detail || ctxStatus.clock || ctxStatus.type?.shortDetail || ctxStatus.type?.detail || '').trim();
+        const ctxDetail = extractReconcileDetail(ctxStatus, ctxStatus.type || {});
         const ctxCompleted = Boolean(ctxStatus.completed || ctxStatus.type?.completed || ctxState === 'post' || /^(FT|AET|AP|Final|Postp|Canc|Abd)/i.test(ctxDetail));
 
         const kickoffTs = comp.date ? Date.parse(comp.date) : (matchContext?.date ? Date.parse(matchContext.date) : (ctxComp?.date ? Date.parse(ctxComp.date) : NaN));
@@ -5056,8 +5116,26 @@
             }
         }
 
+        // Elapsed-time clock plausibility guard:
+        // Never allow an impossible clock (e.g. "120'" from raw numeric seconds on a match kicked off 6m ago) to override the live board clock
+        let effectiveSumClockRank = sumClockRank;
+        if (!bestCompleted && bestLive && Number.isFinite(elapsedMs)) {
+            const elapsedMin = elapsedMs / 60000;
+            if (elapsedMin >= -5 && elapsedMin <= 115) {
+                const maxPlausibleMin = Math.max(elapsedMin + 25, 50);
+                if (sumClockRank > maxPlausibleMin) {
+                    effectiveSumClockRank = 0;
+                    if (ctxIsLive && ctxClockRank > 0 && ctxClockRank <= maxPlausibleMin && ctxDetail) {
+                        bestDetail = ctxDetail;
+                    } else {
+                        bestDetail = `${Math.max(1, Math.min(45, Math.floor(Math.max(1, elapsedMin))))}'`;
+                    }
+                }
+            }
+        }
+
         // Advance live clock if home board is ahead (e.g. board at 112' vs stale summary at 90+7')
-        if (!bestCompleted && ctxIsLive && ctxClockRank > sumClockRank && ctxDetail) {
+        if (!bestCompleted && ctxIsLive && ctxClockRank > effectiveSumClockRank && ctxDetail) {
             bestLive = true;
             bestDetail = ctxDetail;
         }
