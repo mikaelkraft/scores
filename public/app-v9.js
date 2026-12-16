@@ -1240,7 +1240,13 @@
             .replace(/\bnec\s+nijmegen\b|\bnijmegen\b/g, 'necnijmegen')
             .replace(/\bstade\s+brestois\b|\bbrest\b/g, 'brest')
             .replace(/\bstade\s+de\s+reims\b|\breims\b/g, 'reims')
-            .replace(/\bolympique\s+lyonnais\b|\blyon\b/g, 'lyon')
+            .replace(/\bolympique\s+lyonnais\b|\bol\s+lyonnes\b|\blyon\b/g, 'lyon')
+            .replace(/\baustria\s+vienn?a\b|\baustria\s+wien\b/g, 'austriawien')
+            .replace(/\brapid\s+vienn?a\b|\brapid\s+wien\b/g, 'rapidwien')
+            .replace(/\bbrighton\s*(?:(?:&|and)\s*)?(?:hove\s*)?albion\b|\bbrighton\b/g, 'brighton')
+            .replace(/\b(?:udg|costa\s+adeje)\s+tenerife\b|\btenerife\b/g, 'tenerife')
+            .replace(/\blusitania\s+lourosa\b|\blusitania\b/g, 'lusitanialourosa')
+            .replace(/\blamontville\s+golden\s+arrows\b|\bgolden\s+arrows\b/g, 'goldenarrows')
             .replace(/\bolympique\s+de\s+marseille\b|\bmarseille\b/g, 'marseille')
             .replace(/\blosc\s+lille\b|\blille\s+osc\b|\blille\b/g, 'lille')
             .replace(/\bpsv\s+eindhoven\b|\bpsv\b/g, 'psv')
@@ -1393,6 +1399,8 @@
         if (s === 'sau.cup' || s === 'ksa.cup' || s === 'ksa.kings_cup') return 'ksa.cup';
         if (s === 'ned.cup' || s.startsWith('ned.knvb')) return 'ned.cup';
         if (s === 'por.cup' || s.startsWith('por.taca')) return 'por.cup';
+        if (s === 'eng.w.cup' || s === 'eng.w.league_cup' || s === 'eng.w.fa') return 'eng.w.cup';
+        if (s === 'uefa.wchampions' || s === 'uefa.wcl') return 'uefa.wchampions';
         return s;
     }
 

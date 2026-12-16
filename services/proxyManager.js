@@ -16,6 +16,16 @@ class ProxyManager {
         this.proxies = [];
         this.currentIndex = 0;
         this.proxyStats = new Map(); // proxy -> { successes, failures, lastUsed, isBanned }
+        // IPcraze REST API rotating proxy control plane (server-side only)
+        this.ipcrazeApiBase = '';
+        this.ipcrazeApiKey = '';
+        this.ipcrazeMode = 'fallback'; // 'fallback' | 'lease' | 'always' | 'relay'
+        this.ipcrazeCountry = '';
+        this.ipcrazeBackoffUntil = 0;
+        this.ipcrazeConsecutive503 = 0;
+        this.ipcrazeAuthWarned = false;
+        this.leasedProxies = []; // [{ proxy_id, proxy_url, leasedAt }]
+        this.ipcrazeStats = { successes: 0, failures: 0, evictions: 0, relays: 0, leases: 0 };
         this.initFromEnv();
     }
 
@@ -25,6 +35,283 @@ class ProxyManager {
             const list = raw.split(',').map(p => p.trim()).filter(Boolean);
             this.setProxies(list);
         }
+        this.configureIPcraze({
+            apiBase: process.env.IPCRAZE_API_BASE || (process.env.IPCRAZE_API_KEY ? 'https://ipcraze.onrender.com/api/v1' : ''),
+            apiKey: process.env.IPCRAZE_API_KEY || '',
+            mode: process.env.IPCRAZE_MODE || 'fallback',
+            country: process.env.IPCRAZE_COUNTRY || ''
+        });
+    }
+
+    configureIPcraze({ apiBase = '', apiKey = '', mode = 'fallback', country = '' } = {}) {
+        const cleanBase = String(apiBase || '').trim().replace(/\/+$/, '');
+        const cleanKey = String(apiKey || '').trim();
+        this.ipcrazeApiBase = cleanBase || (cleanKey ? 'https://ipcraze.onrender.com/api/v1' : '');
+        this.ipcrazeApiKey = cleanKey;
+        const normalizedMode = String(mode || 'fallback').trim().toLowerCase();
+        this.ipcrazeMode = ['fallback', 'lease', 'always', 'relay'].includes(normalizedMode) ? normalizedMode : 'fallback';
+        this.ipcrazeCountry = String(country || '').trim().toUpperCase();
+        this.ipcrazeBackoffUntil = 0;
+        this.ipcrazeConsecutive503 = 0;
+        this.ipcrazeAuthWarned = false;
+        this.leasedProxies = [];
+        if (this.hasIPcraze()) {
+            console.log(`🛡️ [ProxyManager] IPcraze REST API enabled (${this.ipcrazeApiBase}, mode=${this.ipcrazeMode}${this.ipcrazeCountry ? `, country=${this.ipcrazeCountry}` : ''}).`);
+        }
+    }
+
+    hasIPcraze() {
+        return Boolean(this.ipcrazeApiKey && this.ipcrazeApiBase);
+    }
+
+    isIPcrazeAvailable() {
+        return this.hasIPcraze() && Date.now() >= this.ipcrazeBackoffUntil;
+    }
+
+    isAntiBotDomain(targetUrl) {
+        return /\b(sportscore|sofascore|besoccer|forebet|flashscore)\b/i.test(String(targetUrl || ''));
+    }
+
+    /**
+     * Low-level JSON request to IPcraze REST API with Bearer auth + 429 Retry-After & 503 backoff.
+     */
+    _ipcrazeRequest(endpointPath, { method = 'POST', body = null, timeoutMs = 6000 } = {}) {
+        return new Promise((resolve, reject) => {
+            if (!this.hasIPcraze()) return reject(new Error('IPcraze not configured'));
+            try {
+                const fullUrl = `${this.ipcrazeApiBase}${endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`}`;
+                const parsed = new URL(fullUrl);
+                const mod = parsed.protocol === 'http:' ? http : https;
+                const payload = body !== null && body !== undefined ? JSON.stringify(body) : null;
+                const req = mod.request({
+                    hostname: parsed.hostname,
+                    port: Number(parsed.port) || (parsed.protocol === 'http:' ? 80 : 443),
+                    path: `${parsed.pathname}${parsed.search}`,
+                    method,
+                    headers: {
+                        'Authorization': `Bearer ${this.ipcrazeApiKey}`,
+                        'Accept': 'application/json',
+                        'Accept-Encoding': 'gzip, deflate',
+                        'User-Agent': 'NorraScores/2.2 (+https://scores.mynorra.xyz)',
+                        ...(payload ? {
+                            'Content-Type': 'application/json',
+                            'Content-Length': Buffer.byteLength(payload)
+                        } : {})
+                    },
+                    timeout: timeoutMs
+                }, (res) => {
+                    let stream = res;
+                    const enc = String(res.headers['content-encoding'] || '').toLowerCase();
+                    if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
+                    else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
+                    else if (enc === 'br' && zlib.createBrotliDecompress) stream = res.pipe(zlib.createBrotliDecompress());
+
+                    let raw = '';
+                    stream.on('data', chunk => { raw += chunk; });
+                    stream.on('end', () => {
+                        const status = res.statusCode || 0;
+                        if (status === 429) {
+                            const retryAfterSec = Math.max(5, Math.min(300, parseInt(res.headers['retry-after'] || '15', 10) || 15));
+                            this.ipcrazeBackoffUntil = Date.now() + retryAfterSec * 1000;
+                            return reject(new Error(`IPcraze rate limited (429), backing off ${retryAfterSec}s`));
+                        }
+                        if (status === 503) {
+                            this.ipcrazeConsecutive503 += 1;
+                            const delaySec = Math.min(60, 10 * Math.pow(2, this.ipcrazeConsecutive503 - 1));
+                            this.ipcrazeBackoffUntil = Date.now() + delaySec * 1000;
+                            return reject(new Error(`IPcraze pool replenishing (503), backing off ${delaySec}s`));
+                        }
+                        if (status === 401 || status === 402) {
+                            this.ipcrazeBackoffUntil = Date.now() + 5 * 60 * 1000;
+                            if (!this.ipcrazeAuthWarned) {
+                                this.ipcrazeAuthWarned = true;
+                                console.warn(`⚠️ [ProxyManager] IPcraze auth/plan error (HTTP ${status}); pausing IPcraze for 5m.`);
+                            }
+                            return reject(new Error(`IPcraze HTTP ${status}`));
+                        }
+                        if (status < 200 || status >= 300) {
+                            return reject(new Error(`IPcraze HTTP ${status}: ${raw.slice(0, 200)}`));
+                        }
+                        this.ipcrazeConsecutive503 = 0;
+                        try {
+                            resolve(JSON.parse(raw));
+                        } catch (e) {
+                            reject(new Error(`IPcraze invalid JSON response: ${e.message}`));
+                        }
+                    });
+                    stream.on('error', reject);
+                });
+                req.on('error', reject);
+                req.on('timeout', () => { req.destroy(new Error(`IPcraze timeout (${timeoutMs}ms)`)); });
+                if (payload) req.write(payload);
+                req.end();
+            } catch (err) {
+                reject(err);
+            }
+        });
+    }
+
+    async ipcrazePoolHealth(timeoutMs = 5000) {
+        return this._ipcrazeRequest('/pool', { method: 'GET', timeoutMs });
+    }
+
+    async ipcrazeLease({ protocols = ['http', 'https'], anonymity, country, sessionId, timeoutMs = 4500 } = {}) {
+        const body = {
+            protocols,
+            ...(anonymity ? { anonymity } : {}),
+            ...((country || this.ipcrazeCountry) ? { country: country || this.ipcrazeCountry } : {}),
+            ...(sessionId ? { session_id: sessionId } : {})
+        };
+        const data = await this._ipcrazeRequest('/proxies/lease', { method: 'POST', body, timeoutMs });
+        this.ipcrazeStats.leases += 1;
+        if (data?.proxy_url && /^https?:\/\//i.test(data.proxy_url)) {
+            const lease = {
+                proxy_id: String(data.proxy_id || data.proxy_url),
+                proxy_url: String(data.proxy_url),
+                leasedAt: Date.now()
+            };
+            this.leasedProxies = [
+                lease,
+                ...this.leasedProxies.filter(p => p.proxy_id !== lease.proxy_id)
+            ].slice(0, 6);
+            return lease;
+        }
+        return data;
+    }
+
+    async ipcrazeEvict(proxyId, reason = 'upstream_blocked') {
+        if (!proxyId) return null;
+        this.leasedProxies = this.leasedProxies.filter(p => p.proxy_id !== proxyId && p.proxy_url !== proxyId);
+        if (!this.hasIPcraze()) return null;
+        this.ipcrazeStats.evictions += 1;
+        return this._ipcrazeRequest('/proxies/evict', {
+            method: 'POST',
+            body: { proxy_id: String(proxyId), reason: String(reason || 'upstream_blocked') },
+            timeoutMs: 3500
+        }).catch(() => null);
+    }
+
+    async ipcrazeRelay(targetUrl, { method = 'GET', headers = {}, body, maxAttempts = 2, timeoutSec = 6, protocols = ['http', 'https', 'socks5'], anonymity, country, sessionId } = {}) {
+        const safeTimeoutSec = Math.max(1, Math.min(15, Math.round(timeoutSec || 6)));
+        const reqBody = {
+            target_url: targetUrl,
+            method,
+            headers: {
+                'Accept': 'application/json, text/plain, */*',
+                'User-Agent': 'NorraScores/2.2 (+https://scores.mynorra.xyz)',
+                ...headers
+            },
+            ...(body !== undefined ? { body } : {}),
+            max_attempts: Math.max(1, Math.min(5, maxAttempts || 2)),
+            timeout_sec: safeTimeoutSec,
+            protocols,
+            ...(anonymity ? { anonymity } : {}),
+            ...((country || this.ipcrazeCountry) ? { country: country || this.ipcrazeCountry } : {}),
+            ...(sessionId ? { session_id: sessionId } : {})
+        };
+        this.ipcrazeStats.relays += 1;
+        return this._ipcrazeRequest('/relay', {
+            method: 'POST',
+            body: reqBody,
+            timeoutMs: (safeTimeoutSec + 3) * 1000
+        });
+    }
+
+    _getCachedIPcrazeLease() {
+        const now = Date.now();
+        this.leasedProxies = this.leasedProxies.filter(p => (now - p.leasedAt) < 90 * 1000);
+        if (!this.leasedProxies.length) return null;
+        // Rotate leased pool
+        const lease = this.leasedProxies.shift();
+        this.leasedProxies.push(lease);
+        return lease;
+    }
+
+    async _fetchJsonViaIPcraze(targetUrl, { headers = {}, timeoutMs = 6000, sessionId, country } = {}) {
+        if (!this.isIPcrazeAvailable()) return null;
+
+        // Mode 1: Direct /relay when explicitly requested
+        if (this.ipcrazeMode === 'relay') {
+            try {
+                const relayRes = await this.ipcrazeRelay(targetUrl, {
+                    headers,
+                    timeoutSec: Math.max(2, Math.min(12, Math.ceil(timeoutMs / 1000))),
+                    country,
+                    sessionId
+                });
+                const rawBody = relayRes?.body ?? relayRes?.body_preview;
+                if (relayRes?.status_code === 200 && typeof rawBody === 'string' && rawBody.trim()) {
+                    const parsed = JSON.parse(rawBody);
+                    this.ipcrazeStats.successes += 1;
+                    return parsed;
+                }
+                if (relayRes?.proxy_id && (relayRes?.status_code === 403 || relayRes?.status_code === 429)) {
+                    this.ipcrazeEvict(relayRes.proxy_id, `upstream_${relayRes.status_code}_blocked`);
+                }
+                this.ipcrazeStats.failures += 1;
+            } catch {
+                this.ipcrazeStats.failures += 1;
+            }
+            return null;
+        }
+
+        // Mode 2: Leased HTTP/HTTPS proxy via CONNECT tunnel (untruncated full JSON body + instant eviction on failure)
+        let lease = this._getCachedIPcrazeLease();
+        if (!lease) {
+            try {
+                const fresh = await this.ipcrazeLease({
+                    protocols: ['http', 'https'],
+                    country,
+                    sessionId,
+                    timeoutMs: Math.min(3500, timeoutMs)
+                });
+                if (fresh?.proxy_url && /^https?:\/\//i.test(fresh.proxy_url)) {
+                    lease = fresh;
+                }
+            } catch {
+                // Fall through to /relay below
+            }
+        }
+
+        if (lease?.proxy_url) {
+            try {
+                const res = await this._connectProxyGet(lease.proxy_url, targetUrl, { headers, timeoutMs });
+                if (res.statusCode === 200) {
+                    const parsed = JSON.parse(res.body);
+                    this.ipcrazeStats.successes += 1;
+                    return parsed;
+                }
+                this.ipcrazeStats.failures += 1;
+                if (res.statusCode === 403 || res.statusCode === 429 || res.statusCode >= 500) {
+                    this.ipcrazeEvict(lease.proxy_id, `upstream_${res.statusCode}_blocked`);
+                }
+            } catch (err) {
+                this.ipcrazeStats.failures += 1;
+                this.ipcrazeEvict(lease.proxy_id, err?.message?.slice(0, 60) || 'connect_error');
+            }
+        }
+
+        // Secondary IPcraze fallback: single-call POST /relay (handles socks5/elite pool automatically)
+        if (this.isIPcrazeAvailable()) {
+            try {
+                const relayRes = await this.ipcrazeRelay(targetUrl, {
+                    headers,
+                    maxAttempts: 2,
+                    timeoutSec: Math.max(2, Math.min(10, Math.ceil(timeoutMs / 1000))),
+                    country,
+                    sessionId
+                });
+                const rawBody = relayRes?.body ?? relayRes?.body_preview;
+                if (relayRes?.status_code === 200 && typeof rawBody === 'string' && rawBody.trim()) {
+                    const parsed = JSON.parse(rawBody);
+                    this.ipcrazeStats.successes += 1;
+                    return parsed;
+                }
+            } catch {
+                this.ipcrazeStats.failures += 1;
+            }
+        }
+        return null;
     }
 
     setProxies(proxyList) {
@@ -246,10 +533,11 @@ class ProxyManager {
     }
 
     /**
-     * Fetch JSON using configured rotating proxy (CONNECT tunnel or relay URL template),
-     * automatically falling back to direct HTTPS if proxy fails or no proxy is configured.
+     * Fetch JSON using configured rotating proxy (static SCRAPER_PROXIES or IPcraze REST API),
+     * automatically falling back between proxy and direct HTTPS for maximum speed & resilience.
      */
-    async fetchJson(targetUrl, { headers = {}, timeoutMs = 6000, useProxy = true } = {}) {
+    async fetchJson(targetUrl, { headers = {}, timeoutMs = 6000, useProxy = true, sessionId, country, preferProxy } = {}) {
+        // 1. Static rotating proxy pool (SCRAPER_PROXIES / PROXY_URL) if configured
         const proxy = (useProxy && this.hasProxies()) ? this.getNextProxy() : null;
         if (proxy) {
             try {
@@ -266,11 +554,42 @@ class ProxyManager {
                 this.recordFailure(proxy);
             }
         }
-        const directRes = await this._directGet(targetUrl, { headers, timeoutMs });
-        if (directRes.statusCode !== 200) {
-            throw new Error(`HTTP ${directRes.statusCode} fetching ${targetUrl}`);
+
+        // 2. IPcraze REST API (proxy-first for anti-bot domains or always/lease/relay mode;
+        //    automatic failover after direct error/block in default 'fallback' mode)
+        const ipcrazeReady = useProxy && this.isIPcrazeAvailable();
+        const ipcrazeFirst = ipcrazeReady && (
+            preferProxy === true ||
+            this.ipcrazeMode === 'always' ||
+            this.ipcrazeMode === 'lease' ||
+            this.ipcrazeMode === 'relay' ||
+            this.isAntiBotDomain(targetUrl)
+        );
+
+        if (ipcrazeFirst) {
+            const viaIPcraze = await this._fetchJsonViaIPcraze(targetUrl, { headers, timeoutMs, sessionId, country });
+            if (viaIPcraze !== null) return viaIPcraze;
         }
-        return JSON.parse(directRes.body);
+
+        // 3. Direct HTTPS fetch
+        let directErr = null;
+        try {
+            const directRes = await this._directGet(targetUrl, { headers, timeoutMs });
+            if (directRes.statusCode === 200) {
+                return JSON.parse(directRes.body);
+            }
+            directErr = new Error(`HTTP ${directRes.statusCode} fetching ${targetUrl}`);
+        } catch (err) {
+            directErr = err;
+        }
+
+        // 4. Automatic IPcraze failover if direct was blocked/failed (403/429/5xx/timeout) and we haven't tried IPcraze yet
+        if (ipcrazeReady && !ipcrazeFirst) {
+            const viaIPcraze = await this._fetchJsonViaIPcraze(targetUrl, { headers, timeoutMs, sessionId, country });
+            if (viaIPcraze !== null) return viaIPcraze;
+        }
+
+        throw directErr || new Error(`Failed fetching ${targetUrl}`);
     }
 
     getStats() {
@@ -282,7 +601,17 @@ class ProxyManager {
                 successes: s.successes,
                 failures: s.failures,
                 isBanned: s.isBanned
-            }))
+            })),
+            ipcraze: {
+                configured: this.hasIPcraze(),
+                apiBase: this.ipcrazeApiBase || null,
+                mode: this.ipcrazeMode,
+                country: this.ipcrazeCountry || null,
+                available: this.isIPcrazeAvailable(),
+                leasedCount: this.leasedProxies.length,
+                backoffRemainingMs: Math.max(0, this.ipcrazeBackoffUntil - Date.now()),
+                ...this.ipcrazeStats
+            }
         };
     }
 }

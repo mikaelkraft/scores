@@ -74,7 +74,7 @@ function areSlugsCompatibleForBoardPatch(slugA, slugB) {
 function normalizeBoardTeamToken(raw) {
     let s = String(raw || '').toLowerCase()
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/\b(fc|cf|sc|ac|cd|sd|afc|sfc|fk|sk|sv|hsv|vv|rv|as|rc|ud|club|clube|rotterdam|veenendaal|riyadh|jeddah|saudi|saihat)\b/g, ' ')
+        .replace(/\b(fc|cf|sc|ac|cd|sd|afc|sfc|fk|sk|sv|hsv|udg|vv|rv|as|rc|ud|club|clube|rotterdam|veenendaal|riyadh|jeddah|saudi|saihat|lamontville)\b/g, ' ')
         .replace(/[^a-z0-9]/g, '');
     if (s === 'alfeyha' || s === 'alfeiha') s = 'alfayha';
     if (s === 'alnasr') s = 'alnassr';
@@ -86,6 +86,11 @@ function normalizeBoardTeamToken(raw) {
     if (s === 'alkhulood') s = 'alkholood';
     if (s === 'alhazm') s = 'alhazem';
     if (s === 'dhamk') s = 'damac';
+    if (s === 'ollyonnes') s = 'lyon';
+    if (s === 'austriavienna') s = 'austriawien';
+    if (s === 'rapidvienna') s = 'rapidwien';
+    if (s === 'brightonhovealbion') s = 'brighton';
+    if (s === 'lusitania') s = 'lusitanialourosa';
     return s;
 }
 

@@ -1314,3 +1314,116 @@ test('VAR disallowed goal reverts 1-0 to 0-0 without doubling GVVV vs Feyenoord,
     assert.ok(appJs.includes('const headerKeyByBaseName = new Map();'), 'Frontend renderAllLeaguesGrouped must merge International fallback headers into real-country league sections');
     assert.ok(appJs.includes("return 'ned.cup';") && appJs.includes('canonicalClientDedupSlug'), 'Frontend must canonicalize ned.cup and equivalent Saudi/Dutch slugs before dedup');
 });
+
+test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Austria Wien/Brighton/UDG Tenerife/Lusitania/Golden Arrows and IPcraze REST API relays, leases, evicts, and backs off on 429', async () => {
+    const http = require('http');
+    const syncSvc = require('../services/soccerSyncService');
+    const proxyManager = require('../services/proxyManager');
+    const footballCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+
+    // 1. All 9 real-world cross-provider pairs match via areTeamNamesMatching (including applyTeamAlias + sau/ksa prefix equivalence)
+    assert.equal(syncSvc.areTeamNamesMatching('HSV Hoek', 'Hoek', 'ned.cup', 'ned.cup'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('GVVV Veenendaal', 'GVVV', 'ned.cup', 'ned.cup'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Al Feiha', 'Al Fayha', 'ksa.1', 'sau.1'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('OL Lyonnes', 'Lyon W', 'uefa.wchampions', 'uefa.wchampions'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Austria Vienna', 'Austria Wien W', 'uefa.wchampions', 'uefa.wchampions'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Brighton & Hove Albion', 'Brighton W', 'eng.w.cup', 'eng.w.cup'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Tenerife', 'UDG Tenerife W', 'esp.w.1', 'esp.w.1'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Lusitania', 'Lusitania Lourosa', 'por.cup', 'por.cup'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Golden Arrows', 'Lamontville Golden Arrows', 'rsa.1', 'rsa.1'), true);
+
+    // 2. footballApiController routes fast upstream game & ESPN summary fetches through proxyManager
+    assert.ok(footballCtrl.includes('return proxyManager.fetchJson(url, { timeoutMs }).catch(() => null);'), 'fetchUpstreamJsonFast must route through proxyManager.fetchJson');
+
+    // 3. Spin up local mock IPcraze REST API server verifying /pool, /relay, /proxies/lease, /proxies/evict, Bearer auth & 429 Retry-After
+    const calls = [];
+    let force429 = false;
+    const server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', () => {
+            calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: body ? JSON.parse(body) : null });
+            if (req.headers.authorization !== 'Bearer ipc_test_secret_key') {
+                res.writeHead(401, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ error: 'unauthorized' }));
+            }
+            if (force429) {
+                res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '12' });
+                return res.end(JSON.stringify({ error: 'rate_limited' }));
+            }
+            if (req.method === 'GET' && req.url === '/api/v1/pool') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ viewer: { authenticated: true }, metrics: { healthy_count: 14 } }));
+            }
+            if (req.method === 'POST' && req.url === '/api/v1/relay') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({
+                    status_code: 200,
+                    proxy_id: 'http://198.51.100.10:8080',
+                    proxy_url: 'http://198.51.100.10:8080',
+                    latency_ms: 145,
+                    attempts: 1,
+                    evicted_proxies: [],
+                    headers: { 'content-type': 'application/json' },
+                    body_preview: JSON.stringify({ ok: true, source: 'ipcraze-relay' })
+                }));
+            }
+            if (req.method === 'POST' && req.url === '/api/v1/proxies/lease') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({
+                    proxy_id: 'http://198.51.100.42:8080',
+                    proxy_url: 'http://198.51.100.42:8080',
+                    protocol: 'http',
+                    host: '198.51.100.42',
+                    port: 8080,
+                    latency_ms: 210,
+                    remaining_healthy: 13
+                }));
+            }
+            if (req.method === 'POST' && req.url === '/api/v1/proxies/evict') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ evicted: true, proxy_id: 'http://198.51.100.42:8080', remaining_healthy: 12 }));
+            }
+            res.writeHead(404);
+            res.end();
+        });
+    });
+
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    try {
+        proxyManager.configureIPcraze({
+            apiBase: `http://127.0.0.1:${port}/api/v1`,
+            apiKey: 'ipc_test_secret_key',
+            mode: 'relay',
+            country: 'US'
+        });
+
+        const pool = await proxyManager.ipcrazePoolHealth();
+        assert.equal(pool.viewer.authenticated, true);
+        assert.equal(pool.metrics.healthy_count, 14);
+
+        const relayed = await proxyManager.fetchJson('https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard', { timeoutMs: 3000 });
+        assert.equal(relayed.ok, true);
+        assert.equal(relayed.source, 'ipcraze-relay');
+        const relayCall = calls.find(c => c.url === '/api/v1/relay');
+        assert.equal(relayCall.body.country, 'US');
+        assert.equal(relayCall.body.target_url, 'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard');
+
+        const lease = await proxyManager.ipcrazeLease({ sessionId: 'telemetry-1' });
+        assert.equal(lease.proxy_id, 'http://198.51.100.42:8080');
+        assert.equal(proxyManager.getStats().ipcraze.leasedCount, 1);
+
+        const evicted = await proxyManager.ipcrazeEvict(lease.proxy_id, 'upstream_403_blocked');
+        assert.equal(evicted.evicted, true);
+        assert.equal(proxyManager.getStats().ipcraze.leasedCount, 0);
+
+        force429 = true;
+        await assert.rejects(() => proxyManager.ipcrazePoolHealth(), /429/);
+        assert.equal(proxyManager.isIPcrazeAvailable(), false, 'HTTP 429 must honor Retry-After backoff');
+        assert.ok(proxyManager.getStats().ipcraze.backoffRemainingMs > 5000);
+    } finally {
+        proxyManager.configureIPcraze({});
+        await new Promise(resolve => server.close(resolve));
+    }
+});

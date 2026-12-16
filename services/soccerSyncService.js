@@ -1664,10 +1664,36 @@ const TEAM_NAME_ALIASES = {
     feyenoord: 'feyenoord',
     'gvvv veenendaal': 'gvvv',
     'gvvvveenendaal': 'gvvv',
+    'gvvvveenendal': 'gvvv',
     'gvvv': 'gvvv',
     'hsv hoek': 'hoek',
     'hsvhoek': 'hoek',
+    'hsvhok': 'hoek',
     'hoek': 'hoek',
+    'hok': 'hoek',
+    'ol lyonnes': 'lyon',
+    'ollyonnes': 'lyon',
+    'austria vienna': 'austriawien',
+    'austriavienna': 'austriawien',
+    'austria wien': 'austriawien',
+    'austriawien': 'austriawien',
+    'rapid vienna': 'rapidwien',
+    'rapidvienna': 'rapidwien',
+    'rapid wien': 'rapidwien',
+    'rapidwien': 'rapidwien',
+    'brighton & hove albion': 'brighton',
+    'brightonhovealbion': 'brighton',
+    'udg tenerife': 'tenerife',
+    'udgtenerife': 'tenerife',
+    'costa adeje tenerife': 'tenerife',
+    'costaadejetenerife': 'tenerife',
+    'lusitania lourosa': 'lusitanialourosa',
+    'lusitanialourosa': 'lusitanialourosa',
+    'lusitania': 'lusitanialourosa',
+    'lamontville golden arrows': 'goldenarrows',
+    'lamontvillegoldenarrows': 'goldenarrows',
+    'golden arrows': 'goldenarrows',
+    'goldenarrows': 'goldenarrows',
     'al-nassr': 'alnassr',
     'al nassr': 'alnassr',
     'alnassr': 'alnassr',
@@ -2143,9 +2169,9 @@ function applyTeamAlias(normalized = '') {
     const n = String(normalized || '').trim().toLowerCase();
     if (!n) return n;
     if (TEAM_NAME_ALIASES[n]) return TEAM_NAME_ALIASES[n];
-    // prefix match for longer names
+    // Word-boundary prefix match only (never bare substring .includes(k), which turns "Warri Wolves" into "wolverhampton"!)
     for (const [k, v] of Object.entries(TEAM_NAME_ALIASES)) {
-        if (n === k || n.startsWith(k + ' ') || n.includes(k)) return v;
+        if (n === k || n.startsWith(k + ' ')) return v;
     }
     return n;
 }
@@ -3776,7 +3802,7 @@ function normalizeTeamName(name = '') {
         .replace(/\banderlecht\b|\brsc\s+anderlecht\b/g, 'anderlecht')
         .replace(/\bgenk\b|\bkrc\s+genk\b/g, 'genk')
         .replace(/\bantwerp\b|\broyal\s+antwerp\b/g, 'antwerp')
-        .replace(/\bbrighton\s*(?:and\s*)?(?:hove\s*)?albion\b|\bbrighton\b/g, 'brighton')
+        .replace(/\bbrighton\s*(?:(?:&|and)\s*)?(?:hove\s*)?albion\b|\bbrighton\b/g, 'brighton')
         .replace(/\bwolverhampton\s+wanderers\b|\bwolves\b/g, 'wolves')
         .replace(/\bnottingham\s+forest\b|\bnottm?\.?\s*forest\b|\bforest\b/g, 'nottinghamforest')
         .replace(/\bwest\s+ham\s+united\b|\bwest\s+ham\b/g, 'westham')
@@ -3798,7 +3824,14 @@ function normalizeTeamName(name = '') {
         .replace(/\bnec\s+nijmegen\b|\bnijmegen\b/g, 'necnijmegen')
         .replace(/\bstade\s+brestois\b|\bbrest\b/g, 'brest')
         .replace(/\bstade\s+de\s+reims\b|\breims\b/g, 'reims')
-        .replace(/\bolympique\s+lyonnais\b|\blyon\b/g, 'lyon')
+        .replace(/\bolympique\s+lyonnais\b|\bol\s+lyonnes\b|\blyon\b/g, 'lyon')
+        .replace(/\baustria\s+vienn?a\b|\baustria\s+wien\b/g, 'austriawien')
+        .replace(/\brapid\s+vienn?a\b|\brapid\s+wien\b/g, 'rapidwien')
+        .replace(/\b(?:udg|costa\s+adeje)\s+tenerife\b|\btenerife\b/g, 'tenerife')
+        .replace(/\blusitania\s+lourosa\b|\blusitania\b/g, 'lusitanialourosa')
+        .replace(/\blamontville\s+golden\s+arrows\b|\bgolden\s+arrows\b/g, 'goldenarrows')
+        .replace(/\bhsv\s+hoek\b|\bhoek\b/g, 'hoek')
+        .replace(/\bgvvv\s+veenendaal\b|\bgvvv\b/g, 'gvvv')
         .replace(/\bolympique\s+de\s+marseille\b|\bmarseille\b/g, 'marseille')
         .replace(/\bolympique\s+lille\b|\blosc\s+lille\b|\blille\s+osc\b|\blille\b/g, 'lille')
         .replace(/\bmonaco\b|\bas\s+monaco\b/g, 'monaco')
@@ -3945,14 +3978,21 @@ function areTeamNamesMatching(nameA = '', nameB = '', leagueSlugA = '', leagueSl
     if (catA.isYouth !== catB.isYouth) return false;
 
     // Block cross-country fuzzy matches (Korean teams must not match English fixtures etc.)
+    // Treat equivalent country codes (sau/ksa) and generic/intl slugs (other, unk, w, intl, international) as compatible
     if (leagueSlugA && leagueSlugB) {
-        const cA = String(leagueSlugA).split('.')[0];
-        const cB = String(leagueSlugB).split('.')[0];
-        if (cA && cB && cA !== cB && cA !== 'intl' && cB !== 'intl') return false;
+        const normCountryPrefix = (slug) => {
+            const p = String(slug).toLowerCase().trim().split('.')[0];
+            if (p === 'sau') return 'ksa';
+            return p;
+        };
+        const isGenericPrefix = (p) => !p || p === 'intl' || p === 'international' || p === 'other' || p === 'unk' || p === 'w' || p === 'all';
+        const cA = normCountryPrefix(leagueSlugA);
+        const cB = normCountryPrefix(leagueSlugB);
+        if (!isGenericPrefix(cA) && !isGenericPrefix(cB) && cA !== cB) return false;
     }
 
-    const a = normalizeTeamName(nameA);
-    const b = normalizeTeamName(nameB);
+    const a = applyTeamAlias(normalizeTeamName(nameA));
+    const b = applyTeamAlias(normalizeTeamName(nameB));
     if (!a || !b) return false;
     if (a === b) return true;
     if ((a === 'utc' && (b === 'utc' || b.includes('utc') || b.includes('cajamarca'))) || (b === 'utc' && (a === 'utc' || a.includes('utc') || a.includes('cajamarca')))) return true;

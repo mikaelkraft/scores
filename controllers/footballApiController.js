@@ -711,27 +711,10 @@ function getLeaguePriority(slug = '') {
     return 40;
 }
 
+const proxyManager = require('../services/proxyManager');
+
 function fetchUpstreamJsonFast(url, timeoutMs = 3500) {
-    return new Promise((resolve) => {
-        const https = require('https');
-        const zlib = require('zlib');
-        const req = https.get(url, {
-            headers: { 'User-Agent': 'NorraScores/2.1', 'Accept-Encoding': 'gzip, deflate' },
-            timeout: timeoutMs
-        }, res => {
-            if (res.statusCode !== 200) return resolve(null);
-            let stream = res;
-            if (res.headers['content-encoding'] === 'gzip') stream = res.pipe(zlib.createGunzip());
-            else if (res.headers['content-encoding'] === 'deflate') stream = res.pipe(zlib.createInflate());
-            let d = '';
-            stream.on('data', c => d += c);
-            stream.on('end', () => {
-                try { resolve(JSON.parse(d)); } catch { resolve(null); }
-            });
-        });
-        req.on('error', () => resolve(null));
-        req.on('timeout', () => { req.destroy(); resolve(null); });
-    });
+    return proxyManager.fetchJson(url, { timeoutMs }).catch(() => null);
 }
 
 const recentFinishedMatches = new Map();
@@ -6624,27 +6607,8 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
             // Check if this is an ESPN event ID or LiveScore event ID that can be fetched live on-demand
             if (/^\d{5,}$/.test(eventId)) {
                 try {
-                    const https = require('https');
-                    const zlib = require('zlib');
                     const espnUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(eventId)}`;
-                    const liveEspnData = await new Promise((resolve) => {
-                        const req = https.get(espnUrl, {
-                            headers: { 'User-Agent': 'NorraScores/2.1', 'Accept-Encoding': 'gzip, deflate' },
-                            timeout: 4500
-                        }, res => {
-                            if (res.statusCode !== 200) return resolve(null);
-                            let stream = res;
-                            if (res.headers['content-encoding'] === 'gzip') stream = res.pipe(zlib.createGunzip());
-                            else if (res.headers['content-encoding'] === 'deflate') stream = res.pipe(zlib.createInflate());
-                            let d = '';
-                            stream.on('data', c => d += c);
-                            stream.on('end', () => {
-                                try { resolve(JSON.parse(d)); } catch { resolve(null); }
-                            });
-                        });
-                        req.on('error', () => resolve(null));
-                        req.on('timeout', () => { req.destroy(); resolve(null); });
-                    });
+                    const liveEspnData = await proxyManager.fetchJson(espnUrl, { timeoutMs: 4500 }).catch(() => null);
 
                     if (liveEspnData && liveEspnData.header) {
                         const comp = liveEspnData.header?.competitions?.[0] || {};
@@ -6767,26 +6731,10 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
         const queryEspnId = targetEspnId || (!isLiveScoreOrigin && /^\d{6,}$/.test(eventId) ? eventId : null);
         if (queryEspnId) {
             try {
-                const https = require('https');
-                const zlib = require('zlib');
-                const espnData = await new Promise((resolve, reject) => {
-                    const req = https.get(`https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league_slug || 'all'}/summary?event=${encodeURIComponent(queryEspnId)}`, {
-                        headers: { 'User-Agent': 'NorraScores/2.1', 'Accept-Encoding': 'gzip, deflate' },
-                        timeout: 4000
-                    }, res => {
-                        if (res.statusCode !== 200) return resolve(null);
-                        let stream = res;
-                        if (res.headers['content-encoding'] === 'gzip') stream = res.pipe(zlib.createGunzip());
-                        else if (res.headers['content-encoding'] === 'deflate') stream = res.pipe(zlib.createInflate());
-                        let d = '';
-                        stream.on('data', c => d += c);
-                        stream.on('end', () => {
-                            try { resolve(JSON.parse(d)); } catch { resolve(null); }
-                        });
-                    });
-                    req.on('error', () => resolve(null));
-                    req.on('timeout', () => { req.destroy(); resolve(null); });
-                });
+                const espnData = await proxyManager.fetchJson(
+                    `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league_slug || 'all'}/summary?event=${encodeURIComponent(queryEspnId)}`,
+                    { timeoutMs: 4000 }
+                ).catch(() => null);
 
                 let espnTeamsVerified = true;
                 let espnDateVerified = true;
