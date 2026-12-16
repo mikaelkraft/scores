@@ -1235,3 +1235,82 @@ test('Numeric clock seconds never display as 120 on freshly kicked-off matches, 
     assert.ok(appJs.includes("return 'gua.1';") && appJs.includes("return 'isr.1';"), 'Frontend must canonicalize Guatemalan Liga Nacional & Israeli Premier League');
     assert.ok(appJs.includes('const mergedByHeader = new Map();'), 'renderAllLeaguesGrouped must globally merge groups with identical (name, country) headers');
 });
+
+test('VAR disallowed goal reverts 1-0 to 0-0 without doubling GVVV vs Feyenoord, International KNVB Beker merges into Netherlands, and Saudi clubs deduplicate', () => {
+    const dailyBoardCache = require('../services/dailyBoardCache');
+    const syncSvc = require('../services/soccerSyncService');
+    const footballCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'footballApiController.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+
+    // 1. Live board fuzzy patch + VAR disallowed goal reversion (GVVV Veenendaal 1-0 Feyenoord -> GVVV 0-0 Feyenoord Rotterdam)
+    dailyBoardCache.clearBoardCache();
+    dailyBoardCache.setReadyBoard('20261216', [{
+        id: 'espn-gvvv-fey',
+        league: { slug: 'ned.cup', name: 'Netherlands KNVB Beker: Round 2', country: 'Netherlands' },
+        league_slug: 'ned.cup',
+        scoreboard_date: '20261216',
+        date: new Date(Date.now() - 23 * 60 * 1000).toISOString(),
+        status: { state: 'in', isLive: true, completed: false, clock: "21'", detail: "21'" },
+        home: { name: 'GVVV Veenendaal', score: 1, winner: false },
+        away: { name: 'Feyenoord', score: 0, winner: false }
+    }]);
+
+    // Incoming live update from second provider has variant names + International country + VAR-reverted 0-0 at 23'
+    dailyBoardCache.patchLiveMatchesInBoard('20261216', [{
+        id: 'ls-gvvv-fey',
+        league: { slug: 'ned.knvb_beker', name: 'Netherlands KNVB Beker: Round 2', country: 'International' },
+        league_slug: 'ned.knvb_beker',
+        scoreboard_date: '20261216',
+        date: new Date(Date.now() - 23 * 60 * 1000).toISOString(),
+        status: { state: 'in', isLive: true, completed: false, clock: "23'", detail: "23'" },
+        home: { name: 'GVVV', score: 0, winner: false },
+        away: { name: 'Feyenoord Rotterdam', score: 0, winner: false }
+    }], { isFullSnapshot: false });
+
+    const boardAfterLive = dailyBoardCache.getReadyBoard('20261216').matches;
+    assert.equal(boardAfterLive.length, 1, 'GVVV vs Feyenoord variant must patch in place without creating a duplicate row');
+    assert.equal(boardAfterLive[0].home.score, 0, 'VAR disallowed goal must revert 1-0 back to 0-0 on live board');
+    assert.equal(boardAfterLive[0].away.score, 0);
+    assert.equal(boardAfterLive[0].league.country, 'Netherlands', 'Specific Netherlands country must not be overwritten by International');
+
+    // patchMatchInBoards also reverts a VAR-disallowed live 1-0 -> 0-0 when clock >= existing
+    dailyBoardCache.setReadyBoard('20261216', [{
+        id: 'var-test-2',
+        league: { slug: 'ned.cup', name: 'Netherlands KNVB Beker', country: 'Netherlands' },
+        league_slug: 'ned.cup',
+        scoreboard_date: '20261216',
+        date: new Date(Date.now() - 24 * 60 * 1000).toISOString(),
+        status: { state: 'in', isLive: true, completed: false, clock: "22'", detail: "22'" },
+        home: { name: 'GVVV', score: 1, winner: false },
+        away: { name: 'Feyenoord', score: 0, winner: false }
+    }]);
+    const varPatched = dailyBoardCache.patchMatchInBoards({
+        id: 'var-test-2',
+        league_slug: 'ned.cup',
+        scoreboard_date: '20261216',
+        status: { state: 'in', isLive: true, completed: false, clock: "24'", detail: "24'" },
+        home: { name: 'GVVV', score: 0, winner: false },
+        away: { name: 'Feyenoord', score: 0, winner: false }
+    });
+    assert.equal(varPatched, true, 'patchMatchInBoards must accept VAR disallowed score drop at newer clock');
+    assert.equal(dailyBoardCache.getReadyBoard('20261216').matches[0].home.score, 0);
+    dailyBoardCache.clearBoardCache();
+
+    // 2. Dutch KNVB Beker & Saudi Pro League club alias normalization
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('GVVV Veenendaal')), 'gvvv');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('GVVV')), 'gvvv');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Feyenoord Rotterdam')), 'feyenoord');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al Nassr')), 'alnassr');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al-Nassr Riyadh')), 'alnassr');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al Feyha')), 'alfayha');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al-Fayha FC')), 'alfayha');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al Feiha')), 'alfayha');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al-Taawon')), 'altaawoun');
+    assert.equal(syncSvc.applyTeamAlias(syncSvc.normalizeTeamName('Al-Qadisiyah')), 'alqadsiah');
+
+    // 3. Backend freshLiveApi VAR guard + KNVB Beker canonicalization + Frontend International header merger
+    assert.ok(footballCtrl.includes('_freshLiveApi: true') && footballCtrl.includes('const secIsFresherSource = sFresh && !wFresh;'), 'Backend live merge must prioritize fresh live API scores over stale DB/board scores');
+    assert.ok(footballCtrl.includes("m.league.name = 'Netherlands KNVB Beker';"), 'Backend must canonicalize Netherlands KNVB Beker under Netherlands');
+    assert.ok(appJs.includes('const headerKeyByBaseName = new Map();'), 'Frontend renderAllLeaguesGrouped must merge International fallback headers into real-country league sections');
+    assert.ok(appJs.includes("return 'ned.cup';") && appJs.includes('canonicalClientDedupSlug'), 'Frontend must canonicalize ned.cup and equivalent Saudi/Dutch slugs before dedup');
+});

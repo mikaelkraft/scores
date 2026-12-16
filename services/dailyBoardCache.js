@@ -53,12 +53,50 @@ function getBoardMatchTier(m) {
     return `${isWomen ? 'w' : 'm'}_${isYouth ? 'y' : 's'}`;
 }
 
+function canonicalBoardSlug(slug) {
+    const s = String(slug || '').trim().toLowerCase();
+    if (!s) return '';
+    if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') return 'ksa.1';
+    if (s === 'sau.cup' || s === 'ksa.cup' || s === 'ksa.kings_cup') return 'ksa.cup';
+    if (s === 'ned.cup' || s.startsWith('ned.knvb')) return 'ned.cup';
+    if (s === 'por.cup' || s.startsWith('por.taca')) return 'por.cup';
+    return s;
+}
+
 function areSlugsCompatibleForBoardPatch(slugA, slugB) {
-    const a = String(slugA || '').trim().toLowerCase();
-    const b = String(slugB || '').trim().toLowerCase();
+    const a = canonicalBoardSlug(slugA);
+    const b = canonicalBoardSlug(slugB);
     if (!a || !b || a === b) return true;
     if (isGenericSlug(a) || isGenericSlug(b)) return true;
     return false;
+}
+
+function normalizeBoardTeamToken(raw) {
+    let s = String(raw || '').toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\b(fc|cf|sc|ac|cd|sd|afc|sfc|fk|sk|sv|hsv|vv|rv|as|rc|ud|club|clube|rotterdam|veenendaal|riyadh|jeddah|saudi|saihat)\b/g, ' ')
+        .replace(/[^a-z0-9]/g, '');
+    if (s === 'alfeyha' || s === 'alfeiha') s = 'alfayha';
+    if (s === 'alnasr') s = 'alnassr';
+    if (s === 'alittifaq') s = 'alettifaq';
+    if (s === 'altaawon' || s === 'altawon' || s === 'altawoun') s = 'altaawoun';
+    if (s === 'alqadisiyah' || s === 'alqadisiya') s = 'alqadsiah';
+    if (s === 'alakhdoud' || s === 'alakhdood') s = 'alokhdood';
+    if (s === 'alorouba') s = 'alorobah';
+    if (s === 'alkhulood') s = 'alkholood';
+    if (s === 'alhazm') s = 'alhazem';
+    if (s === 'dhamk') s = 'damac';
+    return s;
+}
+
+function boardTeamNamesFuzzyMatch(rawA, rawB) {
+    const a = normalizeBoardTeamToken(rawA);
+    const b = normalizeBoardTeamToken(rawB);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const shorter = a.length <= b.length ? a : b;
+    const longer = a.length > b.length ? a : b;
+    return shorter.length >= 4 && (longer.startsWith(shorter) || longer.includes(shorter));
 }
 
 function matchIdentityKeys(m) {
@@ -251,6 +289,26 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
                 break;
             }
         }
+        // Fuzzy fallback: prevent duplicate live rows when one feed has a city/transliteration variant (e.g. GVVV Veenendaal vs GVVV, Al Feyha vs Al Fayha)
+        if (existingIdx < 0) {
+            const liveTier = getBoardMatchTier(live);
+            const liveSlug = live.league?.slug || live.league_slug || '';
+            const liveH = live.home?.name || live.home?.displayName || live.home?.display_name || '';
+            const liveA = live.away?.name || live.away?.displayName || live.away?.display_name || '';
+            for (let i = 0; i < entry.matches.length; i++) {
+                const ex = entry.matches[i];
+                if (!ex || getBoardMatchTier(ex) !== liveTier) continue;
+                const exSlug = ex.league?.slug || ex.league_slug || '';
+                if (!areSlugsCompatibleForBoardPatch(exSlug, liveSlug)) continue;
+                const exH = ex.home?.name || ex.home?.displayName || ex.home?.display_name || '';
+                const exA = ex.away?.name || ex.away?.displayName || ex.away?.display_name || '';
+                if ((boardTeamNamesFuzzyMatch(liveH, exH) && boardTeamNamesFuzzyMatch(liveA, exA)) ||
+                    (boardTeamNamesFuzzyMatch(liveH, exA) && boardTeamNamesFuzzyMatch(liveA, exH))) {
+                    existingIdx = i;
+                    break;
+                }
+            }
+        }
 
         if (existingIdx >= 0) {
             const existing = entry.matches[existingIdx];
@@ -291,10 +349,18 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
                 existingGoals > liveGoals &&
                 parseClockMinutes(existing) > parseClockMinutes(live);
 
-            // Preserve canonical specific league metadata (e.g., esp.1) over generic live slugs (other/.lower)
+            // Preserve canonical specific league metadata (e.g., esp.1, Netherlands) over generic live slugs (other/.lower) or International fallback
             const existingSlug = existing.league?.slug || existing.league_slug || '';
             const liveSlug = live.league?.slug || live.league_slug || '';
-            const keepExistingLeague = !isGenericSlug(existingSlug) && (isGenericSlug(liveSlug) || existingSlug !== liveSlug);
+            const exCountryGeneric = !existing.league?.country || /^(international|world|other)$/i.test(String(existing.league.country).trim());
+            const lvCountryGeneric = !live.league?.country || /^(international|world|other)$/i.test(String(live.league.country).trim());
+            const keepExistingLeague = (!isGenericSlug(existingSlug) && (isGenericSlug(liveSlug) || (existingSlug !== liveSlug && lvCountryGeneric)))
+                || (!exCountryGeneric && lvCountryGeneric);
+            const mergedLeague = keepExistingLeague
+                ? { ...(live.league || {}), ...(existing.league || {}) }
+                : { ...(existing.league || {}), ...(live.league || {}) };
+            if (!exCountryGeneric && lvCountryGeneric && mergedLeague) mergedLeague.country = existing.league.country;
+            if (exCountryGeneric && !lvCountryGeneric && mergedLeague) mergedLeague.country = live.league.country;
 
             const finalHScore = preventLiveRegression ? existing.home?.score : (live.home?.score ?? existing.home?.score);
             const finalAScore = preventLiveRegression ? existing.away?.score : (live.away?.score ?? existing.away?.score);
@@ -326,10 +392,12 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
                     winner: mergedFinished && hasValidMergedScores ? Number(finalAScore) > Number(finalHScore) : false,
                     logo: existing.away?.logo || live.away?.logo || ''
                 },
-                league: keepExistingLeague ? existing.league : (live.league || existing.league),
-                league_slug: keepExistingLeague ? existingSlug : (liveSlug || existingSlug)
+                league: mergedLeague,
+                league_slug: mergedLeague?.slug || (keepExistingLeague ? existingSlug : (liveSlug || existingSlug))
             };
             entry.matches[existingIdx] = merged;
+            for (const k of keys) entry.indexByKey.set(k, existingIdx);
+            for (const k of matchIdentityKeys(existing)) liveKeySet.add(k);
             patchedCount++;
         } else {
             // Only append genuinely live in-play matches not yet in board (never completed/old, stale, future, or scheduled matches)
@@ -568,19 +636,25 @@ function patchMatchInBoards(matchUpdate, { authoritative = false } = {}) {
         const scoreChangedOnFinish = Boolean(
             !exFinished && upFinished && upH !== null && upA !== null && (upH !== exH || upA !== exA)
         );
+        const liveVarDisallowedCorrection = Boolean(
+            !exFinished && upLive && upH !== null && upA !== null &&
+            upGoals < exGoals &&
+            (isAuthoritative || parseClockMinutes(matchUpdate) >= parseClockMinutes(existing))
+        );
         const scoreImproved = upH !== null && upA !== null && (
             upGoals > exGoals ||
             (exH === null || exA === null) ||
             canHealAutoFinalized ||
             authoritativeFtCorrection ||
             scoreChangedOnFinish ||
+            liveVarDisallowedCorrection ||
             (canReviveFromFt && upGoals >= exGoals)
         );
         const statusImproved = (!exFinished && upFinished);
         const liveClockAdvanced = Boolean(
             !exFinished && upLive &&
             parseClockMinutes(matchUpdate) > parseClockMinutes(existing) &&
-            (upH === null || upA === null || upGoals >= exGoals)
+            (upH === null || upA === null || upGoals >= exGoals || liveVarDisallowedCorrection)
         );
         const shouldApplyLiveStatus = canReviveFromFt || transitionedToLive || liveClockAdvanced;
 

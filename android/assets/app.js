@@ -835,8 +835,56 @@
         if ((!league.country || /^(international|world|other)$/i.test(league.country)) && FRONTEND_COUNTRY_BY_SLUG_PREFIX[slugPrefix]) {
             league.country = FRONTEND_COUNTRY_BY_SLUG_PREFIX[slugPrefix];
         }
+        // Infer country from explicit country prefix in league name (e.g. "Netherlands KNVB Beker: Round 2" -> Netherlands)
+        if (!league.country || /^(international|world|other)$/i.test(league.country)) {
+            const isContinentalComp = /\b(uefa|fifa|world\s*cup|intercontinental|champions\s*league|europa\s*league|conference\s*league|libertadores|sudamericana|afcon|nations\s*league|friendly|friendlies)\b/i.test(rawName);
+            if (!isContinentalComp) {
+                const nameCountryPairs = [
+                    [/\b(netherlands|dutch|knvb|eredivisie)\b/i, 'Netherlands'],
+                    [/\b(portugal|portuguese|ta[cç]a\s+de\s+portugal)\b/i, 'Portugal'],
+                    [/\b(saudi|roshn|king'?s\s+cup)\b/i, 'Saudi Arabia'],
+                    [/\b(colombia|colombian|copa\s+colombia)\b/i, 'Colombia'],
+                    [/\b(guatemala|guatemalan)\b/i, 'Guatemala'],
+                    [/\b(israel|israeli)\b/i, 'Israel'],
+                    [/\b(el\s+salvador|salvadoran)\b/i, 'El Salvador'],
+                    [/\b(nigeria|nigerian|npfl)\b/i, 'Nigeria'],
+                    [/\b(belgium|belgian)\b/i, 'Belgium'],
+                    [/\b(austria|austrian)\b/i, 'Austria'],
+                    [/\b(scotland|scottish)\b/i, 'Scotland'],
+                    [/\b(turkey|turkish)\b/i, 'Turkey'],
+                    [/\b(england|english)\b/i, 'England'],
+                    [/\b(spain|spanish)\b/i, 'Spain'],
+                    [/\b(france|french)\b/i, 'France'],
+                    [/\b(germany|german|dfb[\s-]?pokal)\b/i, 'Germany'],
+                    [/\b(italy|italian|coppa\s+italia)\b/i, 'Italy']
+                ];
+                for (const [re, cName] of nameCountryPairs) {
+                    if (re.test(rawName)) { league.country = cName; break; }
+                }
+            }
+        }
         if (!league.name || /^[a-z]{2,5}(?:\.[a-z0-9_]+)+$/i.test(league.name)) {
             league.name = humanizeFrontendLeagueName(rawSlug, rawName, league.country);
+        }
+
+        // Unify Netherlands KNVB Beker, Portugal Cup & Saudi King's Cup so multi-provider feeds never split into two headers
+        if (/\bknvb\s*beker\b|netherlands.*beker/i.test(blob) || rawSlug === 'ned.cup' || rawSlug.startsWith('ned.knvb')) {
+            league.slug = 'ned.cup';
+            league.name = 'Netherlands KNVB Beker';
+            league.country = 'Netherlands';
+            return 'ned.cup';
+        }
+        if (/\b(portugal\s+cup|ta[cç]a\s+de\s+portugal)\b/i.test(blob) || rawSlug === 'por.cup' || rawSlug.startsWith('por.taca')) {
+            league.slug = 'por.cup';
+            league.name = 'Portugal Cup';
+            league.country = 'Portugal';
+            return 'por.cup';
+        }
+        if (rawSlug === 'ksa.cup' || rawSlug === 'sau.cup' || rawSlug === 'ksa.kings_cup' || (/\bsaudi\b/i.test(blob) && /\bking'?s\s+cup\b/i.test(blob))) {
+            league.slug = 'ksa.cup';
+            league.name = "King's Cup";
+            league.country = 'Saudi Arabia';
+            return 'ksa.cup';
         }
 
         // Unify El Salvador, Guatemala & Israel top-flight variants so multi-provider feeds never split into duplicate headers
@@ -1198,6 +1246,25 @@
             .replace(/\bpsv\s+eindhoven\b|\bpsv\b/g, 'psv')
             .replace(/\bajax\s+amsterdam\b|\bajax\b/g, 'ajax')
             .replace(/\bfeyenoord\s+rotterdam\b|\bfeyenoord\b/g, 'feyenoord')
+            .replace(/\bgvvv\s+veenendaal\b|\bgvvv\b/g, 'gvvv')
+            .replace(/\bhsv\s+hoek\b|\bhoek\b/g, 'hoek')
+            .replace(/\bal[- ]?nass?r(?:\s+(?:riyadh|fc))?\b/g, 'alnassr')
+            .replace(/\bal[- ]?f(?:ay|ey|ei)ha(?:\s+fc)?\b/g, 'alfayha')
+            .replace(/\bal[- ]?hilal(?:\s+(?:sfc|riyadh))?\b/g, 'alhilal')
+            .replace(/\bal[- ]?ittihad(?:\s+(?:jeddah|club|fc))?\b/g, 'alittihad')
+            .replace(/\bal[- ]?ahli(?:\s+(?:saudi|jeddah|sfc|fc))?\b/g, 'alahli')
+            .replace(/\bal[- ]?shabab(?:\s+(?:riyadh|fc))?\b/g, 'alshabab')
+            .replace(/\bal[- ]?(?:et|it)tifaq\b/g, 'alettifaq')
+            .replace(/\bal[- ]?taawou?n\b/g, 'altaawoun')
+            .replace(/\bal[- ]?qad(?:siah|isiyah?)\b/g, 'alqadsiah')
+            .replace(/\bal[- ]?(?:okhdood|akhdou?d)\b/g, 'alokhdood')
+            .replace(/\bal[- ]?orou?bah?\b/g, 'alorobah')
+            .replace(/\bal[- ]?kh[ou]lood\b/g, 'alkholood')
+            .replace(/\bal[- ]?haze?m\b/g, 'alhazem')
+            .replace(/\bal[- ]?khaleej(?:\s+saihat)?\b/g, 'alkhaleej')
+            .replace(/\bal[- ]?wehda(?:\s+mecca)?\b|\bal[- ]?wahda(?:\s+mecca)?\b/g, 'alwehda')
+            .replace(/\bdamac(?:\s+fc)?\b|\bdhamk\b/g, 'damac')
+            .replace(/\bneom(?:\s+sc)?\b/g, 'neom')
             .replace(/\baz\s+alkmaar\b/g, 'azalkmaar')
             .replace(/\bfc\s+twente\b|\btwente\b/g, 'twente')
             .replace(/\bsporting\s+clube\s+de\s+portugal\b|\bsporting\s+cp\b/g, 'sporting')
@@ -1319,9 +1386,19 @@
         return !s || s === 'unk' || s === 'other' || s === 'w.other' || s === 'international' || s === 'all' || s === 'unknown' || s.endsWith('.lower');
     }
 
+    function canonicalClientDedupSlug(slug) {
+        const s = String(slug || '').trim().toLowerCase();
+        if (!s) return '';
+        if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') return 'ksa.1';
+        if (s === 'sau.cup' || s === 'ksa.cup' || s === 'ksa.kings_cup') return 'ksa.cup';
+        if (s === 'ned.cup' || s.startsWith('ned.knvb')) return 'ned.cup';
+        if (s === 'por.cup' || s.startsWith('por.taca')) return 'por.cup';
+        return s;
+    }
+
     function areClientSlugsCompatibleForDedup(slugA, slugB) {
-        const a = String(slugA || '').trim().toLowerCase();
-        const b = String(slugB || '').trim().toLowerCase();
+        const a = canonicalClientDedupSlug(slugA);
+        const b = canonicalClientDedupSlug(slugB);
         if (!a || !b || a === b) return true;
         if (isGenericClientSlug(a) || isGenericClientSlug(b)) return true;
         return false;
@@ -1530,10 +1607,14 @@
                 if (winner.home && secondary.home?.winner !== undefined) winner.home.winner = secondary.home.winner;
                 if (winner.away && secondary.away?.winner !== undefined) winner.away.winner = secondary.away.winner;
             } else if ((secIsCompleted && winIsCompleted) || (secIsLive && winIsLive)) {
+                let winClockRank = 0;
+                let secClockRank = 0;
                 if (secIsLive && winIsLive) {
                     const winClock = winner.status?.clock || winner.status?.detail;
                     const secClock = secondary.status?.clock || secondary.status?.detail;
-                    if (isConcreteClock(secClock) && parseLiveClockRank(secClock) > parseLiveClockRank(winClock)) {
+                    winClockRank = parseLiveClockRank(winClock);
+                    secClockRank = parseLiveClockRank(secClock);
+                    if (isConcreteClock(secClock) && secClockRank > winClockRank) {
                         if (!winner.status) winner.status = {};
                         winner.status.clock = secClock;
                         winner.status.detail = secondary.status?.detail || secClock;
@@ -1545,7 +1626,12 @@
                 const secA = Number(secondary.away?.score ?? secondary.competitions?.[0]?.competitors?.[1]?.score);
                 if (Number.isFinite(secH) && Number.isFinite(secA)) {
                     const winTot = (Number.isFinite(winH) && Number.isFinite(winA)) ? (winH + winA) : -1;
-                    if ((secH + secA) > winTot) {
+                    // VAR disallowance safety: when both are live, a strictly newer clock wins even if score dropped (1-0 -> 0-0),
+                    // and a lagging older clock NEVER re-injects a higher pre-VAR score!
+                    const shouldAdoptSecScore = (secIsLive && winIsLive)
+                        ? (winTot < 0 || secClockRank > winClockRank || (secClockRank === winClockRank && (secH + secA) > winTot && !winner._freshLiveApi))
+                        : ((secH + secA) > winTot);
+                    if (shouldAdoptSecScore) {
                         if (winner.home) {
                             winner.home.score = secH;
                             if (winIsCompleted) winner.home.winner = secH > secA;
@@ -1562,16 +1648,23 @@
                 winner.source.livescore_id = secondary.source.livescore_id;
             }
 
-            // Preserve canonical specific league slug (e.g. esp.1) over generic/empty slugs (other) during live merges
+            // Preserve canonical specific league slug & real country over generic/International fallback during live merges
             const isWeakSlug = (s) => {
                 const v = String(s || '').trim().toLowerCase();
                 return !v || v === 'other' || v === 'w.other' || v === 'international' || v === 'all' || v.endsWith('.lower');
             };
             const winSlug = winner.league?.slug || winner.league_slug || '';
             const secSlug = secondary.league?.slug || secondary.league_slug || '';
-            if (isWeakSlug(winSlug) && !isWeakSlug(secSlug)) {
-                winner.league = { ...(winner.league || {}), ...(secondary.league || {}), slug: secSlug };
-                winner.league_slug = secSlug;
+            const winCountryGeneric = !winner.league?.country || /^(international|world|other)$/i.test(String(winner.league.country).trim());
+            const secCountryGeneric = !secondary.league?.country || /^(international|world|other)$/i.test(String(secondary.league.country).trim());
+            if ((isWeakSlug(winSlug) && !isWeakSlug(secSlug)) || (winCountryGeneric && !secCountryGeneric)) {
+                winner.league = {
+                    ...(winner.league || {}),
+                    ...(isWeakSlug(winSlug) && !isWeakSlug(secSlug) ? (secondary.league || {}) : {}),
+                    ...(winCountryGeneric && !secCountryGeneric ? { country: secondary.league.country } : {}),
+                    slug: isWeakSlug(winSlug) && !isWeakSlug(secSlug) ? secSlug : (winSlug || secSlug)
+                };
+                if (isWeakSlug(winSlug) && !isWeakSlug(secSlug)) winner.league_slug = secSlug;
             }
 
             // Merge crest logos so neither club loses its logo
@@ -1616,7 +1709,7 @@
             const mHName = cleanTeamNameForDedup(mH.team?.displayName || mH.team?.name || m.home?.name || '');
             const mAName = cleanTeamNameForDedup(mA.team?.displayName || mA.team?.name || m.away?.name || '');
             const mTime = m.date ? new Date(m.date).getTime() : 0;
-            const mSlug = String(m.league?.slug || m.league_slug || '').toLowerCase().trim();
+            const mSlug = canonicalClientDedupSlug(m.league?.slug || m.league_slug || '');
             const pairKeyScoped = (pairBase && !isGenericClientSlug(mSlug)) ? `${pairBase}__${mSlug}` : pairBase;
 
             // 1. Check pairBase collapse (O(1) exact + bucketed fuzzy lookup — zero main-thread freeze, league- & tier-safe)
@@ -3771,25 +3864,52 @@
 
         let totalCount = 0;
 
-        // Globally merge any league groups that share the exact same normalized (name, country) header
-        // so multi-provider slug variants (e.g. gua.1 vs gua.lower, isr.1 vs isr.lower) NEVER render duplicate league sections
+        // Globally merge any league groups that share the same normalized competition header
+        // (including when one provider labeled the country "International" while another labeled the real country,
+        // or when one includes a stage suffix like ": Round 2")
         const mergedByHeader = new Map();
+        const headerKeyByBaseName = new Map();
+        const isGenericCountryLabel = (c) => !c || /^(international|world|other)$/i.test(String(c).trim());
+        const normalizeBaseLeagueName = (name) => String(name || '')
+            .replace(/\s*[:\-–—]\s*(?:round\s*(?:of\s*)?\d+|group\s+[a-z0-9]+|quarter-?finals?|semi-?finals?|final|leg\s*\d+|stage\s*\d+|play-?offs?)\b.*$/i, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '');
+
         for (const grp of (groupedData || [])) {
             if (!grp || !grp.league) continue;
-            const normName = String(grp.league.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-            const normCountry = String(grp.league.country || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-            const headerKey = normName ? `${normCountry}__${normName}` : String(grp.league.slug || Math.random());
+            const normName = normalizeBaseLeagueName(grp.league.name);
+            const rawCountry = String(grp.league.country || '').trim();
+            const isGenericC = isGenericCountryLabel(rawCountry);
+            const normCountry = isGenericC ? '' : rawCountry.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+            let headerKey = normName ? `${normCountry}__${normName}` : String(grp.league.slug || Math.random());
+            // If same normalized competition name already exists under a real country (or under generic International), merge them!
+            if (normName && headerKeyByBaseName.has(normName)) {
+                const prevKey = headerKeyByBaseName.get(normName);
+                const prevGrp = mergedByHeader.get(prevKey);
+                const prevGenericC = isGenericCountryLabel(prevGrp?.league?.country);
+                if (prevKey === headerKey || isGenericC || prevGenericC) {
+                    headerKey = prevKey;
+                }
+            }
+
             if (!mergedByHeader.has(headerKey)) {
                 mergedByHeader.set(headerKey, {
                     league: { ...grp.league },
                     events: [...(grp.events || [])]
                 });
+                if (normName && (!headerKeyByBaseName.has(normName) || !isGenericC)) {
+                    headerKeyByBaseName.set(normName, headerKey);
+                }
             } else {
                 const existing = mergedByHeader.get(headerKey);
                 const curSlug = String(existing.league.slug || '');
                 const nextSlug = String(grp.league.slug || '');
                 if ((!curSlug || curSlug === 'other' || curSlug.endsWith('.lower')) && nextSlug && nextSlug !== 'other' && !nextSlug.endsWith('.lower')) {
                     existing.league.slug = nextSlug;
+                }
+                if (isGenericCountryLabel(existing.league.country) && !isGenericC) {
+                    existing.league.country = rawCountry;
                 }
                 if (!existing.league.logo && grp.league.logo) {
                     existing.league.logo = grp.league.logo;

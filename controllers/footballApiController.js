@@ -1035,7 +1035,8 @@ async function fetchFreshWorldwideLiveMatches() {
                         score: isNaN(aScore) ? 0 : aScore,
                         winner: false
                     },
-                    source: { provider: 'livescore', livescore_id: eid, event_id: eid }
+                    source: { provider: 'livescore', livescore_id: eid, event_id: eid },
+                    _freshLiveApi: true
                 });
             }
         }
@@ -1135,14 +1136,20 @@ async function fetchFreshWorldwideLiveMatches() {
             const lg = leagueMap.get(targetSlug) || targetLg || {};
             const clock = ev.status?.displayClock || ev.status?.type?.detail || "45'";
 
+            const rawEspnLgName = lg.name || (targetLg?.name) || comp.altGameNote || targetSlug;
+            let inferredEspnCountry = (typeof normalizeCountryName === 'function' ? normalizeCountryName : (x)=>x)(lg.country || targetLg?.country || '');
+            if (!inferredEspnCountry || /^(international|world|other)$/i.test(inferredEspnCountry)) {
+                inferredEspnCountry = inferMatchCountry({ league_slug: targetSlug, note: rawEspnLgName, league: { slug: targetSlug, name: rawEspnLgName } }) || 'International';
+            }
+
             candidateMatches.push({
                 id: String(ev.id),
                 uid: ev.uid || String(ev.id),
                 league: {
                     slug: targetSlug,
-                    name: lg.name || (targetLg?.name) || comp.altGameNote || targetSlug,
+                    name: rawEspnLgName,
                     abbreviation: lg.abbreviation || (targetLg?.abbreviation) || targetSlug,
-                    country: (typeof normalizeCountryName === 'function' ? normalizeCountryName : (x)=>x)(lg.country || targetLg?.country || 'International'),
+                    country: inferredEspnCountry,
                     logo: lg.logo || (targetLg?.logo) || ''
                 },
                 date: ev.date ? new Date(ev.date) : new Date(),
@@ -1174,7 +1181,8 @@ async function fetchFreshWorldwideLiveMatches() {
                     score: parseInt(awayComp.score || 0, 10),
                     winner: Boolean(awayComp.winner)
                 },
-                source: { provider: 'espn', espn_id: String(ev.id), event_id: String(ev.id) }
+                source: { provider: 'espn', espn_id: String(ev.id), event_id: String(ev.id) },
+                _freshLiveApi: true
             });
         }
     }
@@ -1262,7 +1270,10 @@ async function fetchFreshWorldwideLiveMatches() {
 
     const liveScoreOf = (m) => {
         const clockN = dailyBoardCache.parseClockMinutes(m);
+        const hasRealCountry = Boolean(m.league?.country && !/^(international|world|other)$/i.test(String(m.league.country).trim()));
         return (
+            (m._freshLiveApi ? 18 : 0) +
+            (hasRealCountry ? 2 : 0) +
             (m.home?.logo ? 3 : 0) + (m.away?.logo ? 3 : 0) +
             (m.source?.provider === 'espn' ? 2 : 0) +
             (m.recentEvents?.length ? 2 : 0) +
@@ -1275,8 +1286,8 @@ async function fetchFreshWorldwideLiveMatches() {
     const pairKeyOf = (m) => {
         const hName = m.home?.displayName || m.home?.name || '';
         const aName = m.away?.displayName || m.away?.name || '';
-        const hNorm = normalizeTeamName(hName);
-        const aNorm = normalizeTeamName(aName);
+        const hNorm = applyTeamAlias(normalizeTeamName(hName));
+        const aNorm = applyTeamAlias(normalizeTeamName(aName));
         if (!hNorm && !aNorm) return '';
         const slug = String(m.league_slug || m.league?.slug || '');
         const isWomen = /\.w\.|women|femen/i.test(slug) || /\bW\b|\(W\)|women/i.test(hName + ' ' + aName);
@@ -1292,22 +1303,46 @@ async function fetchFreshWorldwideLiveMatches() {
             const wA = Number(winner.away?.score);
             const sH = Number(secondary.home?.score);
             const sA = Number(secondary.away?.score);
+            const wClock = winner.status?.clock || winner.status?.detail;
+            const secClock = secondary.status?.clock || secondary.status?.detail;
+            const wN = dailyBoardCache.parseClockMinutes(String(wClock || ''));
+            const sN = dailyBoardCache.parseClockMinutes(String(secClock || ''));
+            const wFresh = Boolean(winner._freshLiveApi);
+            const sFresh = Boolean(secondary._freshLiveApi);
+
+            // VAR-disallowance-safe score merge:
+            // - Fresh live API feeds ALWAYS override stale DB/board cache rows (even when score drops 1-0 -> 0-0!)
+            // - Stale DB/board cache rows NEVER push a higher pre-VAR score back onto a fresh live API row
+            // - Between two fresh live APIs, strictly newer clock wins even if lower; same clock only upgrades if winner lacked score
             if (Number.isFinite(sH) && Number.isFinite(sA)) {
                 const wTot = (Number.isFinite(wH) && Number.isFinite(wA)) ? (wH + wA) : -1;
-                if ((sH + sA) > wTot) {
+                const sTot = sH + sA;
+                const secIsFresherSource = sFresh && !wFresh;
+                const sameFreshness = wFresh === sFresh;
+                const adoptSecScore = secIsFresherSource
+                    || (wTot < 0)
+                    || (sameFreshness && sN > wN)
+                    || (sameFreshness && sN === wN && sTot > wTot && !wFresh);
+                if (adoptSecScore) {
                     if (winner.home) winner.home.score = sH;
                     if (winner.away) winner.away.score = sA;
                 }
             }
-            const secClock = secondary.status?.clock;
             if (secClock && String(secClock).match(/\d|HT|ET/i) && secClock !== "45'") {
-                const wClock = winner.status?.clock;
-                const wN = dailyBoardCache.parseClockMinutes(String(wClock || ''));
-                const sN = dailyBoardCache.parseClockMinutes(String(secClock || ''));
-                if (sN >= wN) {
+                if ((sFresh && !wFresh) || ((wFresh === sFresh) && sN >= wN)) {
                     winner.status = winner.status || {};
                     winner.status.clock = secClock;
                     if (secondary.status?.detail) winner.status.detail = secondary.status.detail;
+                }
+            }
+            // Upgrade generic International country or generic slug from secondary when winner lacks it
+            const wCountryGeneric = !winner.league?.country || /^(international|world|other)$/i.test(String(winner.league.country).trim());
+            const sCountryGeneric = !secondary.league?.country || /^(international|world|other)$/i.test(String(secondary.league.country).trim());
+            if (wCountryGeneric && !sCountryGeneric && secondary.league) {
+                winner.league = { ...(winner.league || {}), country: secondary.league.country };
+                if (secondary.league.slug && (!winner.league.slug || winner.league.slug === 'other')) {
+                    winner.league.slug = secondary.league.slug;
+                    winner.league_slug = secondary.league.slug;
                 }
             }
             if (winner.home && secondary.home?.logo && !winner.home.logo) winner.home.logo = secondary.home.logo;
@@ -1420,6 +1455,32 @@ async function fetchFreshWorldwideLiveMatches() {
                     m.league.name = 'Chilean League Cup';
                     m.league.country = 'Chile';
                 }
+            } else if (/\bknvb\s*beker\b|netherlands.*beker/i.test(blob) || rawSlug === 'ned.cup' || rawSlug.startsWith('ned.knvb')) {
+                m.league_slug = 'ned.cup';
+                if (m.league) {
+                    m.league.slug = 'ned.cup';
+                    m.league.name = 'Netherlands KNVB Beker';
+                    m.league.country = 'Netherlands';
+                }
+            } else if (/\b(portugal\s+cup|ta[cç]a\s+de\s+portugal)\b/i.test(blob) || rawSlug === 'por.cup' || rawSlug.startsWith('por.taca')) {
+                m.league_slug = 'por.cup';
+                if (m.league) {
+                    m.league.slug = 'por.cup';
+                    m.league.name = 'Portugal Cup';
+                    m.league.country = 'Portugal';
+                }
+            } else if (isSaudiBlob && /\b(king'?s\s+cup|custodian)\b/i.test(blob)) {
+                m.league_slug = 'ksa.cup';
+                if (m.league) {
+                    m.league.slug = 'ksa.cup';
+                    m.league.name = "King's Cup";
+                    m.league.country = 'Saudi Arabia';
+                }
+            } else if (m.league && (!rawCountry || /^(international|world|other)$/i.test(rawCountry))) {
+                const inferredC = inferMatchCountry(m);
+                if (inferredC && !/^(international|world|other)$/i.test(inferredC)) {
+                    m.league.country = inferredC;
+                }
             }
         } catch (_) {}
         const id = String(m.id || m.uid || m.source?.event_id || m.source?.livescore_id || '').trim();
@@ -1437,12 +1498,31 @@ async function fetchFreshWorldwideLiveMatches() {
         }
 
         if (pair) {
-            const prev = byPair.get(pair);
+            let targetPairKey = byPair.has(pair) ? pair : null;
+            // Fuzzy pair lookup across live entries (e.g. GVVV Veenendaal vs GVVV, Al Feyha vs Al Fayha)
+            if (!targetPairKey) {
+                const mH = m.home?.displayName || m.home?.name || '';
+                const mA = m.away?.displayName || m.away?.name || '';
+                const mTier = getMatchTier(mH, mA, m.league?.slug || m.league_slug || '');
+                for (const [k, existingEntry] of byPair.entries()) {
+                    const ex = existingEntry.match;
+                    const exH = ex.home?.displayName || ex.home?.name || '';
+                    const exA = ex.away?.displayName || ex.away?.name || '';
+                    if (getMatchTier(exH, exA, ex.league?.slug || ex.league_slug || '') !== mTier) continue;
+                    const fwd = areTeamNamesMatching(mH, exH, m.league_slug, ex.league_slug) && areTeamNamesMatching(mA, exA, m.league_slug, ex.league_slug);
+                    const rev = areTeamNamesMatching(mH, exA, m.league_slug, ex.league_slug) && areTeamNamesMatching(mA, exH, m.league_slug, ex.league_slug);
+                    if (fwd || rev) {
+                        targetPairKey = k;
+                        break;
+                    }
+                }
+            }
+            const prev = targetPairKey ? byPair.get(targetPairKey) : null;
             if (!prev) byPair.set(pair, { match: m, score, id });
             else {
                 const win = score >= prev.score ? m : prev.match;
                 const lose = score >= prev.score ? prev.match : m;
-                byPair.set(pair, { match: mergeLive(win, lose), score: Math.max(score, prev.score), id: id || prev.id });
+                byPair.set(targetPairKey, { match: mergeLive(win, lose), score: Math.max(score, prev.score), id: id || prev.id });
             }
         } else if (!id) {
             // last resort unique slot
@@ -3049,9 +3129,12 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const leagueFamily = (slug, leagueName = '') => {
             let s = String(slug || '').toLowerCase();
             const ln = String(leagueName || '').toLowerCase();
-            // Alias El Salvador / Saudi Pro League / French Première Ligue / Austrian Bundesliga / Guatemala / Israel
+            // Alias El Salvador / Saudi Pro League / Dutch KNVB Beker / Portugal Cup / French Première Ligue / Austrian Bundesliga / Guatemala / Israel
             if (/salvador|slv\./.test(s) || /primera\s+divisi[oó]n\s+de\s+el\s+salvador|el\s+salvador/.test(ln)) s = 'slv.1';
-            if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro') s = 'ksa.1';
+            if (s === 'sau.1' || s === 'ksa.1' || s === 'ksa.pro' || s === 'sau.pro' || (/\b(saudi|roshn)\b/.test(`${s} ${ln}`) && !/\b(cup|king|yelo|division\s*[12]|women|u-?2[0-3])\b/.test(ln))) s = 'ksa.1';
+            if (s === 'sau.cup' || s === 'ksa.cup' || s === 'ksa.kings_cup' || /\bking'?s\s+cup\b/.test(ln)) s = 'ksa.cup';
+            if (s === 'ned.cup' || s.startsWith('ned.knvb') || /\bknvb\s*beker\b/.test(ln)) s = 'ned.cup';
+            if (s === 'por.cup' || s.startsWith('por.taca') || /\b(portugal\s+cup|ta[cç]a\s+de\s+portugal)\b/.test(ln)) s = 'por.cup';
             if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/.test(ln)) s = 'fra.w.1';
             if (/austrian\s+bundesliga/.test(ln)) s = 'aut.1';
             if (/guatemalan\s+liga\s+nacional|liga\s+nacional\s+de\s+guatemala/.test(ln) || s === 'gua.1') s = 'gua.1';
@@ -3085,11 +3168,13 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             const aLogo = m.away?.logo || '';
             const clock = dailyBoardCache.parseClockMinutes(m);
             const hasScore = m.home?.score != null || m.away?.score != null;
+            const hasRealCountry = Boolean(m.league?.country && !/^(international|world|other)$/i.test(String(m.league.country).trim()));
             const isCompleted = m.status?.completed || m.status?.state === 'post' || /FT|Final|AET|AP/i.test(String(m.status?.detail || m.status?.clock || ''));
             const isLive = m.status?.isLive || m.status?.state === 'in';
-            return (isCompleted ? 25 : 0) + (isLive ? 20 : 0) + (hLogo ? 3 : 0) + (aLogo ? 3 : 0) + (hasScore ? 4 : 0) + Math.min(clock, 120);
+            return (m._freshLiveApi ? 18 : 0) + (isCompleted ? 25 : 0) + (isLive ? 20 : 0) + (hasRealCountry ? 2 : 0) + (hLogo ? 3 : 0) + (aLogo ? 3 : 0) + (hasScore ? 4 : 0) + Math.min(clock, 120);
         };
         const softMap = new Map();
+        const softByDateTier = new Map();
         for (const entry of seenFixturesMap.values()) {
             const m = entry.match;
             const k = softKey(m);
@@ -3097,8 +3182,55 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                 softMap.set(String(m.id || Math.random()), m);
                 continue;
             }
-            const prev = softMap.get(k);
-            if (!prev || softScore(m) >= softScore(prev)) softMap.set(k, m);
+            let targetKey = softMap.has(k) ? k : null;
+            const hRaw = m.home?.name || m.home?.displayName || m.home?.display_name || '';
+            const aRaw = m.away?.name || m.away?.displayName || m.away?.display_name || '';
+            const mSlug = String(m.league?.slug || m.league_slug || '');
+            const mLgName = m.league?.name || m.note || '';
+            const mFam = leagueFamily(mSlug, mLgName);
+            let mDay = String(m.scoreboard_date || m.scoreboardDate || '');
+            if (/^\d{8}$/.test(mDay)) mDay = `${mDay.slice(0,4)}-${mDay.slice(4,6)}-${mDay.slice(6,8)}`;
+            else if (m.date) { try { mDay = new Date(m.date).toISOString().slice(0, 10); } catch { mDay = ''; } }
+            const mTier = getMatchTier(hRaw, aRaw, mSlug);
+            const bucketKey = `${mDay}_${mTier}`;
+
+            if (!targetKey && softByDateTier.has(bucketKey)) {
+                for (const candKey of softByDateTier.get(bucketKey)) {
+                    const ex = softMap.get(candKey);
+                    if (!ex) continue;
+                    const exSlug = String(ex.league?.slug || ex.league_slug || '');
+                    const exFam = leagueFamily(exSlug, ex.league?.name || ex.note || '');
+                    const famCompat = mFam === exFam
+                        || /^(m|w):(other|unk|international|$)/.test(mFam)
+                        || /^(m|w):(other|unk|international|$)/.test(exFam)
+                        || mFam.endsWith('.lower') || exFam.endsWith('.lower');
+                    if (!famCompat) continue;
+                    const exH = ex.home?.name || ex.home?.displayName || ex.home?.display_name || '';
+                    const exA = ex.away?.name || ex.away?.displayName || ex.away?.display_name || '';
+                    if ((areTeamNamesMatching(hRaw, exH, mSlug, exSlug) && areTeamNamesMatching(aRaw, exA, mSlug, exSlug)) ||
+                        (areTeamNamesMatching(hRaw, exA, mSlug, exSlug) && areTeamNamesMatching(aRaw, exH, mSlug, exSlug))) {
+                        targetKey = candKey;
+                        break;
+                    }
+                }
+            }
+
+            const prev = targetKey ? softMap.get(targetKey) : null;
+            if (!prev) {
+                softMap.set(k, m);
+                if (!softByDateTier.has(bucketKey)) softByDateTier.set(bucketKey, []);
+                softByDateTier.get(bucketKey).push(k);
+            } else {
+                const winner = softScore(m) >= softScore(prev) ? m : prev;
+                const loser = winner === m ? prev : m;
+                // Preserve real country/slug if loser had better league metadata
+                const wCGeneric = !winner.league?.country || /^(international|world|other)$/i.test(String(winner.league.country).trim());
+                const lCGeneric = !loser.league?.country || /^(international|world|other)$/i.test(String(loser.league.country).trim());
+                if (wCGeneric && !lCGeneric && loser.league) {
+                    winner.league = { ...(winner.league || {}), country: loser.league.country };
+                }
+                softMap.set(targetKey, winner);
+            }
         }
 
         const dedupedMatches = Array.from(softMap.values()).map((m) => {
@@ -3161,6 +3293,30 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.slug = 'slv.1';
                         m.league.name = 'Primera División de El Salvador';
                         m.league.country = 'El Salvador';
+                    }
+                } else if (/\bknvb\s*beker\b|netherlands.*beker/i.test(lgNameRaw) || slug === 'ned.cup' || slug.startsWith('ned.knvb')) {
+                    slug = 'ned.cup';
+                    m.league_slug = 'ned.cup';
+                    if (m.league) {
+                        m.league.slug = 'ned.cup';
+                        m.league.name = 'Netherlands KNVB Beker';
+                        m.league.country = 'Netherlands';
+                    }
+                } else if (/\b(portugal\s+cup|ta[cç]a\s+de\s+portugal)\b/i.test(lgNameRaw) || slug === 'por.cup' || slug.startsWith('por.taca')) {
+                    slug = 'por.cup';
+                    m.league_slug = 'por.cup';
+                    if (m.league) {
+                        m.league.slug = 'por.cup';
+                        m.league.name = 'Portugal Cup';
+                        m.league.country = 'Portugal';
+                    }
+                } else if (slug === 'ksa.cup' || slug === 'sau.cup' || slug === 'ksa.kings_cup' || (/\bsaudi\b/i.test(`${lgNameRaw} ${m.league?.country || ''}`) && /\bking'?s\s+cup\b/i.test(lgNameRaw))) {
+                    slug = 'ksa.cup';
+                    m.league_slug = 'ksa.cup';
+                    if (m.league) {
+                        m.league.slug = 'ksa.cup';
+                        m.league.name = "King's Cup";
+                        m.league.country = 'Saudi Arabia';
                     }
                 } else if (/guatemalan\s+liga\s+nacional|liga\s+nacional\s+de\s+guatemala/i.test(lgNameRaw) || slug === 'gua.1') {
                     slug = 'gua.1';
