@@ -91,6 +91,19 @@ function normalizeBoardTeamToken(raw) {
     if (s === 'rapidvienna') s = 'rapidwien';
     if (s === 'brightonhovealbion') s = 'brighton';
     if (s === 'lusitania') s = 'lusitanialourosa';
+    if (s === '1nuremberg' || s === '1nurnberg' || s === 'nuremberg') s = 'nurnberg';
+    if (s === 'avironbayonnais') s = 'bayonne';
+    if (s === 'clermontfoot63') s = 'clermontfoot';
+    if (s === 'redstar93') s = 'redstar';
+    if (s === 'oberlauterbacheberbach') s = 'oberlauterbach';
+    if (s === 'versailles78') s = 'versailles';
+    if (s === 'unioncosnoise' || s === 'cosneucsfootball') s = 'cosne';
+    if (s === 'esperancesportivedetunis' || s === 'esperance') s = 'esperancetunis';
+    if (s === 'petrodeluanda' || s === 'petroatletico') s = 'petroluanda';
+    if (s === 'maghrebasdefes') s = 'masfes';
+    if (s === 'elzamalek') s = 'zamalek';
+    if (s === 'heraclesalmelo') s = 'heracles';
+    if (s === 'jongazalkmaar' || s === 'jongazalkmar') s = 'jongaz';
     return s;
 }
 

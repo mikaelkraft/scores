@@ -864,8 +864,12 @@ async function checkoutPayPal(planId) {
             })
         });
         const data = await res.json();
-        if (data.orderId) {
-            // In mock/sandbox mode, complete capture immediately
+        if (data.approvalUrl) {
+            window.location.href = data.approvalUrl;
+            return;
+        }
+        if (data.orderId && data.mock) {
+            // Non-production mock mode only: complete capture immediately
             const captureRes = await fetch('/api/payments/paypal/capture-order', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -873,13 +877,13 @@ async function checkoutPayPal(planId) {
             });
             const capData = await captureRes.json();
             if (capData.status === 'success') {
-                alert(`PayPal subscription activated! Your upgraded key: ${capData.apiKey}`);
+                alert(`PayPal subscription activated! Your upgraded key: ${capData.apiKey || 'active in portal'}`);
                 loadPortalData();
             } else {
                 alert(capData.error || 'PayPal capture failed.');
             }
         } else {
-            alert(data.error || 'Could not create PayPal order.');
+            alert(data.error || 'Could not initialize PayPal approval checkout.');
         }
     } catch (err) {
         alert('PayPal checkout error.');
@@ -1140,8 +1144,9 @@ document.addEventListener('DOMContentLoaded', () => {
         verifyEmailToken(verifyToken);
     }
 
-    // Check payment callback
-    if (urlParams.get('payment_status') === 'flw_callback') {
+    // Check payment callback (Flutterwave v3 & PayPal Orders v2)
+    const paymentStatus = urlParams.get('payment_status');
+    if (paymentStatus === 'flw_callback') {
         const tx_ref = urlParams.get('tx_ref');
         const transaction_id = urlParams.get('transaction_id');
         fetch('/api/payments/flutterwave/verify', {
@@ -1152,10 +1157,33 @@ document.addEventListener('DOMContentLoaded', () => {
         .then(r => r.json())
         .then(data => {
             if (data.status === 'success') {
-                alert(`Payment successful! Your API key is: ${data.apiKey}`);
+                alert(data.apiKey ? `Payment successful! Your upgraded API key is: ${data.apiKey}` : (data.message || 'Payment verified!'));
+                if (typeof loadPortalData === 'function' && userToken) loadPortalData();
+            } else if (data.error) {
+                alert(data.error);
             }
         })
         .catch(() => {});
+    } else if (paymentStatus === 'pp_callback') {
+        const orderId = urlParams.get('token') || urlParams.get('orderId');
+        const tx_ref = urlParams.get('tx_ref');
+        if (orderId) {
+            fetch('/api/payments/paypal/capture-order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ orderId, tx_ref })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    alert(data.apiKey ? `PayPal payment successful! Your upgraded API key is: ${data.apiKey}` : (data.message || 'PayPal subscription activated!'));
+                    if (typeof loadPortalData === 'function' && userToken) loadPortalData();
+                } else if (data.error) {
+                    alert(data.error);
+                }
+            })
+            .catch(() => {});
+        }
     }
 
     if (userToken) {

@@ -379,7 +379,7 @@
             <button class="admin-tab-btn" onclick="switchAdminTab('transactions')">💰 Transactions</button>
             <button class="admin-tab-btn" onclick="switchAdminTab('keys')">🔑 API Keys & Customers</button>
             <button class="admin-tab-btn" onclick="switchAdminTab('gateways')">🏦 Payment Gateways</button>
-            <button class="admin-tab-btn" onclick="switchAdminTab('booking')">🎯 Betting Hook</button>
+            <button class="admin-tab-btn" onclick="switchAdminTab('booking')">🛡️ Proxy &amp; Betting Hook</button>
             <button class="admin-tab-btn" onclick="switchAdminTab('auth')">🔐 Auth &amp; Email</button>
         </nav>
 
@@ -950,30 +950,129 @@
         <!-- Tab 6: Payment Gateways -->
         <section id="tab-gateways" class="admin-tab-content" style="display: none;">
             <div class="admin-card">
-                <h3>Flutterwave Gateway Settings</h3>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                    <h3 style="margin:0;">Flutterwave v3 Gateway Settings</h3>
+                    <span id="flw-runtime-badge" style="font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; background:rgba(148,163,184,0.15); color:var(--text-muted);">Checking…</span>
+                </div>
                 <label class="toggle-switch" style="margin-bottom: 15px;">
                     <input type="checkbox" id="setting-flw-enabled">
-                    <span>Enable Flutterwave Payments (Cards, Bank Transfer, Mobile Money)</span>
+                    <span>Enable Flutterwave v3 Payments (Cards, Bank Transfer, Mobile Money)</span>
                 </label>
-                <p style="color: var(--text-muted); font-size: 13px;">Configure keys via <code>.env</code> (FLUTTERWAVE_PUBLIC_KEY, FLUTTERWAVE_SECRET_KEY) or enter them in environment deployment settings.</p>
+                <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 14px;">
+                    Saved keys are persisted in MongoDB and reflected immediately into server-side <code>process.env</code> (no Azure Portal restart needed). Leave secret fields blank to keep already-stored keys.
+                </p>
+                <div class="form-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px;">
+                    <div class="form-group">
+                        <label>FLUTTERWAVE_PUBLIC_KEY</label>
+                        <input type="text" id="setting-flw-public-key" placeholder="FLWPUBK-...">
+                    </div>
+                    <div class="form-group">
+                        <label>FLUTTERWAVE_SECRET_KEY</label>
+                        <input type="password" id="setting-flw-secret-key" placeholder="Leave blank to keep stored key">
+                    </div>
+                    <div class="form-group">
+                        <label>FLUTTERWAVE_ENCRYPTION_KEY</label>
+                        <input type="password" id="setting-flw-encryption-key" placeholder="Leave blank to keep stored key">
+                    </div>
+                    <div class="form-group">
+                        <label>FLUTTERWAVE_SECRET_HASH (Webhook verif-hash)</label>
+                        <input type="password" id="setting-flw-secret-hash" placeholder="Leave blank to keep stored hash">
+                    </div>
+                    <div class="form-group">
+                        <label>FLUTTERWAVE_MODE</label>
+                        <select id="setting-flw-mode">
+                            <option value="live">Live (Production)</option>
+                            <option value="sandbox">Sandbox / Test</option>
+                        </select>
+                    </div>
+                </div>
             </div>
 
             <div class="admin-card">
-                <h3>PayPal Gateway Settings</h3>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                    <h3 style="margin:0;">PayPal Orders v2 Gateway Settings</h3>
+                    <span id="pp-runtime-badge" style="font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; background:rgba(148,163,184,0.15); color:var(--text-muted);">Checking…</span>
+                </div>
                 <label class="toggle-switch" style="margin-bottom: 15px;">
                     <input type="checkbox" id="setting-pp-enabled">
-                    <span>Enable PayPal Orders &amp; Card Checkout</span>
+                    <span>Enable PayPal Orders v2 &amp; Card Checkout</span>
                 </label>
-                <p style="color: var(--text-muted); font-size: 13px;">Configure credentials via <code>.env</code> (PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_MODE=live|sandbox).</p>
-                <button class="btn-primary" style="margin-top: 15px;" onclick="saveGatewaySettings(this)">Save Gateway Settings</button>
+                <div class="form-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px;">
+                    <div class="form-group">
+                        <label>PAYPAL_CLIENT_ID</label>
+                        <input type="text" id="setting-pp-client-id" placeholder="PayPal REST App Client ID">
+                    </div>
+                    <div class="form-group">
+                        <label>PAYPAL_CLIENT_SECRET</label>
+                        <input type="password" id="setting-pp-client-secret" placeholder="Leave blank to keep stored secret">
+                    </div>
+                    <div class="form-group">
+                        <label>PAYPAL_MODE</label>
+                        <select id="setting-pp-mode">
+                            <option value="live">Live (api-m.paypal.com)</option>
+                            <option value="sandbox">Sandbox (api-m.sandbox.paypal.com)</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px; margin-top:18px; flex-wrap:wrap;">
+                    <button class="btn-primary" onclick="saveGatewaySettings(this)">Save Gateway Settings</button>
+                    <button class="btn-secondary" type="button" id="btn-test-gateways" onclick="testPaymentGateways(this)">🏦 Verify Live Gateways</button>
+                    <span id="test-gateways-result" style="font-size:13px;"></span>
+                </div>
             </div>
         </section>
 
-        <!-- Tab 7: Betting Hook -->
+        <!-- Tab 7: IPcraze Proxy & Betting Hook -->
         <section id="tab-booking" class="admin-tab-content" style="display: none;">
             <div class="admin-card">
-                <h3>Betting Code Booking &amp; Converter Hook</h3>
-                <p style="color: var(--text-muted); font-size: 13px;">Configuration for future Norra AI booking engine &amp; cross-bookmaker converter connection.</p>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                    <h3 style="margin:0;">🛡️ IPcraze Rotating Proxy Control Plane (Server-Side Env)</h3>
+                    <span id="ipcraze-runtime-badge" style="font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; background:rgba(148,163,184,0.15); color:var(--text-muted);">Checking…</span>
+                </div>
+                <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 14px;">
+                    Configure your <strong>IPcraze REST API</strong> directly from Admin without logging into Azure Portal. Settings persist in MongoDB and apply immediately into server-side <code>process.env.IPCRAZE_*</code> &amp; <code>proxyManager</code> for live games, match telemetry, H2H, and cross-bookmaker booking code conversion.
+                </p>
+                <label class="toggle-switch" style="margin-bottom: 15px;">
+                    <input type="checkbox" id="setting-ipcraze-enabled">
+                    <span>Enable IPcraze Rotating Proxy Shield for Games, Telemetry &amp; Booking Conversion</span>
+                </label>
+                <div class="form-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px;">
+                    <div class="form-group">
+                        <label>IPCRAZE_API_BASE</label>
+                        <input type="url" id="setting-ipcraze-base" placeholder="https://ipcraze.onrender.com/api/v1" value="https://ipcraze.onrender.com/api/v1">
+                    </div>
+                    <div class="form-group">
+                        <label>IPCRAZE_API_KEY (Scoped Bearer Key)</label>
+                        <input type="password" id="setting-ipcraze-key" placeholder="ipc_... (leave blank to keep stored key)">
+                    </div>
+                    <div class="form-group">
+                        <label>IPCRAZE_MODE</label>
+                        <select id="setting-ipcraze-mode">
+                            <option value="fallback">Fallback (Recommended — Direct fast path + Proxy-first anti-bot &amp; auto failover)</option>
+                            <option value="lease">Lease (Always lease HTTP/HTTPS CONNECT tunnel + auto evict)</option>
+                            <option value="relay">Relay (Single-call POST /relay rotating failover)</option>
+                            <option value="always">Always (Lease + Relay failover before direct)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>IPCRAZE_COUNTRY (Optional ISO Code)</label>
+                        <input type="text" id="setting-ipcraze-country" placeholder="e.g. NG, GB, US, DE (blank = global)">
+                    </div>
+                </div>
+                <div class="form-group" style="margin-top: 14px;">
+                    <label>Optional Static Proxies (SCRAPER_PROXIES, comma-separated)</label>
+                    <input type="text" id="setting-scraper-proxies" placeholder="http://user:pass@host:port, https://relay.example/fetch?url={url}">
+                </div>
+                <div style="display:flex; align-items:center; gap:12px; margin-top:18px; flex-wrap:wrap;">
+                    <button class="btn-primary" onclick="saveProxySettings(this)">Save Proxy Settings</button>
+                    <button class="btn-secondary" type="button" id="btn-test-ipcraze" onclick="testIPcrazeConnection(this)">🔌 Test IPcraze (/pool)</button>
+                    <span id="test-ipcraze-result" style="font-size:13px;"></span>
+                </div>
+            </div>
+
+            <div class="admin-card">
+                <h3>🎯 Universal Booking Code Converter &amp; Hook</h3>
+                <p style="color: var(--text-muted); font-size: 13px;">Live slip extraction &amp; cross-bookmaker conversion across SportyBet, Bet9ja, MSport, 1xBet, BetKing, Betway, Bangbet, 22Bet, PariPesa &amp; global books (powered by IPcraze proxy shield when enabled).</p>
                 <div class="form-group">
                     <label class="toggle-switch">
                         <input type="checkbox" id="setting-booking-hook-enabled" checked>

@@ -55,9 +55,18 @@ function loadEnvConfig() {
     FLUTTERWAVE_PUBLIC_KEY: process.env.FLUTTERWAVE_PUBLIC_KEY || '',
     FLUTTERWAVE_SECRET_KEY: process.env.FLUTTERWAVE_SECRET_KEY || '',
     FLUTTERWAVE_ENCRYPTION_KEY: process.env.FLUTTERWAVE_ENCRYPTION_KEY || '',
+    FLUTTERWAVE_SECRET_HASH: process.env.FLUTTERWAVE_SECRET_HASH || process.env.FLUTTERWAVE_WEBHOOK_HASH || '',
+    FLUTTERWAVE_MODE: process.env.FLUTTERWAVE_MODE || 'live',
+    FLUTTERWAVE_BASE_URL: process.env.FLUTTERWAVE_BASE_URL || '',
     PAYPAL_CLIENT_ID: process.env.PAYPAL_CLIENT_ID || '',
     PAYPAL_CLIENT_SECRET: process.env.PAYPAL_CLIENT_SECRET || '',
     PAYPAL_MODE: process.env.PAYPAL_MODE || 'sandbox', // 'sandbox' or 'live'
+
+    // IPcraze Rotating Proxy Control Plane
+    IPCRAZE_API_BASE: process.env.IPCRAZE_API_BASE || '',
+    IPCRAZE_API_KEY: process.env.IPCRAZE_API_KEY || '',
+    IPCRAZE_MODE: process.env.IPCRAZE_MODE || 'fallback',
+    IPCRAZE_COUNTRY: process.env.IPCRAZE_COUNTRY || '',
 
     // Google Sign-In & Authentication
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',

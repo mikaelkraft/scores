@@ -53,6 +53,16 @@ router.get('/api/v1/booking/providers', (req, res) => {
 });
 
 /**
+ * GET /api/v1/booking/slip/:code
+ * Retrieve a previously registered/converted slip by code
+ */
+router.get('/api/v1/booking/slip/:code', (req, res) => {
+    const slip = bookingHookService.getRegisteredSlip(req.params.code);
+    if (!slip) return res.status(404).json({ error: 'Booking slip not found or expired.' });
+    return res.json({ status: 'success', code: String(req.params.code).toUpperCase(), ...slip });
+});
+
+/**
  * GET /api/v1/booking/predictions-redirect
  * Redirects or returns configuration for Norra AI Prediction Bot & engine
  */

@@ -1427,3 +1427,125 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
         await new Promise(resolve => server.close(resolve));
     }
 });
+
+test('German 2. Bundesliga (Nürnberg), Coupe de France, CAF CL dedup, Admin IPcraze/Gateway runtime hydration, live booking slip parsers, and Flutterwave v3/PayPal checkout wiring', async () => {
+    const crypto = require('crypto');
+    const syncSvc = require('../services/soccerSyncService');
+    const proxyManager = require('../services/proxyManager');
+    const runtimeSettings = require('../services/runtimeSettingsService');
+    const bookingSvc = require('../services/bookingHookService');
+    const flutterwaveService = require('../services/flutterwaveService');
+    const adminHtml = fs.readFileSync(path.join(ROOT, 'public', 'admin', 'index.html'), 'utf8');
+    const accountJs = fs.readFileSync(path.join(ROOT, 'public', 'account', 'account.js'), 'utf8');
+    const paymentCtrl = fs.readFileSync(path.join(ROOT, 'controllers', 'paymentController.js'), 'utf8');
+
+    // 1. German 2. Bundesliga, Coupe de France, CAF Champions League & Eerste Divisie dedup
+    assert.equal(syncSvc.areTeamNamesMatching('1. FC Nürnberg', '1. FC Nuremberg', 'ger.2', 'ger.2'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('VfL Osnabruck', 'VfL Osnabrück', 'ger.2', 'ger.2'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Bayonne', 'Aviron Bayonnais FC', 'fra.coupe_de_france', 'fra.coupe_de_france'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Clermont Foot', 'Clermont Foot 63', 'fra.coupe_de_france', 'fra.coupe_de_france'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Red Star FC 93', 'Red Star', 'fra.coupe_de_france', 'fra.coupe_de_france'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Oberlauterbach', 'US Oberlauterbach/Eberbach', 'fra.coupe_de_france', 'fra.coupe_de_france'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Versailles 78', 'Versailles', 'fra.coupe_de_france', 'fra.coupe_de_france'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Union Cosnoise', 'Cosne UCS Football', 'fra.coupe_de_france', 'fra.coupe_de_france'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Esperance Sportive de Tunis', 'Esperance', 'caf.champions', 'caf.champions'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Petro de Luanda', 'Petro Atletico', 'caf.champions', 'caf.champions'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Maghreb As De Fès', 'MAS Fes', 'caf.champions', 'caf.champions'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Zamalek', 'El Zamalek', 'caf.champions', 'caf.champions'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Heracles Almelo', 'Heracles', 'ned.2', 'ned.2'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Jong AZ', 'Jong AZ Alkmaar', 'ned.2', 'ned.2'), true);
+
+    // 2. Admin runtime hydration reflects IPcraze & Flutterwave v3 into process.env and masks secrets in Admin API responses
+    const savedEnv = {
+        IPCRAZE_API_BASE: process.env.IPCRAZE_API_BASE,
+        IPCRAZE_API_KEY: process.env.IPCRAZE_API_KEY,
+        IPCRAZE_MODE: process.env.IPCRAZE_MODE,
+        FLUTTERWAVE_SECRET_HASH: process.env.FLUTTERWAVE_SECRET_HASH
+    };
+    try {
+        const mockSettings = {
+            proxySettings: {
+                ipcrazeEnabled: true,
+                ipcrazeApiBase: 'https://ipcraze.onrender.com/api/v1',
+                ipcrazeApiKey: 'ipc_live_test_key_998877',
+                ipcrazeMode: 'lease',
+                ipcrazeCountry: 'NG'
+            },
+            paymentSettings: {
+                flutterwaveEnabled: true,
+                paypalEnabled: true,
+                flutterwaveSecretHash: 'flw_wh_secret_hash_test'
+            }
+        };
+        runtimeSettings.applyRuntimeSettings(mockSettings);
+        assert.equal(process.env.IPCRAZE_API_KEY, 'ipc_live_test_key_998877');
+        assert.equal(proxyManager.isIPcrazeAvailable(), true);
+        assert.equal(proxyManager.ipcrazeMode, 'lease');
+        assert.equal(proxyManager.ipcrazeCountry, 'NG');
+
+        const { settings: sanitized } = runtimeSettings.sanitizeSettingsForAdmin(mockSettings);
+        assert.equal(sanitized.proxySettings.ipcrazeApiKey, '', 'Raw IPcraze API key must never be sent to browser');
+        assert.equal(sanitized.proxySettings.hasIpcrazeApiKey, true);
+        assert.equal(sanitized.paymentSettings.flutterwaveSecretHash, '', 'Raw Flutterwave webhook hash must never be sent to browser');
+
+        // 3. Flutterwave v3 timing-safe webhook verification (both verif-hash and HMAC-SHA256)
+        const rawBody = JSON.stringify({ event: 'charge.completed', data: { tx_ref: 'norra_flw_123' } });
+        assert.equal(flutterwaveService.verifyWebhookSignature(rawBody, 'flw_wh_secret_hash_test', ''), true);
+        const hmac = crypto.createHmac('sha256', 'flw_wh_secret_hash_test').update(rawBody, 'utf8').digest('base64');
+        assert.equal(flutterwaveService.verifyWebhookSignature(rawBody, '', hmac), true);
+        assert.equal(flutterwaveService.verifyWebhookSignature(rawBody, 'wrong_hash', 'wrong_hmac'), false);
+    } finally {
+        for (const [k, v] of Object.entries(savedEnv)) {
+            if (v === undefined) delete process.env[k];
+            else process.env[k] = v;
+        }
+        proxyManager.configureIPcraze({});
+        flutterwaveService.reloadConfig();
+    }
+
+    // 4. Live bookmaker payload parsers & chained slip conversion preserve real selections
+    const sportyParsed = bookingSvc.parseSportyStylePayload({
+        data: {
+            outcomes: [{
+                homeTeamName: 'Arsenal',
+                awayTeamName: 'Chelsea',
+                markets: [{ desc: '1X2', outcomes: [{ desc: 'Home', odds: '1.85' }] }]
+            }]
+        }
+    });
+    assert.equal(sportyParsed.length, 1);
+    assert.equal(sportyParsed[0].event, 'Arsenal vs Chelsea');
+    assert.equal(sportyParsed[0].odds, 1.85);
+
+    const bet9jaParsed = bookingSvc.parseBet9jaPayload({
+        D: { O: { '1': { E_NAME: 'Liverpool - Man City', M_NAME: 'GG/NG', SGN: 'GG', V: '1.72' } } }
+    });
+    assert.equal(bet9jaParsed.length, 1);
+    assert.equal(bet9jaParsed[0].event, 'Liverpool vs Man City');
+
+    const b2bParsed = bookingSvc.parseBetB2bPayload({
+        Value: { Events: [{ Opp1: 'Real Madrid', Opp2: 'Sevilla', MarketName: 'Over/Under 2.5', OutcomeName: 'Over 2.5', Coef: 1.65 }] }
+    });
+    assert.equal(b2bParsed.length, 1);
+    assert.equal(b2bParsed[0].event, 'Real Madrid vs Sevilla');
+
+    // Chained generation -> conversion preserves exact real legs
+    const gen = await bookingSvc.generateBookingCode({
+        bookmaker: 'sportybet',
+        selections: [{ homeTeam: '1. FC Nürnberg', awayTeam: 'VfL Osnabrück', market: 'BTTS', pick: 'Yes', odds: 1.80 }]
+    });
+    const conv = await bookingSvc.convertBookingCode({
+        sourceCode: gen.bookingCode,
+        fromBookmaker: 'sportybet',
+        toBookmaker: 'bet9ja'
+    });
+    assert.equal(conv.liveExtracted, true);
+    assert.equal(conv.selections[0].event, '1. FC Nürnberg vs VfL Osnabrück');
+    assert.ok(conv.selections[0].market.includes('GG / NG'), 'Bet9ja translation must format BTTS as GG / NG');
+
+    // 5. Admin UI & PayPal approval redirect wiring
+    assert.ok(adminHtml.includes('id="setting-ipcraze-base"') && adminHtml.includes('id="btn-test-ipcraze"'), 'Admin UI must expose IPcraze proxy settings & /pool tester');
+    assert.ok(adminHtml.includes('id="setting-flw-secret-key"') && adminHtml.includes('id="btn-test-gateways"'), 'Admin UI must expose Flutterwave v3 & PayPal credentials & verifier');
+    assert.ok(paymentCtrl.includes('flutterwaveService.verifyWebhookSignature('), 'Payment webhook must use timing-safe Flutterwave v3 signature verifier');
+    assert.ok(accountJs.includes('if (data.approvalUrl)') && accountJs.includes("paymentStatus === 'pp_callback'"), 'Account checkout must redirect to PayPal approvalUrl and capture on callback');
+});

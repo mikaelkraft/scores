@@ -1694,6 +1694,113 @@ const TEAM_NAME_ALIASES = {
     'lamontvillegoldenarrows': 'goldenarrows',
     'golden arrows': 'goldenarrows',
     'goldenarrows': 'goldenarrows',
+    // German 2. Bundesliga / Bundesliga variants
+    '1. fc nurnberg': 'nurnberg',
+    '1 fc nurnberg': 'nurnberg',
+    '1nurnberg': 'nurnberg',
+    'fc nurnberg': 'nurnberg',
+    'nurnberg': 'nurnberg',
+    '1. fc nuremberg': 'nurnberg',
+    '1 fc nuremberg': 'nurnberg',
+    '1nuremberg': 'nurnberg',
+    'fc nuremberg': 'nurnberg',
+    'nuremberg': 'nurnberg',
+    '1. fc koln': 'koln',
+    '1koln': 'koln',
+    'fc koln': 'koln',
+    'cologne': 'koln',
+    '1. fc magdeburg': 'magdeburg',
+    '1magdeburg': 'magdeburg',
+    'magdeburg': 'magdeburg',
+    'vfl wolfsburg': 'wolfsburg',
+    'vflwolfsburg': 'wolfsburg',
+    'wolfsburg': 'wolfsburg',
+    'vfl osnabruck': 'osnabruck',
+    'vflosnabruck': 'osnabruck',
+    'osnabruck': 'osnabruck',
+    // French Cup (Coupe de France) variants
+    'aviron bayonnais fc': 'bayonne',
+    'aviron bayonnais': 'bayonne',
+    'avironbayonnais': 'bayonne',
+    'bayonne': 'bayonne',
+    'clermont foot 63': 'clermontfoot',
+    'clermontfoot63': 'clermontfoot',
+    'clermont foot': 'clermontfoot',
+    'clermontfoot': 'clermontfoot',
+    'red star fc 93': 'redstar',
+    'redstar93': 'redstar',
+    'red star fc': 'redstar',
+    'redstar': 'redstar',
+    'us oberlauterbach/eberbach': 'oberlauterbach',
+    'oberlauterbacheberbach': 'oberlauterbach',
+    'oberlauterbach': 'oberlauterbach',
+    'versailles 78': 'versailles',
+    'versailles78': 'versailles',
+    'versailles': 'versailles',
+    'ca pontarlier': 'pontarlier',
+    'capontarlier': 'pontarlier',
+    'pontarlier': 'pontarlier',
+    'union cosnoise': 'cosne',
+    'unioncosnoise': 'cosne',
+    'cosne ucs football': 'cosne',
+    'cosneucsfootball': 'cosne',
+    'cosne ucs': 'cosne',
+    'la tamponnaise': 'tamponnaise',
+    'latamponnaise': 'tamponnaise',
+    'stade tamponnaise': 'tamponnaise',
+    'stadetamponnaise': 'tamponnaise',
+    'voltigeurs de chateaubriant': 'chateaubriant',
+    'voltigeursdechateaubriant': 'chateaubriant',
+    'chateaubriant': 'chateaubriant',
+    'st-ouen laumone': 'saintouenlaumone',
+    'saintouenlaumone': 'saintouenlaumone',
+    'saintoueniaumone': 'saintouenlaumone',
+    'saintpryvesainthilaire': 'saintpryvesainthilaire',
+    'stpryvesthilaire': 'saintpryvesainthilaire',
+    'stpaulenjarez': 'saintpaulenjarez',
+    'saintpaulenjarez': 'saintpaulenjarez',
+    'us quevilly': 'quevilly',
+    'quevilly': 'quevilly',
+    'es thaon': 'thaon',
+    'thaon': 'thaon',
+    'aj auxerre': 'auxerre',
+    'ajauxerre': 'auxerre',
+    'auxerre': 'auxerre',
+    'as cannes': 'cannes',
+    'ascannes': 'cannes',
+    'cannes': 'cannes',
+    // CAF Champions League variants
+    'esperance sportive de tunis': 'esperancetunis',
+    'esperancesportivedetunis': 'esperancetunis',
+    'esperance de tunis': 'esperancetunis',
+    'esperancedetunis': 'esperancetunis',
+    'esperance tunis': 'esperancetunis',
+    'esperancetunis': 'esperancetunis',
+    'es tunis': 'esperancetunis',
+    'estunis': 'esperancetunis',
+    'esperance': 'esperancetunis',
+    'petro de luanda': 'petroluanda',
+    'petrodeluanda': 'petroluanda',
+    'petro atletico': 'petroluanda',
+    'petroatletico': 'petroluanda',
+    'atletico petroleos de luanda': 'petroluanda',
+    'maghreb as de fes': 'masfes',
+    'maghrebasdefes': 'masfes',
+    'maghreb de fes': 'masfes',
+    'mas fes': 'masfes',
+    'masfes': 'masfes',
+    'el zamalek': 'zamalek',
+    'elzamalek': 'zamalek',
+    'zamalek sc': 'zamalek',
+    'zamalek': 'zamalek',
+    'horoya ac': 'horoya',
+    'horoya': 'horoya',
+    'heracles almelo': 'heracles',
+    'heraclesalmelo': 'heracles',
+    'heracles': 'heracles',
+    'jong az alkmaar': 'jongaz',
+    'jongazalkmar': 'jongaz',
+    'jongaz': 'jongaz',
     'al-nassr': 'alnassr',
     'al nassr': 'alnassr',
     'alnassr': 'alnassr',
@@ -3832,6 +3939,29 @@ function normalizeTeamName(name = '') {
         .replace(/\blamontville\s+golden\s+arrows\b|\bgolden\s+arrows\b/g, 'goldenarrows')
         .replace(/\bhsv\s+hoek\b|\bhoek\b/g, 'hoek')
         .replace(/\bgvvv\s+veenendaal\b|\bgvvv\b/g, 'gvvv')
+        .replace(/\b(?:1\.?\s*)?(?:fc\s+)?n(?:u|ü)r(?:n|em)berg\b/g, 'nurnberg')
+        .replace(/\b(?:1\.?\s*)?(?:fc\s+)?k[oö]ln\b|\bcologne\b/g, 'koln')
+        .replace(/\b(?:1\.?\s*)?(?:fc\s+)?magdeburg\b/g, 'magdeburg')
+        .replace(/\bvfl\s+wolfsburg\b|\bwolfsburg\b/g, 'wolfsburg')
+        .replace(/\bvfl\s+osnabr[uü]ck\b|\bosnabr[uü]ck\b/g, 'osnabruck')
+        .replace(/\baviron\s+bayonnais(?:\s+fc)?\b|\bbayonne\b/g, 'bayonne')
+        .replace(/\bclermont\s+foot(?:\s+63)?\b/g, 'clermontfoot')
+        .replace(/\bred\s+star(?:\s+fc)?(?:\s+93)?\b/g, 'redstar')
+        .replace(/\b(?:us\s+)?oberlauterbach(?:\/eberbach|\s+eberbach)?\b/g, 'oberlauterbach')
+        .replace(/\b(?:fc\s+)?versailles(?:\s+78)?\b/g, 'versailles')
+        .replace(/\b(?:ca\s+)?pontarlier\b/g, 'pontarlier')
+        .replace(/\bunion\s+cosnoise\b|\bcosne\s+ucs(?:\s+football)?\b/g, 'cosne')
+        .replace(/\b(?:la|stade)\s+tamponnaise\b/g, 'tamponnaise')
+        .replace(/\b(?:voltigeurs\s+de\s+)?chateaubriant\b/g, 'chateaubriant')
+        .replace(/\b(?:st|saint)[-\s]?ouen\s+[li]['’\s]?aumone\b/g, 'saintouenlaumone')
+        .replace(/\b(?:st|saint)[-\s]?pryv[eé][-\s]+(?:st|saint)[-\s]?hilaire\b/g, 'saintpryvesainthilaire')
+        .replace(/\b(?:fc\s+)?(?:st|saint)[-\s]?paul[-\s]?en[-\s]?jarez\b/g, 'saintpaulenjarez')
+        .replace(/\besp[eé]rance\s+(?:sportive\s+de\s+|de\s+)?tunis\b|\bes\s+tunis\b|\besp[eé]rance\b/g, 'esperancetunis')
+        .replace(/\bpetro\s+(?:de\s+luanda|atl[eé]tico)\b|\batl[eé]tico\s+petr[oó]leos(?:\s+de\s+luanda)?\b/g, 'petroluanda')
+        .replace(/\bmaghreb\s+(?:as\s+)?de\s+f[eè]s\b|\bmas\s+(?:de\s+)?f[eè]s\b/g, 'masfes')
+        .replace(/\b(?:el\s+)?zamalek(?:\s+sc)?\b/g, 'zamalek')
+        .replace(/\bheracles\s+almelo\b|\bheracles\b/g, 'heracles')
+        .replace(/\bjong\s+az(?:\s+alkmaar)?\b/g, 'jongaz')
         .replace(/\bolympique\s+de\s+marseille\b|\bmarseille\b/g, 'marseille')
         .replace(/\bolympique\s+lille\b|\blosc\s+lille\b|\blille\s+osc\b|\blille\b/g, 'lille')
         .replace(/\bmonaco\b|\bas\s+monaco\b/g, 'monaco')

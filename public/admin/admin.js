@@ -232,9 +232,71 @@ async function loadSettings() {
         document.getElementById('plan-whitelabel-price').value = plans.whitelabel?.priceUsd || 99;
         document.getElementById('plan-whitelabel-limit').value = plans.whitelabel?.rateLimitPerMinute || 5000;
 
-        // Gateways
-        document.getElementById('setting-flw-enabled').checked = globalSettings.paymentSettings?.flutterwaveEnabled !== false;
-        document.getElementById('setting-pp-enabled').checked = globalSettings.paymentSettings?.paypalEnabled !== false;
+        // Gateways (Flutterwave v3 & PayPal)
+        const pay = globalSettings.paymentSettings || {};
+        document.getElementById('setting-flw-enabled').checked = pay.flutterwaveEnabled !== false;
+        document.getElementById('setting-pp-enabled').checked = pay.paypalEnabled !== false;
+        if (document.getElementById('setting-flw-public-key')) document.getElementById('setting-flw-public-key').value = pay.flutterwavePublicKey || '';
+        if (document.getElementById('setting-flw-secret-key')) {
+            document.getElementById('setting-flw-secret-key').value = '';
+            document.getElementById('setting-flw-secret-key').placeholder = pay.hasFlutterwaveSecretKey ? `Stored (${pay.flutterwaveSecretKeyMasked || '••••'}) — leave blank to keep` : 'FLWSECK-...';
+        }
+        if (document.getElementById('setting-flw-encryption-key')) {
+            document.getElementById('setting-flw-encryption-key').value = '';
+            document.getElementById('setting-flw-encryption-key').placeholder = pay.hasFlutterwaveEncryptionKey ? `Stored (${pay.flutterwaveEncryptionKeyMasked || '••••'}) — leave blank to keep` : 'FLWSECK_TEST / Encryption key';
+        }
+        if (document.getElementById('setting-flw-secret-hash')) {
+            document.getElementById('setting-flw-secret-hash').value = '';
+            document.getElementById('setting-flw-secret-hash').placeholder = pay.hasFlutterwaveSecretHash ? `Stored (${pay.flutterwaveSecretHashMasked || '••••'}) — leave blank to keep` : 'Webhook verif-hash';
+        }
+        if (document.getElementById('setting-flw-mode')) document.getElementById('setting-flw-mode').value = pay.flutterwaveMode || 'live';
+        if (document.getElementById('setting-pp-client-id')) document.getElementById('setting-pp-client-id').value = pay.paypalClientId || '';
+        if (document.getElementById('setting-pp-client-secret')) {
+            document.getElementById('setting-pp-client-secret').value = '';
+            document.getElementById('setting-pp-client-secret').placeholder = pay.hasPaypalClientSecret ? `Stored (${pay.paypalClientSecretMasked || '••••'}) — leave blank to keep` : 'PayPal REST Secret';
+        }
+        if (document.getElementById('setting-pp-mode')) document.getElementById('setting-pp-mode').value = pay.paypalMode || 'live';
+
+        // IPcraze Proxy Control Plane
+        const proxyCfg = globalSettings.proxySettings || {};
+        if (document.getElementById('setting-ipcraze-enabled')) document.getElementById('setting-ipcraze-enabled').checked = Boolean(proxyCfg.ipcrazeEnabled);
+        if (document.getElementById('setting-ipcraze-base')) document.getElementById('setting-ipcraze-base').value = proxyCfg.ipcrazeApiBase || 'https://ipcraze.onrender.com/api/v1';
+        if (document.getElementById('setting-ipcraze-key')) {
+            document.getElementById('setting-ipcraze-key').value = '';
+            document.getElementById('setting-ipcraze-key').placeholder = proxyCfg.hasIpcrazeApiKey
+                ? `Stored via ${proxyCfg.ipcrazeKeySource || 'env'} (${proxyCfg.ipcrazeApiKeyMasked || '••••'}) — leave blank to keep`
+                : 'ipc_your_scoped_bearer_key';
+        }
+        if (document.getElementById('setting-ipcraze-mode')) document.getElementById('setting-ipcraze-mode').value = proxyCfg.ipcrazeMode || 'fallback';
+        if (document.getElementById('setting-ipcraze-country')) document.getElementById('setting-ipcraze-country').value = proxyCfg.ipcrazeCountry || '';
+        if (document.getElementById('setting-scraper-proxies')) document.getElementById('setting-scraper-proxies').value = proxyCfg.scraperProxies || '';
+
+        // Live runtime badges
+        const rt = data.runtimeStatus || {};
+        const flwBadge = document.getElementById('flw-runtime-badge');
+        if (flwBadge) {
+            const ok = Boolean(rt.gateways?.flutterwaveConfigured);
+            flwBadge.textContent = ok ? `Live Active (${rt.gateways.flutterwaveMode || 'live'})` : 'Not Configured (Mock in dev)';
+            flwBadge.style.background = ok ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)';
+            flwBadge.style.color = ok ? '#10b981' : '#f59e0b';
+        }
+        const ppBadge = document.getElementById('pp-runtime-badge');
+        if (ppBadge) {
+            const ok = Boolean(rt.gateways?.paypalConfigured);
+            ppBadge.textContent = ok ? `Active (${rt.gateways.paypalMode || 'live'})` : 'Not Configured';
+            ppBadge.style.background = ok ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)';
+            ppBadge.style.color = ok ? '#10b981' : '#f59e0b';
+        }
+        const ipBadge = document.getElementById('ipcraze-runtime-badge');
+        if (ipBadge) {
+            const ipc = rt.proxy?.ipcraze || {};
+            const ok = Boolean(ipc.configured && ipc.available);
+            ipBadge.textContent = ok
+                ? `Active (${ipc.mode || 'fallback'} · ${ipc.successes || 0} ok · ${ipc.evictions || 0} evicted)`
+                : (ipc.configured ? 'Backoff / Paused' : 'Not Configured');
+            ipBadge.style.background = ok ? 'rgba(16,185,129,0.16)' : 'rgba(148,163,184,0.16)';
+            ipBadge.style.color = ok ? '#10b981' : 'var(--text-muted)';
+        }
 
         // Booking hook
         document.getElementById('setting-booking-hook-enabled').checked = globalSettings.bookingSettings?.hookEnabled !== false;
@@ -703,9 +765,88 @@ async function saveGatewaySettings(btnEl) {
     const paymentSettings = {
         flutterwaveEnabled: document.getElementById('setting-flw-enabled').checked,
         paypalEnabled: document.getElementById('setting-pp-enabled').checked,
-        baseCurrency: 'USD'
+        baseCurrency: 'USD',
+        flutterwavePublicKey: (document.getElementById('setting-flw-public-key')?.value || '').trim(),
+        flutterwaveMode: document.getElementById('setting-flw-mode')?.value || 'live',
+        paypalClientId: (document.getElementById('setting-pp-client-id')?.value || '').trim(),
+        paypalMode: document.getElementById('setting-pp-mode')?.value || 'live'
     };
-    await updateSettingsPayload({ paymentSettings }, 'Payment gateway preferences saved!', btnEl, 'Saving Gateways…');
+    const flwSec = (document.getElementById('setting-flw-secret-key')?.value || '').trim();
+    const flwEnc = (document.getElementById('setting-flw-encryption-key')?.value || '').trim();
+    const flwHash = (document.getElementById('setting-flw-secret-hash')?.value || '').trim();
+    const ppSec = (document.getElementById('setting-pp-client-secret')?.value || '').trim();
+    if (flwSec) paymentSettings.flutterwaveSecretKey = flwSec;
+    if (flwEnc) paymentSettings.flutterwaveEncryptionKey = flwEnc;
+    if (flwHash) paymentSettings.flutterwaveSecretHash = flwHash;
+    if (ppSec) paymentSettings.paypalClientSecret = ppSec;
+
+    await updateSettingsPayload({ paymentSettings }, 'Payment gateway settings saved and applied live!', btnEl, 'Saving Gateways…');
+}
+
+async function testPaymentGateways(btnEl) {
+    const out = document.getElementById('test-gateways-result');
+    const activeBtn = setButtonLoading(btnEl, true, 'Verifying Gateways…');
+    if (out) out.innerHTML = '<span style="color:var(--text-muted);">Checking Flutterwave v3 & PayPal OAuth…</span>';
+    try {
+        const res = await fetch('/api/admin/test-gateways', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' }
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gateway check failed');
+        const flwTxt = data.flutterwave?.configured
+            ? `✅ Flutterwave v3 (${data.flutterwave.mode}${data.flutterwave.webhookHashSet ? ', webhook hash set' : ''})`
+            : '⚠️ Flutterwave key missing';
+        const ppTxt = data.paypal?.oauthVerified
+            ? `✅ PayPal OAuth OK (${data.paypal.mode})`
+            : (data.paypal?.configured ? `❌ PayPal OAuth failed (${data.paypal.error || 'check secret'})` : '⚠️ PayPal creds missing');
+        if (out) out.innerHTML = `<span style="color:var(--text-main);">${flwTxt} &nbsp;|&nbsp; ${ppTxt}</span>`;
+    } catch (err) {
+        if (out) out.innerHTML = `<span style="color:#ef4444;">❌ ${err.message}</span>`;
+    } finally {
+        setButtonLoading(activeBtn, false);
+    }
+}
+
+async function saveProxySettings(btnEl) {
+    const proxySettings = {
+        ipcrazeEnabled: Boolean(document.getElementById('setting-ipcraze-enabled')?.checked),
+        ipcrazeApiBase: (document.getElementById('setting-ipcraze-base')?.value || 'https://ipcraze.onrender.com/api/v1').trim(),
+        ipcrazeMode: document.getElementById('setting-ipcraze-mode')?.value || 'fallback',
+        ipcrazeCountry: (document.getElementById('setting-ipcraze-country')?.value || '').trim().toUpperCase(),
+        scraperProxies: (document.getElementById('setting-scraper-proxies')?.value || '').trim()
+    };
+    const keyVal = (document.getElementById('setting-ipcraze-key')?.value || '').trim();
+    if (keyVal) proxySettings.ipcrazeApiKey = keyVal;
+
+    await updateSettingsPayload({ proxySettings }, 'IPcraze proxy settings saved and applied to server runtime immediately!', btnEl, 'Applying Proxy…');
+}
+
+async function testIPcrazeConnection(btnEl) {
+    const out = document.getElementById('test-ipcraze-result');
+    const activeBtn = setButtonLoading(btnEl, true, 'Testing /pool…');
+    if (out) out.innerHTML = '<span style="color:var(--text-muted);">Querying IPcraze /pool…</span>';
+    try {
+        const res = await fetch('/api/admin/test-ipcraze', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                ipcrazeApiBase: (document.getElementById('setting-ipcraze-base')?.value || '').trim(),
+                ipcrazeApiKey: (document.getElementById('setting-ipcraze-key')?.value || '').trim(),
+                ipcrazeMode: document.getElementById('setting-ipcraze-mode')?.value || 'fallback',
+                ipcrazeCountry: (document.getElementById('setting-ipcraze-country')?.value || '').trim()
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Connection failed');
+        if (out) {
+            out.innerHTML = `<span style="color:#10b981;">✅ ${data.message} · median ${data.medianLatencyMs || 0}ms</span>`;
+        }
+    } catch (err) {
+        if (out) out.innerHTML = `<span style="color:#ef4444;">❌ ${err.message}</span>`;
+    } finally {
+        setButtonLoading(activeBtn, false);
+    }
 }
 
 async function saveBookingSettings(btnEl) {

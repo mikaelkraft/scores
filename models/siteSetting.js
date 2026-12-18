@@ -97,7 +97,24 @@ const SiteSettingSchema = new mongoose.Schema({
     paymentSettings: {
         flutterwaveEnabled: { type: Boolean, default: true },
         paypalEnabled: { type: Boolean, default: true },
-        baseCurrency: { type: String, default: 'USD' }
+        baseCurrency: { type: String, default: 'USD' },
+        flutterwavePublicKey: { type: String, default: '' },
+        flutterwaveSecretKey: { type: String, default: '' },
+        flutterwaveEncryptionKey: { type: String, default: '' },
+        flutterwaveSecretHash: { type: String, default: '' },
+        flutterwaveMode: { type: String, enum: ['live', 'sandbox'], default: 'live' },
+        flutterwaveBaseUrl: { type: String, default: '' },
+        paypalClientId: { type: String, default: '' },
+        paypalClientSecret: { type: String, default: '' },
+        paypalMode: { type: String, enum: ['live', 'sandbox'], default: 'live' }
+    },
+    proxySettings: {
+        ipcrazeEnabled: { type: Boolean, default: false },
+        ipcrazeApiBase: { type: String, default: 'https://ipcraze.onrender.com/api/v1' },
+        ipcrazeApiKey: { type: String, default: '' },
+        ipcrazeMode: { type: String, enum: ['fallback', 'lease', 'always', 'relay'], default: 'fallback' },
+        ipcrazeCountry: { type: String, default: '' },
+        scraperProxies: { type: String, default: '' }
     },
     featuredLeagues: [{
         type: String

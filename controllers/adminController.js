@@ -98,13 +98,23 @@ router.post('/api/admin/login', async (req, res) => {
     }
 });
 
+const {
+    applyRuntimeSettings,
+    sanitizeSettingsForAdmin,
+    isMaskedPlaceholder
+} = require('../services/runtimeSettingsService');
+const proxyManager = require('../services/proxyManager');
+const flutterwaveService = require('../services/flutterwaveService');
+const paypalService = require('../services/paypalService');
+
 /**
  * GET /api/admin/settings
  */
 router.get('/api/admin/settings', requireAdmin, async (req, res) => {
     try {
         const settings = await SiteSetting.getGlobalSettings();
-        return res.json({ settings });
+        const { settings: sanitized, runtimeStatus } = sanitizeSettingsForAdmin(settings);
+        return res.json({ settings: sanitized, runtimeStatus });
     } catch (err) {
         return res.status(500).json({ error: 'Failed to load settings.' });
     }
@@ -115,16 +125,33 @@ router.get('/api/admin/settings', requireAdmin, async (req, res) => {
  */
 router.put('/api/admin/settings', requireAdmin, async (req, res) => {
     try {
-        const updateData = req.body;
+        const updateData = { ...(req.body || {}) };
         delete updateData._id;
         delete updateData.key;
 
-        // Preserve existing SMTP password if none provided on save
+        const existing = await SiteSetting.findOne({ key: 'global' }).lean().catch(() => null);
+
+        // Preserve existing secrets when omitted or masked on save
         if (updateData.smtpSettings) {
-            const existing = await SiteSetting.findOne({ key: 'global' }).lean();
-            if (!updateData.smtpSettings.pass && existing?.smtpSettings?.pass) {
+            if (isMaskedPlaceholder(updateData.smtpSettings.pass) && existing?.smtpSettings?.pass) {
                 updateData.smtpSettings.pass = existing.smtpSettings.pass;
             }
+        }
+        if (updateData.proxySettings) {
+            const mergedProxy = { ...(existing?.proxySettings || {}), ...updateData.proxySettings };
+            if (isMaskedPlaceholder(updateData.proxySettings.ipcrazeApiKey)) {
+                mergedProxy.ipcrazeApiKey = existing?.proxySettings?.ipcrazeApiKey || '';
+            }
+            updateData.proxySettings = mergedProxy;
+        }
+        if (updateData.paymentSettings) {
+            const mergedPay = { ...(existing?.paymentSettings || {}), ...updateData.paymentSettings };
+            for (const secretField of ['flutterwaveSecretKey', 'flutterwaveEncryptionKey', 'flutterwaveSecretHash', 'paypalClientSecret']) {
+                if (isMaskedPlaceholder(updateData.paymentSettings[secretField])) {
+                    mergedPay[secretField] = existing?.paymentSettings?.[secretField] || '';
+                }
+            }
+            updateData.paymentSettings = mergedPay;
         }
 
         const settings = await SiteSetting.findOneAndUpdate(
@@ -133,14 +160,110 @@ router.put('/api/admin/settings', requireAdmin, async (req, res) => {
             { new: true, upsert: true }
         );
 
+        // Immediately reflect saved Proxy (IPcraze) & Gateway (Flutterwave v3 / PayPal) config into server runtime & process.env
+        applyRuntimeSettings(settings);
+        const { settings: sanitized, runtimeStatus } = sanitizeSettingsForAdmin(settings);
+
         return res.json({
             status: 'success',
-            message: 'Settings updated successfully.',
-            settings
+            message: 'Settings updated and applied to server runtime immediately.',
+            settings: sanitized,
+            runtimeStatus
         });
     } catch (err) {
         console.error('Settings update error:', err.message);
         return res.status(500).json({ error: 'Failed to update settings.' });
+    }
+});
+
+/**
+ * POST /api/admin/test-ipcraze
+ * Tests live IPcraze REST API connectivity (/pool) with Bearer auth without leaving secrets in browser.
+ */
+router.post('/api/admin/test-ipcraze', requireAdmin, async (req, res) => {
+    try {
+        const existing = await SiteSetting.findOne({ key: 'global' }).lean().catch(() => null);
+        const apiBase = String(
+            req.body?.ipcrazeApiBase || existing?.proxySettings?.ipcrazeApiBase || process.env.IPCRAZE_API_BASE || 'https://ipcraze.onrender.com/api/v1'
+        ).trim().replace(/\/+$/, '');
+        const rawKeyInput = String(req.body?.ipcrazeApiKey || '').trim();
+        const apiKey = (!isMaskedPlaceholder(rawKeyInput) ? rawKeyInput : '')
+            || String(existing?.proxySettings?.ipcrazeApiKey || '').trim()
+            || String(process.env.IPCRAZE_API_KEY || '').trim();
+
+        if (!apiKey) {
+            return res.status(400).json({ error: 'Enter an IPcraze API key first (IPCRAZE_API_KEY).' });
+        }
+
+        const prevSnapshot = {
+            apiBase: proxyManager.ipcrazeApiBase,
+            apiKey: proxyManager.ipcrazeApiKey,
+            mode: proxyManager.ipcrazeMode,
+            country: proxyManager.ipcrazeCountry
+        };
+        try {
+            proxyManager.configureIPcraze({
+                apiBase,
+                apiKey,
+                mode: req.body?.ipcrazeMode || existing?.proxySettings?.ipcrazeMode || 'fallback',
+                country: req.body?.ipcrazeCountry || existing?.proxySettings?.ipcrazeCountry || ''
+            });
+            const pool = await proxyManager.ipcrazePoolHealth(7000);
+            return res.json({
+                status: 'success',
+                authenticated: Boolean(pool?.viewer?.authenticated),
+                role: pool?.viewer?.role || 'unknown',
+                healthyCount: Number(pool?.metrics?.healthy_count ?? 0),
+                quarantinedCount: Number(pool?.metrics?.quarantined_count ?? 0),
+                medianLatencyMs: Number(pool?.metrics?.median_latency_ms ?? 0),
+                message: `IPcraze connected (${pool?.metrics?.healthy_count ?? 0} healthy proxies, auth=${Boolean(pool?.viewer?.authenticated)})`
+            });
+        } finally {
+            if (!req.body?.apply) {
+                proxyManager.configureIPcraze(prevSnapshot);
+            }
+        }
+    } catch (err) {
+        return res.status(502).json({ error: `IPcraze connection failed: ${err.message}` });
+    }
+});
+
+/**
+ * POST /api/admin/test-gateways
+ * Checks live configuration status for Flutterwave v3 & PayPal Orders v2.
+ */
+router.post('/api/admin/test-gateways', requireAdmin, async (req, res) => {
+    try {
+        const flwConfigured = flutterwaveService.isConfigured();
+        const flwMode = typeof flutterwaveService.getMode === 'function' ? flutterwaveService.getMode() : (process.env.FLUTTERWAVE_MODE || 'live');
+        const ppConfigured = paypalService.isConfigured();
+        const ppMode = typeof paypalService.getMode === 'function' ? paypalService.getMode() : (process.env.PAYPAL_MODE || 'sandbox');
+        let ppOAuthOk = false;
+        let ppError = '';
+        if (ppConfigured) {
+            try {
+                const tok = await paypalService.getAccessToken();
+                ppOAuthOk = Boolean(tok);
+            } catch (e) {
+                ppError = e.message;
+            }
+        }
+        return res.json({
+            status: 'success',
+            flutterwave: {
+                configured: flwConfigured,
+                mode: flwMode,
+                webhookHashSet: Boolean(process.env.FLUTTERWAVE_SECRET_HASH || process.env.FLUTTERWAVE_WEBHOOK_HASH || process.env.FLUTTERWAVE_ENCRYPTION_KEY)
+            },
+            paypal: {
+                configured: ppConfigured,
+                mode: ppMode,
+                oauthVerified: ppOAuthOk,
+                error: ppError || undefined
+            }
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
     }
 });
 

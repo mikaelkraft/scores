@@ -221,7 +221,7 @@ router.post(['/api/payments/flutterwave/verify', '/api/v1/payments/flutterwave/v
             return res.status(400).json({ error: 'Transaction reference is required.' });
         }
 
-        const verification = await flutterwaveService.verifyTransaction(transaction_id || tx_ref);
+        const verification = await flutterwaveService.verifyTransaction(transaction_id, tx_ref);
         if (verification.status === 'success' && verification.data?.status === 'successful') {
             const verifiedRef = verification.data.tx_ref;
             if (!verification.mock && tx_ref && verifiedRef && verifiedRef !== tx_ref) {
@@ -287,9 +287,10 @@ router.post(['/api/payments/flutterwave/verify', '/api/v1/payments/flutterwave/v
  */
 router.post(['/api/payments/flutterwave/webhook', '/api/v1/payments/flutterwave/webhook'], async (req, res) => {
     try {
-        const expectedHash = process.env.FLUTTERWAVE_WEBHOOK_HASH;
-        const incomingHash = req.headers['verif-hash'];
-        if (!expectedHash || !incomingHash || String(incomingHash) !== String(expectedHash)) {
+        const incomingHash = req.headers['verif-hash'] || '';
+        const hmacSig = req.headers['flutterwave-signature'] || '';
+        const rawBodyStr = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body || {});
+        if (!flutterwaveService.verifyWebhookSignature(rawBodyStr, incomingHash, hmacSig)) {
             return res.status(401).json({ error: 'Invalid webhook signature.' });
         }
         const evData = req.body?.data || {};
@@ -366,10 +367,14 @@ router.post(['/api/payments/paypal/create-order', '/api/v1/payments/paypal/creat
         const amount = planConfig.priceUsd;
         const tx_ref = `norra_pp_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
 
+        const returnUrl = `${config.PUBLIC_SITE_URL}/account?payment_status=pp_callback&tx_ref=${encodeURIComponent(tx_ref)}`;
+        const cancelUrl = `${config.PUBLIC_SITE_URL}/account?payment_status=cancelled`;
         const order = await paypalService.createOrder({
             amount,
             currency: 'USD',
-            description: `Norra AI Live Scores - ${planConfig.name}`
+            description: `Norra AI Live Scores - ${planConfig.name}`,
+            returnUrl,
+            cancelUrl
         });
 
         if (order && order.id) {
@@ -387,7 +392,9 @@ router.post(['/api/payments/paypal/create-order', '/api/v1/payments/paypal/creat
 
             return res.json({
                 orderId: order.id,
-                tx_ref
+                tx_ref,
+                approvalUrl: order.approvalUrl || null,
+                mock: Boolean(order.mock)
             });
         }
 

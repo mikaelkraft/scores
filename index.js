@@ -468,6 +468,10 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     // Initial live scoreboard and in-play ingestion on boot (5 seconds after server is accepting traffic)
     setTimeout(async () => {
         try {
+            // Hydrate Admin-configured IPcraze Proxy & Payment Gateway settings from MongoDB into process.env & services
+            const { hydrateRuntimeSettingsFromDb } = require('./services/runtimeSettingsService');
+            await hydrateRuntimeSettingsFromDb().catch(() => {});
+
             if (typeof refreshDynamicLeagueRostersFromDb === 'function') {
                 await refreshDynamicLeagueRostersFromDb().catch(() => {});
             }

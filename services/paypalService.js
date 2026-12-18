@@ -1,17 +1,28 @@
-const { config } = require('../config/env');
 const https = require('https');
+const { URL } = require('url');
+const { config } = require('../config/env');
 
 class PayPalService {
     constructor() {
-        this.clientId = config.PAYPAL_CLIENT_ID;
-        this.clientSecret = config.PAYPAL_CLIENT_SECRET;
-        this.mode = config.PAYPAL_MODE || 'sandbox';
-        this.baseUrl = this.mode === 'live' 
-            ? 'https://api-m.paypal.com' 
+        this.reloadConfig();
+    }
+
+    reloadConfig() {
+        this.clientId = String(process.env.PAYPAL_CLIENT_ID || config.PAYPAL_CLIENT_ID || '').trim();
+        this.clientSecret = String(process.env.PAYPAL_CLIENT_SECRET || config.PAYPAL_CLIENT_SECRET || '').trim();
+        this.mode = String(process.env.PAYPAL_MODE || config.PAYPAL_MODE || 'sandbox').trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
+        this.baseUrl = this.mode === 'live'
+            ? 'https://api-m.paypal.com'
             : 'https://api-m.sandbox.paypal.com';
     }
 
+    getMode() {
+        this.reloadConfig();
+        return this.mode;
+    }
+
     isConfigured() {
+        this.reloadConfig();
         return Boolean(this.clientId && this.clientSecret);
     }
 
@@ -22,20 +33,28 @@ class PayPalService {
         const payload = 'grant_type=client_credentials';
 
         return new Promise((resolve, reject) => {
-            const req = https.request(`${this.baseUrl}/v1/oauth2/token`, {
+            const parsed = new URL(`${this.baseUrl}/v1/oauth2/token`);
+            const req = https.request({
+                hostname: parsed.hostname,
+                port: Number(parsed.port) || 443,
+                path: `${parsed.pathname}${parsed.search}`,
                 method: 'POST',
                 headers: {
                     Authorization: `Basic ${auth}`,
                     'Content-Type': 'application/x-www-form-urlencoded',
                     'Content-Length': Buffer.byteLength(payload)
-                }
+                },
+                timeout: 15000
             }, (res) => {
                 let data = '';
-                res.on('data', chunk => data += chunk);
+                res.on('data', chunk => { data += chunk; });
                 res.on('end', () => {
                     try {
-                        const parsed = JSON.parse(data);
-                        resolve(parsed.access_token);
+                        const parsedBody = JSON.parse(data || '{}');
+                        if (res.statusCode < 200 || res.statusCode >= 300 || !parsedBody.access_token) {
+                            return reject(new Error(parsedBody.error_description || parsedBody.error || `PayPal OAuth failed (HTTP ${res.statusCode})`));
+                        }
+                        resolve(parsedBody.access_token);
                     } catch (e) {
                         reject(e);
                     }
@@ -43,12 +62,13 @@ class PayPalService {
             });
 
             req.on('error', reject);
+            req.on('timeout', () => req.destroy(new Error('PayPal OAuth timeout')));
             req.write(payload);
             req.end();
         });
     }
 
-    async createOrder({ amount, currency = 'USD', description = 'Norra AI Sports API' }) {
+    async createOrder({ amount, currency = 'USD', description = 'Norra AI Sports API', returnUrl, cancelUrl }) {
         if (!this.isConfigured()) {
             if (config.isProd) {
                 throw new Error('PayPal is not configured for production payments.');
@@ -56,36 +76,55 @@ class PayPalService {
             return {
                 id: `mock_pp_order_${Date.now()}`,
                 status: 'CREATED',
+                approvalUrl: null,
                 mock: true
             };
         }
 
         const token = await this.getAccessToken();
-        const payload = JSON.stringify({
+        const payloadObj = {
             intent: 'CAPTURE',
             purchase_units: [{
                 description,
                 amount: {
-                    currency_code: currency,
+                    currency_code: String(currency || 'USD').toUpperCase(),
                     value: Number(amount).toFixed(2)
                 }
-            }]
-        });
+            }],
+            ...(returnUrl ? {
+                application_context: {
+                    brand_name: 'Scores by Norra AI',
+                    user_action: 'PAY_NOW',
+                    return_url: returnUrl,
+                    cancel_url: cancelUrl || returnUrl
+                }
+            } : {})
+        };
+        const payload = JSON.stringify(payloadObj);
 
         return new Promise((resolve, reject) => {
-            const req = https.request(`${this.baseUrl}/v2/checkout/orders`, {
+            const parsed = new URL(`${this.baseUrl}/v2/checkout/orders`);
+            const req = https.request({
+                hostname: parsed.hostname,
+                port: Number(parsed.port) || 443,
+                path: `${parsed.pathname}${parsed.search}`,
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${token}`,
                     'Content-Type': 'application/json',
                     'Content-Length': Buffer.byteLength(payload)
-                }
+                },
+                timeout: 15000
             }, (res) => {
                 let data = '';
-                res.on('data', chunk => data += chunk);
+                res.on('data', chunk => { data += chunk; });
                 res.on('end', () => {
                     try {
-                        resolve(JSON.parse(data));
+                        const parsedBody = JSON.parse(data || '{}');
+                        const approveLink = Array.isArray(parsedBody.links)
+                            ? parsedBody.links.find(l => l.rel === 'approve' || l.rel === 'payer-action')?.href || null
+                            : null;
+                        resolve({ ...parsedBody, approvalUrl: approveLink });
                     } catch (e) {
                         reject(e);
                     }
@@ -93,6 +132,7 @@ class PayPalService {
             });
 
             req.on('error', reject);
+            req.on('timeout', () => req.destroy(new Error('PayPal createOrder timeout')));
             req.write(payload);
             req.end();
         });
@@ -115,18 +155,23 @@ class PayPalService {
 
         const token = await this.getAccessToken();
         return new Promise((resolve, reject) => {
-            const req = https.request(`${this.baseUrl}/v2/checkout/orders/${orderId}/capture`, {
+            const parsed = new URL(`${this.baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`);
+            const req = https.request({
+                hostname: parsed.hostname,
+                port: Number(parsed.port) || 443,
+                path: `${parsed.pathname}${parsed.search}`,
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${token}`,
                     'Content-Type': 'application/json'
-                }
+                },
+                timeout: 15000
             }, (res) => {
                 let data = '';
-                res.on('data', chunk => data += chunk);
+                res.on('data', chunk => { data += chunk; });
                 res.on('end', () => {
                     try {
-                        resolve(JSON.parse(data));
+                        resolve(JSON.parse(data || '{}'));
                     } catch (e) {
                         reject(e);
                     }
@@ -134,6 +179,7 @@ class PayPalService {
             });
 
             req.on('error', reject);
+            req.on('timeout', () => req.destroy(new Error('PayPal captureOrder timeout')));
             req.end();
         });
     }
