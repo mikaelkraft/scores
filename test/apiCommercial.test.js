@@ -246,6 +246,113 @@ test('Live SSE stream endpoint sets text/event-stream headers and pushes initial
     }
 });
 
+test('buildTelemetrySummary and enforceMatchDetailPlan tighten API telemetry by tier', () => {
+    const footballCtrl = require('../controllers/footballApiController');
+    const summaryInput = {
+        header: {
+            league: { slug: 'eng.1' },
+            competitions: [{ id: '1', details: [{ text: 'Goal!' }] }]
+        },
+        keyEvents: [{ text: 'Goal!' }],
+        rosters: [{ homeAway: 'home', roster: [{ athlete: { displayName: 'Player A' } }] }],
+        boxscore: {
+            provider: 'espn',
+            teams: [
+                {
+                    homeAway: 'home',
+                    statistics: [
+                        { name: 'possessionPct', value: 62 },
+                        { name: 'totalShots', value: 16 },
+                        { name: 'shotsOnTarget', value: 7 },
+                        { name: 'expectedGoals', value: 2.1 },
+                        { name: 'wonCorners', value: 6 },
+                        { name: 'bigChances', value: 3 },
+                        { name: 'dangerousAttacks', value: 48 },
+                        { name: 'foulsCommitted', value: 9 }
+                    ]
+                },
+                {
+                    homeAway: 'away',
+                    statistics: [
+                        { name: 'possessionPct', value: 38 },
+                        { name: 'totalShots', value: 7 },
+                        { name: 'shotsOnTarget', value: 2 },
+                        { name: 'expectedGoals', value: 0.6 },
+                        { name: 'wonCorners', value: 2 },
+                        { name: 'bigChances', value: 0 },
+                        { name: 'dangerousAttacks', value: 21 },
+                        { name: 'foulsCommitted', value: 12 }
+                    ]
+                }
+            ]
+        },
+        seasonseries: [{ summary: 'Series 2-1' }],
+        lastFiveGames: [{ team: 'home' }],
+        headToHeadGames: [{ id: 'h2h1' }],
+        predictor: { homeTeam: { gameProjection: 64 } },
+        pickcenter: [{ provider: { name: 'Consensus' } }]
+    };
+
+    const telemetrySummary = footballCtrl.buildTelemetrySummary({
+        summary: summaryInput,
+        timelinePlays: [{ id: 'ev1', text: 'Goal!' }],
+        provider: 'espn'
+    });
+    assert.equal(telemetrySummary.quality, 'rich');
+    assert.equal(telemetrySummary.momentum.dominant, 'home');
+    assert.equal(telemetrySummary.possession.home, 62);
+    assert.equal(telemetrySummary.shots.onTargetHome, 7);
+    assert.equal(telemetrySummary.expectedGoals.away, 0.6);
+    assert.equal(telemetrySummary.hasLineups, true);
+    assert.equal(telemetrySummary.keyEventsCount, 1);
+
+    const payload = {
+        status: 'success',
+        match: summaryInput,
+        summary: summaryInput,
+        timeline: [{ id: 'ev1', text: 'Goal!' }],
+        telemetrySummary
+    };
+
+    const noopRes = { status() { return this; }, json() { return this; } };
+
+    // Unauthenticated external API request -> strict free tier
+    const anonShaped = footballCtrl.enforceMatchDetailPlan(payload, { apiKey: null, headers: {} }, noopRes);
+    assert.equal(anonShaped.tier, 'free');
+    assert.deepEqual(anonShaped.timeline, []);
+    assert.equal(anonShaped.telemetrySummary, null);
+    assert.equal(anonShaped.summary.keyEvents, undefined);
+    assert.equal(anonShaped.summary.header.competitions[0].details, undefined);
+    assert.deepEqual(anonShaped.summary.rosters, []);
+    assert.deepEqual(anonShaped.summary.boxscore.teams[0].statistics, []);
+    assert.equal(anonShaped.summary.predictor, undefined);
+    assert.equal(anonShaped.summary.seasonseries, undefined);
+
+    // Starter tier -> gets plays, lineups, stats, telemetrySummary; no H2H or predictions
+    const starterShaped = footballCtrl.enforceMatchDetailPlan(payload, { apiKey: { plan: 'starter' }, headers: {} }, noopRes);
+    assert.equal(starterShaped.tier, 'starter');
+    assert.equal(starterShaped.timeline.length, 1);
+    assert.equal(starterShaped.telemetrySummary.quality, 'rich');
+    assert.equal(starterShaped.summary.rosters.length, 1);
+    assert.equal(starterShaped.summary.boxscore.teams[0].statistics.length, 8);
+    assert.equal(starterShaped.summary.seasonseries, undefined);
+    assert.equal(starterShaped.summary.predictor, undefined);
+    assert.equal(starterShaped.telemetryAccess.h2h, false);
+    assert.equal(starterShaped.telemetryAccess.predictions, false);
+
+    // Pro tier -> gets full telemetry
+    const proShaped = footballCtrl.enforceMatchDetailPlan(payload, { apiKey: { plan: 'pro' }, headers: {} }, noopRes);
+    assert.equal(proShaped.tier, 'pro');
+    assert.ok(proShaped.summary.predictor);
+    assert.ok(proShaped.summary.seasonseries);
+    assert.equal(proShaped.telemetryAccess.predictions, true);
+
+    // Web UI request -> full match drawer telemetry
+    const webShaped = footballCtrl.enforceMatchDetailPlan(payload, { apiKey: null, headers: { 'x-web-client': '1' } }, noopRes);
+    assert.ok(webShaped.summary.predictor);
+    assert.equal(webShaped.timeline.length, 1);
+});
+
 test.after(async () => {
     const mongoose = require('../database');
     await mongoose.disconnect();

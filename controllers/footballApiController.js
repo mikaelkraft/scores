@@ -6553,11 +6553,72 @@ router.get('/sync-health', (req, res) => {
  */
 const apiMatchDetailsCache = new Map();
 
+function buildTelemetrySummary({ summary, homeBoxMap, awayBoxMap, timelinePlays, provider }) {
+    const hMap = homeBoxMap && typeof homeBoxMap === 'object' ? homeBoxMap : extractBoxscoreStatsMap(summary?.boxscore, 'home');
+    const aMap = awayBoxMap && typeof awayBoxMap === 'object' ? awayBoxMap : extractBoxscoreStatsMap(summary?.boxscore, 'away');
+    const metricsCount = Math.max(Object.keys(hMap).length, Object.keys(aMap).length);
+    const attackingPressureHome = computeAttackingPressureIndex(hMap);
+    const attackingPressureAway = computeAttackingPressureIndex(aMap);
+    const hasExpectedGoals = hMap.expectedGoals != null || aMap.expectedGoals != null;
+    const keyEventsCount = Array.isArray(timelinePlays)
+        ? timelinePlays.length
+        : (Array.isArray(summary?.keyEvents) ? summary.keyEvents.length : 0);
+    const hasLineups = Array.isArray(summary?.rosters) && summary.rosters.some(r => Array.isArray(r?.roster) && r.roster.length > 0);
+
+    let momentum = null;
+    if (attackingPressureHome != null || attackingPressureAway != null) {
+        const hp = Number(attackingPressureHome ?? 0);
+        const ap = Number(attackingPressureAway ?? 0);
+        const edge = Number(Math.abs(hp - ap).toFixed(1));
+        const dominant = edge < 4 ? 'balanced' : (hp > ap ? 'home' : 'away');
+        momentum = { dominant, edge };
+    }
+
+    const possession = (hMap.possessionPct != null || aMap.possessionPct != null)
+        ? { home: hMap.possessionPct ?? null, away: aMap.possessionPct ?? null }
+        : null;
+
+    const shots = (hMap.totalShots != null || aMap.totalShots != null || hMap.shotsOnTarget != null || aMap.shotsOnTarget != null)
+        ? {
+            home: hMap.totalShots ?? null,
+            away: aMap.totalShots ?? null,
+            onTargetHome: hMap.shotsOnTarget ?? null,
+            onTargetAway: aMap.shotsOnTarget ?? null
+        }
+        : null;
+
+    const expectedGoals = hasExpectedGoals
+        ? { home: hMap.expectedGoals ?? null, away: aMap.expectedGoals ?? null }
+        : null;
+
+    const quality = (metricsCount >= 8 && (keyEventsCount > 0 || hasLineups))
+        ? 'rich'
+        : (metricsCount >= 3 || keyEventsCount > 0 ? 'standard' : 'basic');
+
+    return {
+        metricsCount,
+        attackingPressureHome,
+        attackingPressureAway,
+        momentum,
+        possession,
+        shots,
+        expectedGoals,
+        hasExpectedGoals,
+        keyEventsCount,
+        hasLineups,
+        quality,
+        provider: provider || summary?.boxscore?.provider || 'upstream',
+        updatedAt: new Date().toISOString()
+    };
+}
+
 function enforceMatchDetailPlan(payload, req, res) {
     const keyDoc = req.apiKey || null;
-    if (!keyDoc || isWebClientRequest(req) || keyDoc.plan === 'admin' || keyDoc.plan === 'internal') {
+    if (isWebClientRequest(req) || keyDoc?.plan === 'admin' || keyDoc?.plan === 'internal') {
         return payload;
     }
+
+    const effectivePlan = keyDoc?.plan || 'free';
     const leagueSlug = payload?.summary?.header?.league?.slug
         || payload?.match?.header?.league?.slug
         || payload?.summary?.league_slug
@@ -6565,28 +6626,76 @@ function enforceMatchDetailPlan(payload, req, res) {
     if (leagueSlug && !enforceLeaguePlan(req, res, leagueSlug)) {
         return null;
     }
+
     const allowPlays = hasFeature(keyDoc, 'playByPlay');
     const allowLineups = hasFeature(keyDoc, 'lineups');
     const allowStats = hasFeature(keyDoc, 'stats');
-    if (allowPlays && allowLineups && allowStats) {
-        return payload;
+    const allowH2h = hasFeature(keyDoc, 'h2h');
+    const allowPredictions = hasFeature(keyDoc, 'predictions');
+
+    const telemetryAccess = {
+        playByPlay: allowPlays,
+        lineups: allowLineups,
+        stats: allowStats,
+        h2h: allowH2h,
+        predictions: allowPredictions
+    };
+
+    if (allowPlays && allowLineups && allowStats && allowH2h && allowPredictions) {
+        return {
+            ...payload,
+            tier: effectivePlan,
+            telemetryAccess
+        };
     }
+
     const trimmedSummary = { ...(payload.summary || {}) };
-    if (!allowPlays) delete trimmedSummary.keyEvents;
-    if (!allowLineups) trimmedSummary.rosters = [];
+    if (!allowPlays) {
+        delete trimmedSummary.keyEvents;
+        if (Array.isArray(trimmedSummary.header?.competitions)) {
+            trimmedSummary.header = {
+                ...trimmedSummary.header,
+                competitions: trimmedSummary.header.competitions.map(comp => {
+                    if (!comp || typeof comp !== 'object' || !('details' in comp)) return comp;
+                    const copy = { ...comp };
+                    delete copy.details;
+                    return copy;
+                })
+            };
+        }
+    }
+    if (!allowLineups) {
+        trimmedSummary.rosters = [];
+    }
     if (!allowStats && trimmedSummary.boxscore?.teams) {
         trimmedSummary.boxscore = {
             ...trimmedSummary.boxscore,
             teams: trimmedSummary.boxscore.teams.map(t => ({ ...t, statistics: [] }))
         };
     }
+    if (!allowH2h) {
+        delete trimmedSummary.seasonseries;
+        delete trimmedSummary.lastFiveGames;
+        delete trimmedSummary.headToHeadGames;
+    }
+    if (!allowPredictions) {
+        delete trimmedSummary.predictor;
+        delete trimmedSummary.pickcenter;
+    }
+
+    const tierNotice = effectivePlan === 'free'
+        ? "Your 'free' plan returns match summary & scores only. Upgrade to Starter ($10/mo) for play-by-play events, lineups & boxscore stats, or Pro ($29/mo) for H2H & predictions."
+        : "Your 'starter' plan includes live events, lineups & boxscore stats. Upgrade to Pro ($29/mo) to unlock H2H history & AI prediction context.";
+
     return {
         ...payload,
+        tier: effectivePlan,
+        telemetryAccess,
         match: trimmedSummary,
         summary: trimmedSummary,
         timeline: allowPlays ? (payload.timeline || []) : [],
-        telemetrySummary: allowStats ? payload.telemetrySummary : null,
-        tierNotice: `Your '${keyDoc.plan || 'free'}' plan returns match summary & scores. Upgrade to Starter ($10/mo) for play-by-play events, lineups & boxscore stats.`
+        telemetrySummary: allowStats ? (payload.telemetrySummary || null) : null,
+        tierNotice
     };
 }
 
@@ -6996,13 +7105,13 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
 
         const homeBoxMap = extractBoxscoreStatsMap(summary.boxscore, 'home');
         const awayBoxMap = extractBoxscoreStatsMap(summary.boxscore, 'away');
-        const telemetrySummary = {
-            metricsCount: Math.max(Object.keys(homeBoxMap).length, Object.keys(awayBoxMap).length),
-            attackingPressureHome: computeAttackingPressureIndex(homeBoxMap),
-            attackingPressureAway: computeAttackingPressureIndex(awayBoxMap),
-            hasExpectedGoals: homeBoxMap.expectedGoals != null || awayBoxMap.expectedGoals != null,
+        const telemetrySummary = buildTelemetrySummary({
+            summary,
+            homeBoxMap,
+            awayBoxMap,
+            timelinePlays,
             provider: summary.boxscore?.provider || match.source?.provider || 'upstream'
-        };
+        });
 
         const isLive = match.status?.state === 'in';
         const ttl = isLive ? 5 : 60;
@@ -7509,6 +7618,8 @@ module.exports = app => {
 module.exports.getLeagueLeaders = getLeagueLeaders;
 module.exports.getLeagueBracket = getLeagueBracket;
 module.exports.computeAttackingPressureIndex = computeAttackingPressureIndex;
+module.exports.buildTelemetrySummary = buildTelemetrySummary;
+module.exports.enforceMatchDetailPlan = enforceMatchDetailPlan;
 module.exports.extractBoxscoreStatsMap = extractBoxscoreStatsMap;
 module.exports.computeEnrichedPredictionModel = computeEnrichedPredictionModel;
 module.exports.recomputeAnalyticsFromFormattedRecent = recomputeAnalyticsFromFormattedRecent;
