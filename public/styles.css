@@ -928,46 +928,44 @@ body.theme-light .nav-link-norra:hover {
     box-shadow: var(--shadow-sm);
     transition: var(--transition-smooth);
     width: 100%;
-    content-visibility: auto;
-    contain-intrinsic-size: 0 260px;
 }
 .fs-load-more-leagues-wrap {
     display: flex;
     justify-content: center;
-    padding: 16px 8px 24px;
+    padding: 18px 8px 26px;
 }
 .fs-load-more-leagues-btn {
-    padding: 11px 24px;
+    padding: 12px 26px;
     border-radius: 999px;
-    border: 1.5px solid var(--border-glow);
+    border: 2.5px solid var(--color-primary);
     background: var(--bg-surface-elevated);
     color: var(--text-main);
-    font-weight: 700;
-    font-size: 13px;
-    letter-spacing: 0.01em;
+    font-weight: 800;
+    font-size: 13.5px;
+    letter-spacing: 0.015em;
     cursor: pointer;
     box-shadow:
-        0 0 0 1px var(--color-primary-subtle),
-        0 0 16px var(--color-primary-glow),
+        0 0 0 3px var(--color-primary-subtle),
+        0 0 20px var(--color-primary-glow),
         var(--shadow-sm);
     transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, transform 0.14s ease, color 0.15s ease;
 }
 .fs-load-more-leagues-btn:hover {
-    border-color: var(--color-primary);
+    border-color: var(--color-primary-hover);
     background: var(--bg-surface);
     color: var(--color-primary-hover);
     box-shadow:
-        0 0 0 2px var(--color-primary-subtle),
-        0 0 24px var(--color-primary-glow),
+        0 0 0 4px var(--color-primary-subtle),
+        0 0 28px var(--color-primary-glow),
         var(--shadow-sm);
     transform: translateY(-1px);
 }
 .fs-load-more-leagues-btn:focus-visible {
-    outline: 2px solid var(--color-primary);
+    outline: 3px solid var(--color-primary);
     outline-offset: 3px;
     box-shadow:
-        0 0 0 3px var(--color-primary-subtle),
-        0 0 24px var(--color-primary-glow);
+        0 0 0 4px var(--color-primary-subtle),
+        0 0 28px var(--color-primary-glow);
 }
 .fs-load-more-leagues-btn:active {
     transform: translateY(0);
@@ -4122,9 +4120,45 @@ body.theme-light .footer-logo-img,
 }
 .skel-caption {
     text-align: center;
-    color: var(--text-muted, #64748b);
-    font-size: 13px;
-    margin: 4px 0 0;
+    color: var(--text-main, #ffffff);
+    font-size: 14px;
+    font-weight: 700;
+    margin: 12px 0 4px;
+    letter-spacing: 0.01em;
+}
+.telemetry-loading-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 10px;
+    min-height: 118px;
+    padding: 20px 16px;
+    margin: 8px 0;
+    border-radius: 12px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-main);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+.telemetry-loading-center .telemetry-loading-sub {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+.telemetry-loading-spinner {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 3px solid var(--color-primary-subtle);
+    border-top-color: var(--color-primary);
+    animation: telemetrySpin 0.8s linear infinite;
+}
+@keyframes telemetrySpin {
+    to { transform: rotate(360deg); }
 }
 @keyframes skel-shimmer {
     0% { background-position: 200% 0; }

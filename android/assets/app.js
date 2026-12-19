@@ -4345,6 +4345,7 @@
             if (loadMoreBtn && remainingLeaguesCount > 0) {
                 let shownLeagues = currentChunkCount;
                 loadMoreBtn.addEventListener('click', () => {
+                    const beforeY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
                     const nextEnd = Math.min(sectionBlocks.length, shownLeagues + INITIAL_LEAGUE_CHUNK);
                     const batchHtml = sectionBlocks.slice(shownLeagues, nextEnd).join('');
                     const wrap = elements['fixtures-list'].querySelector('#fs-load-more-leagues-wrap');
@@ -4360,6 +4361,9 @@
                     } else if (wrap) {
                         wrap.remove();
                     }
+                    requestAnimationFrame(() => {
+                        window.scrollTo({ top: beforeY, behavior: 'instant' });
+                    });
                 });
             }
 
@@ -4945,7 +4949,12 @@
                 renderMatchDetails(optimisticSummary, [], null, false);
                 // Show lightweight inline syncing indicator inside Timeline & Stats while telemetry loads (~1-2s)
                 const tlTab = elements['dialog-content'].querySelector('#drawer-tab-timeline');
-                if (tlTab) tlTab.insertAdjacentHTML('beforeend', '<p class="optimistic-sync-hint" style="color:var(--color-primary); font-size:12px; margin-top:8px;">⏳ Syncing live telemetry &amp; stats…</p>');
+                if (tlTab) {
+                    const existingHint = tlTab.querySelector('.optimistic-sync-hint');
+                    if (!existingHint) {
+                        tlTab.insertAdjacentHTML('beforeend', '<div class="telemetry-loading-center optimistic-sync-hint" role="status" aria-live="polite"><span class="telemetry-loading-spinner" aria-hidden="true"></span><span>Loading match telemetry &amp; stats…</span><span class="telemetry-loading-sub">Syncing live events, boxscore &amp; lineups</span></div>');
+                    }
+                }
                 await loadMatchDetails(eventId, true, leagueSlug, matchObj);
                 return;
             } catch (_) {}
@@ -6509,7 +6518,7 @@
                         <span>Match Timeline</span>
                         <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">${isOptimisticLoading ? 'Loading…' : `${displayEvents.length} events`}</span>
                     </h4>
-                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (isOptimisticLoading ? '<div class="skel-match-modal" style="padding:8px 0;"><div class="skel-line skel-wide"></div><div class="skel-line skel-mid"></div><div class="skel-line skel-wide"></div></div>' : (timelineRows || (scorers.length ? scorers.map(goal => {
+                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (isOptimisticLoading ? '<div class="telemetry-loading-center optimistic-sync-hint" role="status" aria-live="polite"><span class="telemetry-loading-spinner" aria-hidden="true"></span><span>Loading match telemetry &amp; events…</span><span class="telemetry-loading-sub">Please wait while live stats sync</span></div>' : (timelineRows || (scorers.length ? scorers.map(goal => {
                         const athleteName = goal.athlete?.displayName || goal.athlete?.fullName || goal.text || 'Goal';
                         const teamName = goal.team?.displayName || goal.team?.name || '';
                         return `<div class="timeline-row goal-event" style="display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
