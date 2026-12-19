@@ -1333,7 +1333,7 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
     assert.equal(syncSvc.areTeamNamesMatching('Golden Arrows', 'Lamontville Golden Arrows', 'rsa.1', 'rsa.1'), true);
 
     // 2. footballApiController routes fast upstream game & ESPN summary fetches through proxyManager
-    assert.ok(footballCtrl.includes('return proxyManager.fetchJson(url, { timeoutMs }).catch(() => null);'), 'fetchUpstreamJsonFast must route through proxyManager.fetchJson');
+    assert.ok(footballCtrl.includes('return proxyManager.fetchJson(url, {') && footballCtrl.includes('useProxy: !isBulkScoreboard'), 'fetchUpstreamJsonFast must route through proxyManager.fetchJson while keeping bulk ESPN/LiveScore board builds direct');
 
     // 3. Spin up local mock IPcraze REST API server verifying /pool, /relay, /proxies/lease, /proxies/evict, Bearer auth & 429 Retry-After
     const calls = [];

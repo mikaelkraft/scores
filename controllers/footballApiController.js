@@ -714,7 +714,13 @@ function getLeaguePriority(slug = '') {
 const proxyManager = require('../services/proxyManager');
 
 function fetchUpstreamJsonFast(url, timeoutMs = 3500) {
-    return proxyManager.fetchJson(url, { timeoutMs }).catch(() => null);
+    // High-volume scoreboard fetches (ESPN / LiveScore) go direct with a tight timeout so cold board builds
+    // never hang 35s+ waiting on rotating proxy relays. Anti-bot telemetry & booking extractors still use IPcraze.
+    const isBulkScoreboard = /site\.api\.espn\.com|prod-public-api\.livescore\.com/i.test(String(url || ''));
+    return proxyManager.fetchJson(url, {
+        timeoutMs: Math.min(timeoutMs, isBulkScoreboard ? 4500 : 6000),
+        useProxy: !isBulkScoreboard
+    }).catch(() => null);
 }
 
 const recentFinishedMatches = new Map();
@@ -2996,11 +3002,15 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         if (!from && !to && (status === 'all' || status === 'live' || status === 'finished' || status === 'scheduled')) {
             try {
                 const targetDayKey = date ? parseDateParam(date) : parseDateParam('today');
-                const dayMatches = await fetchLiveScoreDayMatches(targetDayKey);
-                try {
-                    const espnExtras = await fetchEspnDayBoardExtras(targetDayKey);
-                    if (espnExtras.length) dayMatches.push(...espnExtras);
-                } catch (_) {}
+                const withBoardBudget = (p, ms) => Promise.race([
+                    Promise.resolve(p).catch(() => []),
+                    new Promise(r => setTimeout(() => r([]), ms))
+                ]);
+                const [lsDayMatches, espnExtras] = await Promise.all([
+                    withBoardBudget(fetchLiveScoreDayMatches(targetDayKey), 5500),
+                    withBoardBudget(fetchEspnDayBoardExtras(targetDayKey), 4500)
+                ]);
+                const dayMatches = [...(Array.isArray(lsDayMatches) ? lsDayMatches : []), ...(Array.isArray(espnExtras) ? espnExtras : [])];
                 for (const m of dayMatches) {
                     if (status === 'live' && !isActivelyLiveMatch(m)) continue;
                     if (status === 'finished' && m.status?.state !== 'post') continue;

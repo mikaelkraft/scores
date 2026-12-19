@@ -3745,6 +3745,7 @@
                 const fixturesFetchOpts = { timeoutMs: 12000 };
 
                 let matches = [];
+                let fixturesFetchFailed = false;
 
                 if (isFavorites) {
                     // Fetch fixtures and live matches in parallel so pinned matches from both feeds are found
@@ -3783,10 +3784,16 @@
                         return;
                     }
                 } else if (dateParam === 'today' && (statusParam === 'all' || !statusParam || statusParam === 'live')) {
-                    // Board can be empty for a few seconds while Azure/instance warms — retry before showing empty
+                    // Board can be cold for a few seconds while Azure warms — track errors so a timeout never masquerades as "no games today"
                     const loadToday = async () => {
-                        const fixturesRes = await fetchJson(url, fixturesFetchOpts).catch(() => ({}));
-                        return fixturesRes.matches || fixturesRes.fixtures || [];
+                        try {
+                            const fixturesRes = await fetchJson(url, fixturesFetchOpts);
+                            fixturesFetchFailed = false;
+                            return fixturesRes.matches || fixturesRes.fixtures || [];
+                        } catch (_) {
+                            fixturesFetchFailed = true;
+                            return [];
+                        }
                     };
                     if (initialLive && Array.isArray(initialLive) && initialLive.length > 0) {
                         const fixturesMatches = await loadToday();
@@ -3803,17 +3810,39 @@
                                 if (matches.length) break;
                             }
                         }
+                        // Last-resort fallback to fast /live feed so users never see a false "no games today" during a cold board rebuild
+                        if (!matches.length && fixturesFetchFailed) {
+                            try {
+                                const liveFallback = await fetchJson('/api/v1/football/live', { timeoutMs: 8000 });
+                                const liveRows = liveFallback?.live || liveFallback?.matches || [];
+                                if (liveRows.length) {
+                                    matches = deduplicateMatchesList(liveRows);
+                                    fixturesFetchFailed = false;
+                                }
+                            } catch (_) {}
+                        }
                     }
                 } else {
-                    const data = await fetchJson(url, fixturesFetchOpts).catch(() => ({}));
-                    matches = data.matches || data.fixtures || [];
+                    try {
+                        const data = await fetchJson(url, fixturesFetchOpts);
+                        fixturesFetchFailed = false;
+                        matches = data.matches || data.fixtures || [];
+                    } catch (_) {
+                        fixturesFetchFailed = true;
+                        matches = [];
+                    }
                     if (!matches.length && dateParam === 'today' && !background) {
                         for (const delay of [800, 1800]) {
                             if (thisReqId !== fixturesFetchSeq) return;
                             await new Promise(r => setTimeout(r, delay));
-                            const retry = await fetchJson(url, fixturesFetchOpts).catch(() => ({}));
-                            matches = retry.matches || retry.fixtures || [];
-                            if (matches.length) break;
+                            try {
+                                const retry = await fetchJson(url, fixturesFetchOpts);
+                                fixturesFetchFailed = false;
+                                matches = retry.matches || retry.fixtures || [];
+                                if (matches.length) break;
+                            } catch (_) {
+                                fixturesFetchFailed = true;
+                            }
                         }
                     }
                 }
@@ -3835,7 +3864,28 @@
                 }
 
                 if (!matches.length) {
-                    // Keep skeleton / soft empty only after retries exhausted
+                    if (fixturesFetchFailed) {
+                        if (elements['fixtures-list']) elements['fixtures-list'].innerHTML = '';
+                        if (elements['fixtures-empty']) {
+                            elements['fixtures-empty'].hidden = false;
+                            elements['fixtures-empty'].innerHTML = `
+                                <div class="telemetry-retry-card" style="text-align:center; padding:28px 16px;">
+                                    <p style="font-size:15px; font-weight:700; color:var(--text-main); margin:0 0 6px;">Scoreboard is warming up</p>
+                                    <p style="font-size:13px; color:var(--text-muted); margin:0 0 14px;">The fixtures request timed out while the board refreshed. Please retry in a moment.</p>
+                                    <button type="button" class="btn-telemetry-retry" id="fixtures-timeout-retry-btn">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                                        <span>Retry Scores</span>
+                                    </button>
+                                </div>
+                            `;
+                            const retryBtn = document.getElementById('fixtures-timeout-retry-btn');
+                            if (retryBtn) {
+                                retryBtn.addEventListener('click', () => loadAllLeagueFixtures());
+                            }
+                        }
+                        return;
+                    }
+                    // True empty response (HTTP 200 with 0 games)
                     renderAllLeaguesGrouped([]);
                     return;
                 }
