@@ -1241,6 +1241,8 @@
             .replace(/\bstade\s+brestois\b|\bbrest\b/g, 'brest')
             .replace(/\bstade\s+de\s+reims\b|\breims\b/g, 'reims')
             .replace(/\bolympique\s+lyonnais\b|\bol\s+lyonnes\b|\blyon\b/g, 'lyon')
+            .replace(/\b(?:as\s+far(?:\s+rabat)?|far\s+rabat)\b/g, 'farrabat')
+            .replace(/\b(?:fc\s+)?fleury(?:\s+91)?\b/g, 'fleury91')
             .replace(/\baustria\s+vienn?a\b|\baustria\s+wien\b/g, 'austriawien')
             .replace(/\brapid\s+vienn?a\b|\brapid\s+wien\b/g, 'rapidwien')
             .replace(/\bbrighton\s*(?:(?:&|and)\s*)?(?:hove\s*)?albion\b|\bbrighton\b/g, 'brighton')
@@ -1412,7 +1414,7 @@
 
     function isGenericClientSlug(slug) {
         const s = String(slug || '').trim().toLowerCase();
-        return !s || s === 'unk' || s === 'other' || s === 'w.other' || s === 'international' || s === 'all' || s === 'unknown' || s.endsWith('.lower');
+        return !s || s === 'unk' || s === 'other' || s === 'w.other' || s === 'w.international' || s === 'international' || s === 'all' || s === 'unknown' || s.endsWith('.lower');
     }
 
     function canonicalClientDedupSlug(slug) {
@@ -1424,6 +1426,7 @@
         if (s === 'por.cup' || s.startsWith('por.taca')) return 'por.cup';
         if (s === 'eng.w.cup' || s === 'eng.w.league_cup' || s === 'eng.w.fa') return 'eng.w.cup';
         if (s === 'uefa.wchampions' || s === 'uefa.wcl') return 'uefa.wchampions';
+        if (s === 'afr.1') return 'caf.confed';
         return s;
     }
 
@@ -2587,6 +2590,15 @@
                 if (stageM) stage = stageM[1].trim();
                 name = stage ? `CAF Confederation Cup: ${stage}` : 'CAF Confederation Cup';
                 if (!slug.startsWith('caf.')) slug = 'caf.confed';
+            }
+        }
+        // Women's International Football -> domestic women's top-flight when teams match (e.g. OL Lyonnes vs FC Fleury 91 -> fra.w.1)
+        if (slug === 'w.international' || slug === 'w.other') {
+            const evText = `${ev?.name || ''} ${ev?.home?.name || ''} ${ev?.away?.name || ''} ${name || ''}`.toLowerCase();
+            if (/\b(ol\s+lyonnes|lyon|fleury|paris\s*fc|psg|paris\s+saint|montpellier|le\s+havre|nantes|reims|strasbourg|dijon|saint[-\s]?etienne)\b/i.test(evText)) {
+                slug = 'fra.w.1';
+                name = 'Première Ligue';
+                country = 'France';
             }
         }
         // "Scotland Scottish Cup" → Scottish Cup

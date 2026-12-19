@@ -2446,20 +2446,22 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     res.set('Cache-Control', 'public, max-age=30');
                 }
                 let boardMatches = safeReadyMatches;
-                // Fill gaps for top leagues from ESPN (e.g. missing La Liga kickoffs)
+                // Non-blocking background gap-fill for top leagues from ESPN (max once per 60s, never delays RAM board response)
                 if (isQueryingToday && !isLiveFilter) {
-                    try {
-                        boardMatches = await Promise.race([
+                    const suppKey = dailyBoardDateKey;
+                    if (!global._espnSuppLastRun) global._espnSuppLastRun = new Map();
+                    const lastRunAt = global._espnSuppLastRun.get(suppKey) || 0;
+                    if (Date.now() - lastRunAt > 60000) {
+                        global._espnSuppLastRun.set(suppKey, Date.now());
+                        Promise.race([
                             supplementTopLeaguesFromEspn(boardMatches, dailyBoardDateKey),
-                            new Promise(r => setTimeout(() => r(boardMatches), 2000))
-                        ]);
-                        if (leagueFilter && leagueFilter !== 'all') {
-                            boardMatches = boardMatches.filter(m => {
-                                const s = String(m.league?.slug || m.league_slug || '').toLowerCase();
-                                return s === leagueFilter || s.startsWith(leagueFilter + '.');
-                            });
-                        }
-                    } catch (_) { /* keep board */ }
+                            new Promise(r => setTimeout(() => r(null), 3500))
+                        ]).then((enriched) => {
+                            if (Array.isArray(enriched) && enriched.length > boardMatches.length) {
+                                dailyBoardCache.patchMatchesInBoards(enriched);
+                            }
+                        }).catch(() => {});
+                    }
                 }
                 const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
                 const limitNum = Math.min(2000, Math.max(1, parseInt(req.query.limit, 10) || 500));
