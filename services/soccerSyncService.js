@@ -2011,7 +2011,7 @@ const TEAM_NAME_ALIASES = {
 const TOP_FLIGHT_CLUBS = {
     'ita.1': new Set(['inter','milan','ac milan','juventus','napoli','roma','as roma','lazio','atalanta','fiorentina','bologna','torino','genoa','cagliari','udinese','verona','hellas verona','empoli','monza','lecce','frosinone','sassuolo','como','parma','venezia','cremonese','pisa','salernitana','spezia','sampdoria','benevento','crotone','spal','chievo']),
     'esp.1': new Set(['real madrid','barcelona','barca','atletico madrid','atletico de madrid','sevilla','real sociedad','villarreal','athletic bilbao','athletic club','real betis','betis','osasuna','getafe','celta','celta vigo','levante','mallorca','girona','rayo vallecano','rayo','valencia','espanyol','alaves','deportivo alaves','elche','cadiz','granada','valladolid','leganes','las palmas','almeria','villarreal cf','real oviedo','oviedo']),
-    'eng.1': new Set(['arsenal','chelsea','liverpool','manchester city','manchester united','tottenham','newcastle','aston villa','brighton','west ham','crystal palace','fulham','brentford','wolves','wolverhampton','everton','nottingham forest','bournemouth','southampton','leicester','ipswich','burnley','sheffield united','luton','leeds','watford','norwich']),
+    'eng.1': new Set(['arsenal','chelsea','liverpool','manchester city','manchester united','tottenham','newcastle','aston villa','brighton','west ham','crystal palace','fulham','brentford','wolves','wolverhampton','everton','nottingham forest','bournemouth','southampton','leicester','ipswich','burnley','sheffield united','luton','leeds','watford','norwich','hull','hull city','coventry','coventry city']),
     'ger.1': new Set(['bayern','dortmund','leverkusen','bayer leverkusen','rb leipzig','leipzig','stuttgart','eintracht frankfurt','frankfurt','wolfsburg','freiburg','hoffenheim','monchengladbach','gladbach','mainz','augsburg','werder bremen','bremen','union berlin','bochum','heidenheim','st pauli','holstein kiel','koln','cologne','hertha','schalke','schalke 04','hamburg','hamburger sv']),
     'fra.1': new Set(['psg','marseille','monaco','lyon','lille','nice','rennes','lens','strasbourg','nantes','montpellier','reims','toulouse','brest','angers','auxerre','le havre','saint etienne','st etienne','metz','clermont','lorient','troyes']),
     'por.1': new Set(['benfica','porto','sporting','braga','guimaraes','vitoria guimaraes','boavista','famalicao','moreirense','casa pia','estoril','arouca','rio ave','gil vicente','santa clara','nacional','tondela','chaves','vizela','portimonense','farense']),
@@ -2171,6 +2171,20 @@ function findLowerTierSlugForTopFlight(topSlug = '', homeName = '', awayName = '
     // (protects newly promoted clubs while a stale .2 table still contains them).
     if (homeInLiveTop && awayInLiveTop) return null;
 
+    const staticList = TOP_FLIGHT_CLUBS[sLower];
+    const isStaticTopClub = (raw) => {
+        if (!staticList) return false;
+        const n = normalizeRosterClubName(raw);
+        if (!n || isReserveOrFeederClubName(raw)) return false;
+        if (staticList.has(n)) return true;
+        for (const c of staticList) {
+            const cNorm = String(c).replace(/[^a-z0-9]/g, '');
+            if (!cNorm) continue;
+            if (n === cNorm || (cNorm.length >= 4 && (n.includes(cNorm) || cNorm.includes(n)))) return true;
+        }
+        return false;
+    };
+
     const prefix = sLower.replace(/\.1$/, '');
     for (const tierSlug of [`${prefix}.2`, `${prefix}.3`]) {
         const tierSet = DYNAMIC_LEAGUE_CLUBS.get(tierSlug);
@@ -2178,6 +2192,13 @@ function findLowerTierSlugForTopFlight(topSlug = '', homeName = '', awayName = '
             const homeInTier = !homeInLiveTop && clubMatchesDynamicSet(homeName, tierSet);
             const awayInTier = !awayInLiveTop && clubMatchesDynamicSet(awayName, tierSet);
             if (homeInTier || awayInTier) {
+                // Protect promoted .1 clubs when one side is an established .1 club not in .2/.3
+                // and both are recognized in static TOP_FLIGHT_CLUBS[sLower].
+                const homeExclusiveTop = isStaticTopClub(homeName) && !homeInTier;
+                const awayExclusiveTop = isStaticTopClub(awayName) && !awayInTier;
+                if ((homeExclusiveTop && isStaticTopClub(awayName)) || (awayExclusiveTop && isStaticTopClub(homeName))) {
+                    return null;
+                }
                 return tierSlug;
             }
         }

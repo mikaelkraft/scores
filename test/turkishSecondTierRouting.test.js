@@ -415,9 +415,11 @@ test('Dynamic second-tier roster (eng.2) routes relegated clubs to eng.2 even wh
         assert.equal(demoteIfNotTopFlight('eng.1', 'Leicester City', 'Southampton', 'Premier League'), 'eng.2');
         assert.equal(demoteIfNotTopFlight('eng.1', 'Leicester', 'Ipswich Town', 'Premier League'), 'eng.2');
 
-        // Genuine Premier League clubs remain in eng.1
+        // Genuine Premier League clubs (including promoted Hull City vs Manchester City even with stale eng.2 table) remain in eng.1
         assert.equal(hasTopFlightClub('eng.1', 'Arsenal', 'Chelsea'), true);
         assert.equal(demoteIfNotTopFlight('eng.1', 'Arsenal', 'Chelsea', 'Premier League'), 'eng.1');
+        updateDynamicLeagueRoster('eng.2', ['Hull City', 'Coventry City', 'Millwall', 'West Bromwich Albion']);
+        assert.equal(demoteIfNotTopFlight('eng.1', 'Manchester City', 'Hull City', 'Premier League'), 'eng.1');
 
         // Cup and friendly competitions are never hijacked
         assert.equal(demoteIfNotTopFlight('eng.fa', 'Arsenal', 'Leicester City', 'FA Cup'), 'eng.fa');
