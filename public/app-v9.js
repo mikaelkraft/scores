@@ -8902,6 +8902,15 @@
         let swWaitingWorker = null;
         let checkTimer = null;
 
+        // Clean up any legacy ?u= cache-bust parameter left in the address bar
+        try {
+            const cur = new URL(window.location.href);
+            if (cur.searchParams.has('u')) {
+                cur.searchParams.delete('u');
+                window.history.replaceState(null, '', cur.pathname + cur.search + cur.hash);
+            }
+        } catch (_) {}
+
         function renderUpdateBanner({ title, message, actionLabel, onAction, releaseId }) {
             if (!releaseId || dismissedForRelease === releaseId) return;
             const existing = document.getElementById('app-update-banner');
@@ -8936,7 +8945,12 @@
                 nowBtn.addEventListener('click', async () => {
                     nowBtn.disabled = true;
                     nowBtn.textContent = 'Updating...';
-                    try { await onAction(); } catch (_) {}
+                    try {
+                        await onAction();
+                    } catch (_) {
+                        nowBtn.disabled = false;
+                        nowBtn.textContent = actionLabel;
+                    }
                 });
             }
 
@@ -8956,12 +8970,22 @@
                     await Promise.all(keys.map(k => caches.delete(k)));
                 }
             } catch (_) {}
-            if (swWaitingWorker) {
-                swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            if (swWaitingWorker && 'serviceWorker' in navigator) {
+                await new Promise((resolve) => {
+                    const timer = setTimeout(resolve, 450);
+                    navigator.serviceWorker.addEventListener('controllerchange', () => {
+                        clearTimeout(timer);
+                        resolve();
+                    }, { once: true });
+                    try {
+                        swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+                    } catch (_) {
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                });
             }
-            const nextUrl = new URL(window.location.href);
-            nextUrl.searchParams.set('u', String(Date.now()));
-            window.location.replace(nextUrl.toString());
+            window.location.reload();
         }
 
         async function checkForUpdates() {
