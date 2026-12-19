@@ -8627,8 +8627,8 @@
 
                 const data = await res.json();
                 if (!res.ok) {
+                    resultBox.style.display = 'block';
                     if (res.status === 429) {
-                        resultBox.style.display = 'block';
                         resultBox.innerHTML = `
                             <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 16px; text-align: center;">
                                 <span style="font-size: 24px;">⏳</span>
@@ -8639,26 +8639,44 @@
                         `;
                         return;
                     }
-                    throw new Error(data.error || 'Conversion failed');
+                    resultBox.innerHTML = `
+                        <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 14px; text-align: left;">
+                            <div style="font-size: 12px; font-weight: 700; color: #ef4444; margin-bottom: 4px;">⚠️ Could not convert booking code (${res.status})</div>
+                            <div style="font-size: 12.5px; color: var(--text-muted); line-height: 1.45;">${escapeHtml(data.error || 'The source booking code could not be extracted. Double-check the code and source bookmaker.')}</div>
+                        </div>
+                    `;
+                    return;
                 }
 
                 if (quotaText && data.quotaRemaining !== undefined) {
                     quotaText.textContent = `${data.quotaRemaining} daily conversions remaining`;
                 }
 
+                const isLiveCreated = data.liveCreated === true && Boolean(data.convertedCode);
+                const badgeHtml = isLiveCreated
+                    ? `<span style="display:inline-flex; align-items:center; gap:4px; background:rgba(16,185,129,0.14); color:#10b981; border:1px solid rgba(16,185,129,0.3); padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px;">✓ Live Bookmaker Code</span>`
+                    : `<span style="display:inline-flex; align-items:center; gap:4px; background:rgba(245,158,11,0.14); color:#d97706; border:1px solid rgba(245,158,11,0.3); padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px;">Real Slip Extracted &bull; Auto-Book Unavailable</span>`;
+
                 resultBox.style.display = 'block';
                 resultBox.innerHTML = `
                     <div style="background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; box-sizing: border-box; width: 100%; max-width: 100%; overflow-x: hidden;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; width: 100%; box-sizing: border-box;">
-                            <div style="min-width: 0; flex: 1 1 180px;">
-                                <span style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.5px;">Converted Booking Code</span>
-                                <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px;">
-                                    <strong style="font-size: 20px; font-family: monospace; color: var(--color-primary); letter-spacing: 1px; word-break: break-all;">${escapeHtml(data.convertedCode)}</strong>
-                                    <button type="button" id="copy-converted-code-btn" style="background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; color: var(--text-main);">📋 Copy</button>
-                                </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; width: 100%; box-sizing: border-box;">
+                            <div style="min-width: 0; flex: 1 1 200px;">
+                                <div style="margin-bottom: 6px;">${badgeHtml}</div>
+                                ${isLiveCreated ? `
+                                    <span style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.5px;">Converted Booking Code</span>
+                                    <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px;">
+                                        <strong style="font-size: 20px; font-family: monospace; color: var(--color-primary); letter-spacing: 1px; word-break: break-all;">${escapeHtml(data.convertedCode)}</strong>
+                                        <button type="button" id="copy-converted-code-btn" style="background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; color: var(--text-main);">📋 Copy</button>
+                                    </div>
+                                ` : `
+                                    <div style="font-size: 12.5px; color: var(--text-main); line-height: 1.45;">
+                                        ${escapeHtml(data.message || `Extracted real slip from ${data.fromName || 'source bookmaker'}, but ${data.toName || 'the target bookmaker'} did not accept automatic share-code creation.`)}
+                                    </div>
+                                `}
                             </div>
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                                ${data.directUrl ? `
+                                ${isLiveCreated && data.directUrl ? `
                                     <a href="${safeUrl(data.directUrl)}" target="_blank" rel="noopener" class="btn-primary" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; max-width: 100%; box-sizing: border-box;">
                                         <span>Load on ${escapeHtml(data.toName || 'Bookmaker')}</span> <span>&rarr;</span>
                                     </a>
@@ -8667,7 +8685,7 @@
                         </div>
 
                         <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px; word-break: break-word;">
-                            Converted from <strong>${escapeHtml(data.fromName)}</strong> (${escapeHtml(data.sourceCode)}) to <strong>${escapeHtml(data.toName)}</strong> &bull; Total Multi-Bet Odds: <strong style="color:var(--text-main);">${escapeHtml(data.combinedOdds || 5.4)}</strong>
+                            ${isLiveCreated ? 'Converted' : 'Translated'} from <strong>${escapeHtml(data.fromName)}</strong> (${escapeHtml(data.sourceCode)}) to <strong>${escapeHtml(data.toName)}</strong> &bull; Total Multi-Bet Odds: <strong style="color:var(--text-main);">${escapeHtml(data.combinedOdds || '—')}</strong>
                         </div>
 
                         ${data.selections?.length ? `
@@ -8685,7 +8703,7 @@
                 `;
 
                 const copyBtn = document.getElementById('copy-converted-code-btn');
-                if (copyBtn) {
+                if (copyBtn && isLiveCreated) {
                     copyBtn.addEventListener('click', () => {
                         navigator.clipboard.writeText(data.convertedCode);
                         copyBtn.textContent = '✓ Copied!';

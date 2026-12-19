@@ -90,7 +90,11 @@ router.post('/api/v1/booking/generate', optionalApiKeyAuth, async (req, res) => 
         const result = await bookingHookService.generateBookingCode(req.body);
         return res.json(result);
     } catch (err) {
-        return res.status(400).json({ error: err.message });
+        return res.status(err.statusCode || 400).json({
+            error: err.message,
+            code: err.code || 'CONVERSION_FAILED',
+            proxyUsed: Boolean(err.proxyUsed)
+        });
     }
 });
 
@@ -180,7 +184,11 @@ router.post('/api/v1/booking/convert', optionalApiKeyAuth, async (req, res) => {
 
         return res.json(result);
     } catch (err) {
-        return res.status(400).json({ error: err.message });
+        return res.status(err.statusCode || 400).json({
+            error: err.message,
+            code: err.code || 'CONVERSION_FAILED',
+            proxyUsed: Boolean(err.proxyUsed)
+        });
     }
 });
 

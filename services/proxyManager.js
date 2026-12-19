@@ -809,6 +809,127 @@ class ProxyManager {
         throw directErr || new Error(`Failed fetching ${targetUrl}`);
     }
 
+    /**
+     * Direct HTTP/HTTPS POST returning raw response text (handles gzip/deflate/br).
+     */
+    _directPost(targetUrl, bodyPayload, { headers = {}, timeoutMs = 7000 } = {}) {
+        return new Promise((resolve, reject) => {
+            try {
+                const parsed = new URL(targetUrl);
+                const mod = parsed.protocol === 'http:' ? http : https;
+                const bodyStr = typeof bodyPayload === 'string' ? bodyPayload : JSON.stringify(bodyPayload ?? {});
+                const contentType = headers['Content-Type'] || headers['content-type'] || 'application/json';
+                const req = mod.request({
+                    hostname: parsed.hostname,
+                    port: Number(parsed.port) || (parsed.protocol === 'http:' ? 80 : 443),
+                    path: `${parsed.pathname}${parsed.search}`,
+                    method: 'POST',
+                    headers: {
+                        'User-Agent': 'NorraScores/2.2 (+https://scores.mynorra.xyz)',
+                        'Accept': 'application/json, text/plain, */*',
+                        'Accept-Encoding': 'gzip, deflate',
+                        'Content-Type': contentType,
+                        'Content-Length': Buffer.byteLength(bodyStr),
+                        ...headers
+                    },
+                    timeout: timeoutMs
+                }, (res) => {
+                    let stream = res;
+                    const enc = String(res.headers['content-encoding'] || '').toLowerCase();
+                    if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
+                    else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
+                    else if (enc === 'br' && zlib.createBrotliDecompress) stream = res.pipe(zlib.createBrotliDecompress());
+
+                    let body = '';
+                    stream.on('data', chunk => { body += chunk; });
+                    stream.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, body }));
+                    stream.on('error', reject);
+                });
+                req.on('error', reject);
+                req.on('timeout', () => { req.destroy(new Error(`POST timeout after ${timeoutMs}ms`)); });
+                req.write(bodyStr);
+                req.end();
+            } catch (err) {
+                reject(err);
+            }
+        });
+    }
+
+    /**
+     * POST JSON/form payload via IPcraze /relay (when configured & not backed off for this host),
+     * with automatic direct HTTPS POST fallback.
+     */
+    async postJson(targetUrl, bodyPayload, { headers = {}, timeoutMs = 7000, useProxy = true, sessionId, country, preferProxy } = {}) {
+        const bodyStr = typeof bodyPayload === 'string' ? bodyPayload : JSON.stringify(bodyPayload ?? {});
+        const reqHeaders = {
+            'Content-Type': 'application/json',
+            ...headers
+        };
+        const ipcrazeReady = useProxy && this.isIPcrazeAvailable() && !this._isDomainBackedOff(targetUrl);
+        const ipcrazeFirst = ipcrazeReady && (
+            preferProxy === true ||
+            this.ipcrazeMode === 'always' ||
+            this.ipcrazeMode === 'relay' ||
+            this.ipcrazeMode === 'lease'
+        );
+
+        const tryRelayPost = async () => {
+            try {
+                const relayRes = await this.ipcrazeRelay(targetUrl, {
+                    method: 'POST',
+                    headers: reqHeaders,
+                    body: bodyStr,
+                    maxAttempts: 4,
+                    retryOnStatus: [403, 429, 502, 503],
+                    includeBody: true,
+                    maxBodyBytes: 262144,
+                    timeoutSec: Math.max(2, Math.min(12, Math.ceil(timeoutMs / 1000))),
+                    country,
+                    sessionId
+                });
+                const upstreamCode = Number(relayRes?.status_code || 0);
+                this.ipcrazeLastUpstreamStatus = upstreamCode || null;
+                const rawBody = (typeof relayRes?.body === 'string' && relayRes.body.length > 0)
+                    ? relayRes.body
+                    : relayRes?.body_preview;
+                if (upstreamCode >= 200 && upstreamCode < 300 && typeof rawBody === 'string' && rawBody.trim()) {
+                    const parsed = JSON.parse(rawBody);
+                    this.ipcrazeStats.successes += 1;
+                    this._recordDomainUpstreamStatus(targetUrl, 200);
+                    return parsed;
+                }
+                this._recordDomainUpstreamStatus(targetUrl, upstreamCode);
+                this.ipcrazeStats.failures += 1;
+            } catch {
+                this.ipcrazeStats.failures += 1;
+            }
+            return null;
+        };
+
+        if (ipcrazeFirst) {
+            const viaRelay = await tryRelayPost();
+            if (viaRelay !== null) return viaRelay;
+        }
+
+        let directErr = null;
+        try {
+            const directRes = await this._directPost(targetUrl, bodyStr, { headers: reqHeaders, timeoutMs });
+            if (directRes.statusCode >= 200 && directRes.statusCode < 300) {
+                return JSON.parse(directRes.body);
+            }
+            directErr = new Error(`HTTP ${directRes.statusCode} posting ${targetUrl}`);
+        } catch (err) {
+            directErr = err;
+        }
+
+        if (ipcrazeReady && !ipcrazeFirst) {
+            const viaRelay = await tryRelayPost();
+            if (viaRelay !== null) return viaRelay;
+        }
+
+        throw directErr || new Error(`Failed posting ${targetUrl}`);
+    }
+
     getStats() {
         return {
             totalProxies: this.proxies.length,

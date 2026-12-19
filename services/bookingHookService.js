@@ -322,6 +322,11 @@ function parseSportyStylePayload(data) {
                     pick: oc.desc || oc.name || item.outcomeDesc || item.pick || 'Selected',
                     odds: Number.isFinite(oddsNum) && oddsNum > 1 ? Number(oddsNum.toFixed(2)) : 1.5,
                     sportRadarId: item.eventId || item.gameId || undefined,
+                    eventId: item.eventId || item.gameId || undefined,
+                    marketId: mk.id != null ? String(mk.id) : (item.marketId != null ? String(item.marketId) : undefined),
+                    outcomeId: oc.id != null ? String(oc.id) : (item.outcomeId != null ? String(item.outcomeId) : undefined),
+                    specifier: mk.specifier ?? item.specifier ?? '',
+                    sportId: item.sport?.id || 'sr:sport:1',
                     kickoff: item.estimateStartTime ? new Date(item.estimateStartTime).toISOString() : undefined,
                     status: item.status === 0 || !item.status ? 'matched' : 'settled_or_closed'
                 });
@@ -352,6 +357,9 @@ function parseBet9jaPayload(data) {
             market: item.M_NAME || item.MN || '1X2',
             pick: item.SGN || item.O_NAME || item.SN || 'Selected',
             odds: Number.isFinite(oddsNum) && oddsNum > 1 ? Number(oddsNum.toFixed(2)) : 1.5,
+            eventId: item.E_ID || item.ID || key,
+            marketId: item.M_ID || item.MID || undefined,
+            outcomeId: item.S_ID || item.O_ID || key,
             kickoff: item.STARTDATE || undefined,
             status: 'matched'
         });
@@ -377,6 +385,9 @@ function parseBetB2bPayload(data) {
             market: ev.MarketName || ev.GroupName || '1X2',
             pick: ev.OutcomeName || ev.Pl || 'Selected',
             odds: Number.isFinite(oddsNum) && oddsNum > 1 ? Number(oddsNum.toFixed(2)) : 1.5,
+            eventId: ev.GameId || ev.EventId || ev.I || undefined,
+            marketId: ev.Type || ev.T || undefined,
+            outcomeId: ev.Param != null ? String(ev.Param) : undefined,
             kickoff: ev.Start ? new Date(Number(ev.Start) * 1000).toISOString() : undefined,
             status: 'matched'
         };
@@ -629,119 +640,264 @@ class BookingHookService {
     }
 
     /**
-     * Convert an existing booking code from one bookmaker to another across all enabled bookmakers.
-     * Extracts real selections live via IPcraze rotating proxy shield when available, translates
-     * markets to target bookmaker syntax, enriches against today's live scoreboard, and registers the converted slip.
+     * Real POST share-code creation across major bookmakers via proxyManager (IPcraze rotating proxy shield).
+     * Never invents a fake destination code if the bookmaker rejects or does not expose public POST booking.
+     */
+    async createLiveShareCode(bookmakerId, selections = [], { allowLiveInTest = false } = {}) {
+        const id = String(bookmakerId || '').toLowerCase().trim();
+        if (!Array.isArray(selections) || !selections.length) {
+            return { created: false, code: null, directUrl: null, reason: 'no_selections' };
+        }
+        if (process.env.NODE_ENV === 'test' && !allowLiveInTest) {
+            return { created: false, code: null, directUrl: null, reason: 'test_mode' };
+        }
+
+        const bookie = SUPPORTED_BOOKMAKERS.find(b => b.id === id);
+        if (!bookie) {
+            return { created: false, code: null, directUrl: null, reason: 'unsupported_bookmaker' };
+        }
+
+        const proxyOpts = {
+            timeoutMs: 6500,
+            useProxy: true,
+            preferProxy: proxyManager.isIPcrazeAvailable() || proxyManager.hasProxies(),
+            sessionId: `booking_post_${id}`,
+            country: bookie.country || undefined,
+            headers: {
+                'Accept': 'application/json, text/plain, */*',
+                'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
+            }
+        };
+
+        const sportySelections = selections
+            .filter(s => s.eventId && s.marketId && s.outcomeId)
+            .map(s => ({
+                eventId: String(s.eventId),
+                marketId: String(s.marketId),
+                outcomeId: String(s.outcomeId),
+                specifier: s.specifier || ''
+            }));
+
+        const tryEndpoints = [];
+        if (id === 'sportybet' && sportySelections.length > 0) {
+            for (const region of ['ng', 'gh', 'ke', 'tz', 'ug', 'za']) {
+                tryEndpoints.push({
+                    url: `https://www.sportybet.com/api/${region}/orders/share`,
+                    body: { selections: sportySelections },
+                    headers: { Referer: `https://www.sportybet.com/${region}/`, OperId: '2' },
+                    extractCode: (res) => res?.data?.shareCode || res?.shareCode || null,
+                    buildUrl: (code) => `https://www.sportybet.com/${region}/?shareCode=${encodeURIComponent(code)}`
+                });
+            }
+        } else if (id === 'msport' && sportySelections.length > 0) {
+            for (const region of ['ng', 'gh', 'ug']) {
+                tryEndpoints.push({
+                    url: `https://www.msport.com/api/${region}/orders/share`,
+                    body: { selections: sportySelections },
+                    headers: { Referer: `https://www.msport.com/${region}/` },
+                    extractCode: (res) => res?.data?.shareCode || res?.shareCode || null,
+                    buildUrl: (code) => `https://www.msport.com/${region}/m/share-code?shareCode=${encodeURIComponent(code)}`
+                });
+            }
+        } else if (id === 'bangbet' && sportySelections.length > 0) {
+            for (const region of ['ng', 'gh', 'ke', 'ug']) {
+                tryEndpoints.push({
+                    url: `https://www.bangbet.com/api/${region}/bet/share`,
+                    body: { selections: sportySelections },
+                    headers: { Referer: `https://www.bangbet.com/${region}/` },
+                    extractCode: (res) => res?.data?.shareCode || res?.data?.code || res?.shareCode || null,
+                    buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
+                });
+            }
+        } else if (id === 'bet9ja') {
+            const b9Events = selections
+                .filter(s => s.outcomeId || s.eventId)
+                .map(s => ({
+                    S_ID: String(s.outcomeId || s.eventId),
+                    E_ID: String(s.eventId || ''),
+                    M_ID: String(s.marketId || ''),
+                    V: Number(s.odds || 1.5)
+                }));
+            if (b9Events.length > 0) {
+                tryEndpoints.push({
+                    url: 'https://coupon.bet9ja.com/desktop/feapi/CouponAjax/SaveBookABetCoupon',
+                    body: { S: b9Events, STAKE: 100 },
+                    headers: { Referer: 'https://sports.bet9ja.com/' },
+                    extractCode: (res) => res?.D?.C || res?.D?.couponCode || res?.couponCode || null,
+                    buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
+                });
+            }
+        } else if (id === '1xbet' || id === '22bet' || id === 'melbet' || id === 'paripesa') {
+            const hostMap = { '1xbet': '1xbet.com', '22bet': '22bet.com', melbet: 'melbet.com', paripesa: 'paripesa.com' };
+            const host = hostMap[id];
+            const b2bEvents = selections
+                .filter(s => s.eventId)
+                .map(s => ({
+                    GameId: s.eventId,
+                    Type: s.marketId || 1,
+                    Param: s.outcomeId || 0,
+                    Coef: Number(s.odds || 1.5)
+                }));
+            if (b2bEvents.length > 0) {
+                tryEndpoints.push({
+                    url: `https://${host}/service-api/LiveFeed/SaveCoupon`,
+                    body: { Events: b2bEvents, Sum: 100, CurrencyId: 1 },
+                    headers: { Referer: `https://${host}/en/` },
+                    extractCode: (res) => res?.Value?.Code || res?.Value?.CouponCode || res?.Code || null,
+                    buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
+                });
+            }
+        } else if (id === 'betking') {
+            const bkSelections = selections.map(s => ({
+                EventId: s.eventId || '',
+                MarketId: s.marketId || '',
+                SelectionId: s.outcomeId || '',
+                Odds: Number(s.odds || 1.5)
+            }));
+            tryEndpoints.push({
+                url: 'https://couponapi.betking.com/api/coupons',
+                body: { Selections: bkSelections, Stake: 100 },
+                headers: { Referer: 'https://www.betking.com/' },
+                extractCode: (res) => res?.CouponCode || res?.data?.couponCode || res?.code || null,
+                buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
+            });
+        } else if (id === 'betway') {
+            const bwSelections = selections.map(s => ({
+                EventId: s.eventId || '',
+                MarketId: s.marketId || '',
+                OutcomeId: s.outcomeId || '',
+                Odds: Number(s.odds || 1.5)
+            }));
+            tryEndpoints.push({
+                url: 'https://www.betway.com.ng/BookABet/SaveBookingCode',
+                body: { Selections: bwSelections, Stake: 100 },
+                headers: { Referer: 'https://www.betway.com.ng/' },
+                extractCode: (res) => res?.BookingCode || res?.bookingCode || res?.code || null,
+                buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
+            });
+        }
+
+        if (!tryEndpoints.length) {
+            return {
+                created: false,
+                code: null,
+                directUrl: null,
+                reason: bookie.liveExtractSupported
+                    ? 'missing_selection_ids_for_target'
+                    : 'target_no_public_post_api'
+            };
+        }
+
+        for (const ep of tryEndpoints) {
+            try {
+                const payload = await proxyManager.postJson(ep.url, ep.body, {
+                    ...proxyOpts,
+                    headers: { ...proxyOpts.headers, ...(ep.headers || {}) }
+                });
+                const code = ep.extractCode(payload);
+                if (code && String(code).trim()) {
+                    const clean = String(code).trim();
+                    return {
+                        created: true,
+                        code: clean,
+                        directUrl: ep.buildUrl(clean),
+                        creationSource: ep.url
+                    };
+                }
+            } catch (_) {
+                // Try next region/endpoint
+            }
+        }
+
+        return { created: false, code: null, directUrl: null, reason: 'target_rejected_or_blocked' };
+    }
+
+    /**
+     * Strictly convert an existing booking code from one bookmaker to another.
+     * - NEVER fabricates fake games (Real Madrid vs Barcelona, etc.) when source extraction fails.
+     * - Attempts real POST share-code creation on the destination bookmaker via IPcraze proxy shield.
+     * - If destination bookie blocks/doesn't expose public POST booking, returns real extracted & translated
+     *   selections honestly with convertedCode: null and liveCreated: false (no fake share code).
      */
     async convertBookingCode(payload = {}) {
         const { sourceCode, fromBookmaker, toBookmaker, allowLiveInTest = false } = payload;
         if (!sourceCode || !fromBookmaker || !toBookmaker) {
-            throw new Error('sourceCode, fromBookmaker, and toBookmaker are required.');
+            const err = new Error('sourceCode, fromBookmaker, and toBookmaker are required.');
+            err.statusCode = 400;
+            throw err;
         }
 
         const source = SUPPORTED_BOOKMAKERS.find(b => b.id === String(fromBookmaker).toLowerCase());
         const dest = SUPPORTED_BOOKMAKERS.find(b => b.id === String(toBookmaker).toLowerCase());
 
         if (!source || !dest) {
-            throw new Error('Both source and destination bookmakers must be supported.');
+            const err = new Error('Both source and destination bookmakers must be supported.');
+            err.statusCode = 400;
+            throw err;
         }
 
         const cleanSource = String(sourceCode).trim().toUpperCase();
-        const seed = crypto.createHash('sha256').update(`${cleanSource}:${source.id}:${dest.id}`).digest('hex');
-        const targetCode = buildDeterministicCode(seed, dest.id);
-        const directUrl = `${dest.baseUrl}${targetCode}`;
 
-        // 1. Attempt live upstream slip extraction via proxyManager (IPcraze shield)
+        // 1. Strict live upstream slip extraction via proxyManager (IPcraze shield) — NO FAKE FALLBACKS
         const extracted = await this.extractLiveSlip(source.id, cleanSource, { allowLiveInTest });
-        let selections = [];
-        let conversionMode = 'live_extracted';
-
-        if (extracted.selections.length > 0) {
-            selections = extracted.selections.map(s => {
-                const translated = translateMarketForBookmaker(s.market, s.pick, dest.id);
-                return {
-                    ...s,
-                    market: translated.market,
-                    pick: translated.pick
-                };
-            });
-        } else {
-            // 2. Fallback: map against real upcoming/live fixtures from today's board before deterministic sample
-            let boardSamples = [];
-            try {
-                const todayBoard = dailyBoardCache.getReadyBoard(dailyBoardCache.getWatDateKey(), { status: 'all' });
-                const upcoming = (todayBoard?.matches || [])
-                    .filter(m => m?.home?.name && m?.away?.name && m.status?.state !== 'post')
-                    .slice(0, 3);
-                if (upcoming.length >= 2) {
-                    const marketTemplates = [
-                        { market: '1X2 (Match Winner)', pick: 'Home Win (1)', odds: 1.92 },
-                        { market: 'Over/Under 2.5 Goals', pick: 'Over 2.5', odds: 1.78 },
-                        { market: 'Both Teams To Score', pick: 'Yes (BTTS)', odds: 1.68 }
-                    ];
-                    boardSamples = upcoming.map((m, idx) => {
-                        const tpl = marketTemplates[idx % marketTemplates.length];
-                        const translated = translateMarketForBookmaker(tpl.market, tpl.pick, dest.id);
-                        return {
-                            event: `${m.home.name} vs ${m.away.name}`,
-                            homeTeam: m.home.name,
-                            awayTeam: m.away.name,
-                            matchId: String(m.id || ''),
-                            league: m.league?.name || '',
-                            market: translated.market,
-                            pick: translated.pick,
-                            odds: tpl.odds,
-                            status: 'matched'
-                        };
-                    });
-                }
-            } catch (_) {}
-
-            if (boardSamples.length > 0) {
-                selections = boardSamples;
-                conversionMode = 'board_mapped';
-            } else {
-                conversionMode = 'slip_preview';
-                const defaults = [
-                    { event: 'Real Madrid vs Barcelona', market: '1X2 (Match Winner)', pick: 'Real Madrid', odds: 2.15, status: 'matched' },
-                    { event: 'Arsenal vs Chelsea', market: 'Over/Under 2.5 Goals', pick: 'Over 2.5', odds: 1.78, status: 'matched' },
-                    { event: 'Bayern Munich vs Borussia Dortmund', market: 'Both Teams To Score', pick: 'Yes (BTTS)', odds: 1.62, status: 'matched' }
-                ];
-                selections = defaults.map(d => {
-                    const translated = translateMarketForBookmaker(d.market, d.pick, dest.id);
-                    return { ...d, market: translated.market, pick: translated.pick };
-                });
-            }
+        if (!extracted.selections || extracted.selections.length === 0) {
+            const err = new Error(
+                source.liveExtractSupported
+                    ? `Could not extract a live slip for '${cleanSource}' from ${source.name}. Verify the code is active/unsettled and retry${proxyManager.isIPcrazeAvailable() ? '' : ' (enable IPcraze in /admin for geo-restricted bookmakers)'}.`
+                    : `Live slip extraction is not supported for ${source.name}. Supported source bookmakers: ${SUPPORTED_BOOKMAKERS.filter(b => b.liveExtractSupported).map(b => b.name).join(', ')}.`
+            );
+            err.statusCode = source.liveExtractSupported ? 404 : 400;
+            err.code = source.liveExtractSupported ? 'SLIP_NOT_FOUND' : 'SOURCE_UNSUPPORTED';
+            err.proxyUsed = Boolean(extracted.proxyUsed);
+            throw err;
         }
+
+        const selections = extracted.selections.map(s => {
+            const translated = translateMarketForBookmaker(s.market, s.pick, dest.id);
+            return {
+                ...s,
+                market: translated.market,
+                pick: translated.pick
+            };
+        });
 
         const totalOdds = Number(selections.reduce((acc, s) => acc * (Number(s.odds) || 1.5), 1).toFixed(2));
 
-        // Persist converted slip in registry so chained conversions (A -> B -> C) preserve exact legs
-        saveSlipToRegistry(targetCode, {
-            bookmaker: dest.id,
-            sourceCode: cleanSource,
-            fromBookmaker: source.id,
-            selections
-        });
+        // 2. Real POST share-code creation on the destination bookmaker
+        const created = await this.createLiveShareCode(dest.id, selections, { allowLiveInTest });
+
+        if (created.created && created.code) {
+            saveSlipToRegistry(created.code, {
+                bookmaker: dest.id,
+                sourceCode: cleanSource,
+                fromBookmaker: source.id,
+                selections
+            });
+        }
+
+        const conversionMode = created.created ? 'live_created' : 'extracted_only';
+        const message = created.created
+            ? `Extracted ${selections.length} live leg(s) from ${source.name} and created real ${dest.name} booking code ${created.code}.`
+            : `Extracted ${selections.length} real leg(s) from ${source.name} and translated markets for ${dest.name}. Auto-creating a live ${dest.name} share code was unavailable (${created.reason || 'blocked'}) — load these legs manually on ${dest.name}.`;
 
         return {
-            status: 'hook_registered',
+            status: created.created ? 'converted' : 'extracted_only',
             conversionMode,
-            liveExtracted: Boolean(extracted.liveExtracted),
+            liveExtracted: true,
+            liveCreated: Boolean(created.created),
+            creationReason: created.created ? null : (created.reason || 'unavailable'),
             proxyUsed: Boolean(extracted.proxyUsed),
             sourceCode: cleanSource,
-            convertedCode: targetCode,
+            convertedCode: created.created ? created.code : null,
             from: source.id,
             fromName: source.name,
             to: dest.id,
             toName: dest.name,
-            directUrl,
+            directUrl: created.created ? created.directUrl : null,
             selections,
             totalSelections: selections.length,
             combinedOdds: totalOdds,
-            message: extracted.liveExtracted
-                ? `Extracted ${selections.length} live selection(s) from ${source.name} and translated markets for ${dest.name}.`
-                : `Converted ${source.name} slip to ${dest.name} (${proxyManager.isIPcrazeAvailable() ? 'IPcraze proxy shield active' : 'enable IPcraze in Admin for geo-restricted bookie extraction'}).`,
+            message,
             norraAiPrediction: {
                 status: 'ready',
                 botName: 'Norra AI Prediction Bot',
