@@ -5024,9 +5024,9 @@
         if (state.currentEventId !== eventId) return;
 
         if (!summary) {
-            // Fallback to global match API endpoint with ESPN / LiveScore enrichment
+            // Fallback to global match API endpoint with parallel ESPN / LiveScore / SportScore enrichment
             try {
-                const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`, { timeoutMs: 9000 });
+                const matchApiRes = await fetchJson(`/api/v1/football/matches/${encodeURIComponent(eventId)}`, { timeoutMs: 5500 });
                 if (matchApiRes?.summary || matchApiRes?.match) {
                     summary = matchApiRes.summary || matchApiRes.match;
                 }
@@ -5035,10 +5035,10 @@
 
         if (state.currentEventId !== eventId) return;
 
-        if (!summary) {
-            // Last-chance: try with league slug "all"
+        if (!summary && leagueSlug && leagueSlug !== 'all') {
+            // Last-chance: try with league slug "all" only if primary slug wasn't already "all"
             try {
-                const alt = await fetchJson(`/get/soccer/all/events/${encodeURIComponent(eventId)}`, { timeoutMs: 9000 });
+                const alt = await fetchJson(`/get/soccer/all/events/${encodeURIComponent(eventId)}`, { timeoutMs: 5000 });
                 if (alt && (alt.header || alt.boxscore || alt.competitions)) summary = alt;
             } catch (_) {}
         }
