@@ -33,7 +33,23 @@ self.addEventListener('activate', (event) => {
                 keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
             );
         }).then(() => self.clients.claim())
+        .then(() => {
+            return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+                clients.forEach((client) => {
+                    try {
+                        client.postMessage({ type: 'APP_UPDATED', cache: CACHE_NAME });
+                    } catch (_) {}
+                });
+            });
+        })
     );
+});
+
+self.addEventListener('message', (event) => {
+    const data = event.data || {};
+    if (data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 self.addEventListener('fetch', (event) => {

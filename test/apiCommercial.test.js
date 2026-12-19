@@ -353,6 +353,24 @@ test('buildTelemetrySummary and enforceMatchDetailPlan tighten API telemetry by 
     assert.equal(webShaped.timeline.length, 1);
 });
 
+test('App update push wiring exposes /api/app-version, SW APP_UPDATED broadcast, and client notifier', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const root = path.join(__dirname, '..');
+    const indexJs = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    const swJs = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8');
+    const appJs = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+    const stylesCss = fs.readFileSync(path.join(root, 'public', 'styles.css'), 'utf8');
+
+    assert.ok(indexJs.includes("app.get('/api/app-version'"), 'index.js must expose GET /api/app-version');
+    assert.ok(indexJs.includes('apkReleaseId'), '/api/app-version must include apkReleaseId for Android APK updates');
+    assert.ok(swJs.includes("type: 'APP_UPDATED'"), 'sw.js must broadcast APP_UPDATED on activation');
+    assert.ok(swJs.includes("data.type === 'SKIP_WAITING'"), 'sw.js must handle SKIP_WAITING message');
+    assert.ok(appJs.includes('function initAppUpdateNotifier()'), 'app.js must define initAppUpdateNotifier');
+    assert.ok(appJs.includes('/api/app-version'), 'app.js must poll /api/app-version');
+    assert.ok(stylesCss.includes('.app-update-banner'), 'styles.css must style .app-update-banner');
+});
+
 test.after(async () => {
     const mongoose = require('../database');
     await mongoose.disconnect();

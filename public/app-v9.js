@@ -8883,6 +8883,179 @@
         }
     }
 
+    function initAppUpdateNotifier() {
+        const RELEASE_KEY = 'norra_seen_release_id';
+        const APK_RELEASE_KEY = 'norra_seen_apk_release_id';
+        const isAndroidShell = /NorraScoreApp\//i.test(navigator.userAgent || '');
+        const CHECK_INTERVAL_MS = 5 * 60 * 1000;
+        let dismissedForRelease = null;
+        let notifiedForRelease = null;
+        let swWaitingWorker = null;
+        let checkTimer = null;
+
+        function renderUpdateBanner({ title, message, actionLabel, onAction, releaseId }) {
+            if (!releaseId || dismissedForRelease === releaseId) return;
+            const existing = document.getElementById('app-update-banner');
+            if (existing) existing.remove();
+
+            const banner = document.createElement('div');
+            banner.id = 'app-update-banner';
+            banner.className = 'app-update-banner';
+            banner.setAttribute('role', 'status');
+            banner.setAttribute('aria-live', 'polite');
+            banner.innerHTML = `
+                <div class="app-update-banner-copy">
+                    <div class="app-update-banner-title">${escapeHtml(title)}</div>
+                    <div class="app-update-banner-msg">${escapeHtml(message)}</div>
+                </div>
+                <div class="app-update-banner-actions">
+                    <button type="button" class="app-update-btn-dismiss" id="app-update-later-btn">Later</button>
+                    <button type="button" class="app-update-btn-primary" id="app-update-now-btn">${escapeHtml(actionLabel)}</button>
+                </div>
+            `;
+            document.body.appendChild(banner);
+
+            const laterBtn = banner.querySelector('#app-update-later-btn');
+            const nowBtn = banner.querySelector('#app-update-now-btn');
+            if (laterBtn) {
+                laterBtn.addEventListener('click', () => {
+                    dismissedForRelease = releaseId;
+                    banner.remove();
+                });
+            }
+            if (nowBtn) {
+                nowBtn.addEventListener('click', async () => {
+                    nowBtn.disabled = true;
+                    nowBtn.textContent = 'Updating...';
+                    try { await onAction(); } catch (_) {}
+                });
+            }
+
+            if (notifiedForRelease !== releaseId) {
+                notifiedForRelease = releaseId;
+                sendBrowserNotification(title, message, '/assets/icons/icon-192.png');
+            }
+        }
+
+        async function applyWebUpdate(newReleaseId) {
+            try {
+                if (newReleaseId) localStorage.setItem(RELEASE_KEY, newReleaseId);
+            } catch (_) {}
+            try {
+                if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map(k => caches.delete(k)));
+                }
+            } catch (_) {}
+            if (swWaitingWorker) {
+                swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            }
+            const nextUrl = new URL(window.location.href);
+            nextUrl.searchParams.set('u', String(Date.now()));
+            window.location.replace(nextUrl.toString());
+        }
+
+        async function checkForUpdates() {
+            if (document.hidden) return;
+            try {
+                const res = await fetch(`/api/app-version?t=${Date.now()}`, {
+                    cache: 'no-store',
+                    headers: { 'x-web-client': '1' }
+                });
+                if (!res.ok) return;
+                const info = await res.json();
+                if (!info || !info.releaseId) return;
+
+                let seenRelease = null;
+                let seenApk = null;
+                try {
+                    seenRelease = localStorage.getItem(RELEASE_KEY);
+                    seenApk = localStorage.getItem(APK_RELEASE_KEY);
+                } catch (_) {}
+
+                // First visit: record baseline silently so users aren't prompted immediately
+                if (!seenRelease) {
+                    try {
+                        localStorage.setItem(RELEASE_KEY, info.releaseId);
+                        if (info.apkReleaseId) localStorage.setItem(APK_RELEASE_KEY, info.apkReleaseId);
+                    } catch (_) {}
+                    return;
+                }
+
+                // Android WebView shell: alert when a new APK binary is available
+                if (isAndroidShell && info.apkReleaseId && seenApk && info.apkReleaseId !== seenApk) {
+                    renderUpdateBanner({
+                        title: 'New App Update Available',
+                        message: info.message || 'A new NorraScore Android APK is ready to download and install.',
+                        actionLabel: 'Download APK',
+                        releaseId: `apk_${info.apkReleaseId}`,
+                        onAction: async () => {
+                            try {
+                                localStorage.setItem(APK_RELEASE_KEY, info.apkReleaseId);
+                                localStorage.setItem(RELEASE_KEY, info.releaseId);
+                            } catch (_) {}
+                            window.location.href = info.apkUrl || '/download/norrascore.apk';
+                        }
+                    });
+                    return;
+                }
+
+                if (info.releaseId !== seenRelease) {
+                    renderUpdateBanner({
+                        title: 'Update Available',
+                        message: info.message || 'A new fix or feature is live. Refresh to load the latest NorraScore.',
+                        actionLabel: 'Update Now',
+                        releaseId: info.releaseId,
+                        onAction: () => applyWebUpdate(info.releaseId)
+                    });
+                }
+            } catch (_) {}
+        }
+
+        // Listen for Service Worker updates & activation broadcasts
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.addEventListener('message', (event) => {
+                if (event.data && event.data.type === 'APP_UPDATED') {
+                    checkForUpdates();
+                }
+            });
+            navigator.serviceWorker.ready.then((reg) => {
+                if (reg.waiting) {
+                    swWaitingWorker = reg.waiting;
+                }
+                reg.addEventListener('updatefound', () => {
+                    const installing = reg.installing;
+                    if (!installing) return;
+                    installing.addEventListener('statechange', () => {
+                        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                            swWaitingWorker = installing;
+                            renderUpdateBanner({
+                                title: 'Update Available',
+                                message: 'A new version of NorraScore has been downloaded. Refresh to activate it.',
+                                actionLabel: 'Update Now',
+                                releaseId: `sw_${Date.now()}`,
+                                onAction: () => applyWebUpdate(null)
+                            });
+                        }
+                    });
+                });
+                setInterval(() => {
+                    if (!document.hidden) reg.update().catch(() => {});
+                }, CHECK_INTERVAL_MS);
+            }).catch(() => {});
+        }
+
+        // Initial check after boot, then periodic + visibility re-checks
+        setTimeout(checkForUpdates, 3500);
+        checkTimer = setInterval(checkForUpdates, CHECK_INTERVAL_MS);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) checkForUpdates();
+        });
+        window.addEventListener('beforeunload', () => {
+            if (checkTimer) clearInterval(checkTimer);
+        });
+    }
+
     async function initialize() {
         setupThemeToggle();
         setupBackToTop();
@@ -8893,6 +9066,7 @@
         initLiveEventStream();
         initBookingConverter();
         initDownloadAppModal();
+        initAppUpdateNotifier();
         initClubHubDialog();
         updateFavoritesBadge();
         setInitialFixtureWindow();

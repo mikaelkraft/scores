@@ -366,6 +366,67 @@ if (swaggerUi && specs) {
     console.log('⚠️ Swagger NOT mounted! swaggerUi:', !!swaggerUi, 'specs:', !!specs);
 }
 
+function computeAppReleaseInfo() {
+    const crypto = require('crypto');
+    const pkgVersion = require('./package.json').version;
+    const hash = crypto.createHash('sha256');
+    hash.update(pkgVersion);
+    const envCommit = process.env.RELEASE_ID || process.env.SCM_COMMIT_ID || process.env.WEBSITE_COMMIT_HASH || '';
+    if (envCommit) hash.update(String(envCommit));
+
+    let latestMtimeMs = 0;
+    const assetPaths = [
+        path.join(__dirname, 'public', 'app.js'),
+        path.join(__dirname, 'public', 'styles.css'),
+        path.join(__dirname, 'public', 'index.html'),
+        path.join(__dirname, 'public', 'sw.js')
+    ];
+    for (const filePath of assetPaths) {
+        try {
+            const stat = fs.statSync(filePath);
+            latestMtimeMs = Math.max(latestMtimeMs, stat.mtimeMs);
+            hash.update(fs.readFileSync(filePath));
+        } catch {}
+    }
+
+    let apkReleaseId = null;
+    let apkSizeBytes = 0;
+    const apkPath = path.join(__dirname, 'public', 'download', 'norrascore.apk');
+    try {
+        const apkStat = fs.statSync(apkPath);
+        apkSizeBytes = apkStat.size;
+        latestMtimeMs = Math.max(latestMtimeMs, apkStat.mtimeMs);
+        const apkHash = crypto.createHash('sha256').update(fs.readFileSync(apkPath)).digest('hex').slice(0, 12);
+        apkReleaseId = apkHash;
+        hash.update(apkHash);
+    } catch {}
+
+    return {
+        version: pkgVersion,
+        releaseId: hash.digest('hex').slice(0, 12),
+        apkReleaseId,
+        apkUrl: '/download/norrascore.apk',
+        apkSizeBytes,
+        message: 'A new NorraScore update with fixes and improvements is available.',
+        updatedAt: new Date(latestMtimeMs || Date.now()).toISOString()
+    };
+}
+
+let cachedAppReleaseInfo = null;
+function getAppReleaseInfo() {
+    if (!cachedAppReleaseInfo) {
+        cachedAppReleaseInfo = computeAppReleaseInfo();
+    }
+    return cachedAppReleaseInfo;
+}
+
+app.get('/api/app-version', (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
+    return res.json(getAppReleaseInfo());
+});
+
 app.get('/service-info.json', (req, res) => {
     res.set('Cache-Control', 'public, max-age=300');
     res.json({
