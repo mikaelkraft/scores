@@ -1427,6 +1427,16 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
         assert.equal(evicted.evicted, true);
         assert.equal(proxyManager.getStats().ipcraze.leasedCount, 0);
 
+        // Upstream 403/429 domain cooldown must prevent mass-evicting healthy IPcraze proxies
+        const evictionsBefore = proxyManager.getStats().ipcraze.evictions;
+        proxyManager._recordDomainUpstreamStatus('https://api.blocked-target.example/v1', 403);
+        proxyManager._recordDomainUpstreamStatus('https://api.blocked-target.example/v1', 403);
+        assert.equal(proxyManager._isDomainBackedOff('https://api.blocked-target.example/v1'), false);
+        proxyManager._recordDomainUpstreamStatus('https://api.blocked-target.example/v1', 403);
+        assert.equal(proxyManager._isDomainBackedOff('https://api.blocked-target.example/v1'), true, '3 consecutive upstream 403s must cool off only that target host');
+        assert.equal(proxyManager._isDomainBackedOff('https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard'), false, 'Other hosts must stay unaffected');
+        assert.equal(proxyManager.getStats().ipcraze.evictions, evictionsBefore, 'Upstream 403 cooldown must not trigger extra IPcraze evictions');
+
         force429 = true;
         await assert.rejects(() => proxyManager.ipcrazePoolHealth(), /429/);
         assert.equal(proxyManager.isIPcrazeAvailable(), false, 'HTTP 429 must honor Retry-After backoff');

@@ -28,6 +28,7 @@ class ProxyManager {
         this.ipcrazeLastError = '';
         this.ipcrazeLastUpstreamStatus = null;
         this.leasedProxies = []; // [{ proxy_id, proxy_url, leasedAt }]
+        this.domainBackoff = new Map(); // host -> { failures, until }
         this.ipcrazeStats = { successes: 0, failures: 0, evictions: 0, relays: 0, leases: 0 };
         this.initFromEnv();
     }
@@ -65,6 +66,7 @@ class ProxyManager {
         this.ipcrazeLastError = '';
         this.ipcrazeLastUpstreamStatus = null;
         this.leasedProxies = [];
+        this.domainBackoff = new Map();
         if (this.hasIPcraze()) {
             console.log(`🛡️ [ProxyManager] IPcraze REST API enabled (${this.ipcrazeApiBase}, mode=${this.ipcrazeMode}${this.ipcrazeCountry ? `, country=${this.ipcrazeCountry}` : ''}).`);
         }
@@ -80,6 +82,45 @@ class ProxyManager {
 
     isAntiBotDomain(targetUrl) {
         return /\b(sportscore|sofascore|besoccer|forebet|flashscore)\b/i.test(String(targetUrl || ''));
+    }
+
+    _getTargetHost(targetUrl) {
+        try {
+            return new URL(targetUrl).hostname.toLowerCase();
+        } catch {
+            return '';
+        }
+    }
+
+    _isDomainBackedOff(targetUrl) {
+        const host = this._getTargetHost(targetUrl);
+        if (!host) return false;
+        const entry = this.domainBackoff.get(host);
+        if (!entry) return false;
+        if (entry.until > 0) {
+            if (Date.now() < entry.until) return true;
+            this.domainBackoff.delete(host);
+        }
+        return false;
+    }
+
+    _recordDomainUpstreamStatus(targetUrl, statusCode) {
+        const host = this._getTargetHost(targetUrl);
+        if (!host) return;
+        if (statusCode === 200) {
+            this.domainBackoff.delete(host);
+            return;
+        }
+        if (statusCode === 403 || statusCode === 429) {
+            const entry = this.domainBackoff.get(host) || { failures: 0, until: 0 };
+            entry.failures += 1;
+            if (entry.failures >= 3) {
+                // Pause routing THIS target host through IPcraze for 10m instead of mass-evicting healthy proxies
+                entry.until = Date.now() + 10 * 60 * 1000;
+                console.warn(`⚠️ [ProxyManager] Target ${host} returned HTTP ${statusCode} ${entry.failures}x via IPcraze; cooling off proxy routing for ${host} (10m).`);
+            }
+            this.domainBackoff.set(host, entry);
+        }
     }
 
     /**
@@ -286,13 +327,13 @@ class ProxyManager {
                 if (upstreamCode === 200 && typeof rawBody === 'string' && rawBody.trim()) {
                     const parsed = JSON.parse(rawBody);
                     this.ipcrazeStats.successes += 1;
+                    this._recordDomainUpstreamStatus(targetUrl, 200);
                     return parsed;
                 }
-                // Upstream target 403/429 inside a 200 OK /relay response is an exit-IP block, NOT an IPcraze auth failure:
-                // evict that exit IP cleanly without triggering IPcraze control-plane backoff.
-                if (relayRes?.proxy_id && (upstreamCode === 403 || upstreamCode === 429)) {
-                    this.ipcrazeEvict(relayRes.proxy_id, `upstream_${upstreamCode}_blocked`);
-                }
+                // Upstream target 403/429 inside a 200 OK /relay response is a target-site block on public exit IPs,
+                // NOT a dead proxy. Do NOT mass-evict healthy IPcraze proxies (IPcraze /relay handles retry_on_status
+                // & its own dead-proxy eviction internally). Cool off this target domain instead.
+                this._recordDomainUpstreamStatus(targetUrl, upstreamCode);
                 this.ipcrazeStats.failures += 1;
             } catch {
                 this.ipcrazeStats.failures += 1;
@@ -326,15 +367,19 @@ class ProxyManager {
                 if (res.statusCode === 200) {
                     const parsed = JSON.parse(res.body);
                     this.ipcrazeStats.successes += 1;
+                    this._recordDomainUpstreamStatus(targetUrl, 200);
                     return parsed;
                 }
                 this.ipcrazeStats.failures += 1;
-                if (res.statusCode === 403 || res.statusCode === 429 || res.statusCode >= 500) {
-                    this.ipcrazeEvict(lease.proxy_id, `upstream_${res.statusCode}_blocked`);
-                }
+                // Do NOT evict healthy proxies on upstream target HTTP 403/429/5xx — only cool off the target host.
+                this._recordDomainUpstreamStatus(targetUrl, res.statusCode);
             } catch (err) {
                 this.ipcrazeStats.failures += 1;
-                this.ipcrazeEvict(lease.proxy_id, err?.message?.slice(0, 60) || 'tunnel_error');
+                // Evict ONLY on genuine dead tunnel / socket / connection failures.
+                const msg = String(err?.message || '');
+                if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|SOCKS5 connect rejected|Proxy CONNECT failed/i.test(msg)) {
+                    this.ipcrazeEvict(lease.proxy_id, msg.slice(0, 60) || 'tunnel_error');
+                }
             }
             return null;
         };
@@ -729,7 +774,7 @@ class ProxyManager {
 
         // 2. IPcraze REST API (proxy-first for anti-bot domains or always/lease/relay mode;
         //    automatic failover after direct error/block in default 'fallback' mode)
-        const ipcrazeReady = useProxy && this.isIPcrazeAvailable();
+        const ipcrazeReady = useProxy && this.isIPcrazeAvailable() && !this._isDomainBackedOff(targetUrl);
         const ipcrazeFirst = ipcrazeReady && (
             preferProxy === true ||
             this.ipcrazeMode === 'always' ||
@@ -784,6 +829,9 @@ class ProxyManager {
                 backoffRemainingMs: Math.max(0, this.ipcrazeBackoffUntil - Date.now()),
                 lastError: this.ipcrazeLastError || null,
                 lastUpstreamStatus: this.ipcrazeLastUpstreamStatus || null,
+                domainBackoffs: Array.from(this.domainBackoff.entries())
+                    .filter(([, v]) => Date.now() < v.until)
+                    .map(([host]) => host),
                 ...this.ipcrazeStats
             }
         };
