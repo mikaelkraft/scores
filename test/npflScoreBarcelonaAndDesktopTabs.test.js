@@ -1590,3 +1590,32 @@ test('German 2. Bundesliga (Nürnberg), Coupe de France, CAF CL dedup, Admin IPc
     assert.ok(paymentCtrl.includes('flutterwaveService.verifyWebhookSignature('), 'Payment webhook must use timing-safe Flutterwave v3 signature verifier');
     assert.ok(accountJs.includes('if (data.approvalUrl)') && accountJs.includes("paymentStatus === 'pp_callback'"), 'Account checkout must redirect to PayPal approvalUrl and capture on callback');
 });
+
+test('Zero-flash SSR branding injection replaces legacy text header & footer logos across all 7 HTML pages including Admin', () => {
+    const { applyBrandingToHtml } = require('../services/htmlBrandingInjector');
+    const pages = [
+        'public/index.html',
+        'public/account/index.html',
+        'public/admin/index.html',
+        'public/docs/index.html',
+        'public/pricing/index.html',
+        'public/privacy.html',
+        'public/terms.html'
+    ];
+    const branding = {
+        siteTitle: 'Norrascores',
+        headerLogoUrl: '/uploads/branding/header-logo-test.png',
+        footerLogoUrl: '/uploads/branding/footer-logo-test.png',
+        faviconUrl: '/uploads/branding/favicon-test.png'
+    };
+    for (const rel of pages) {
+        const raw = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+        const out = applyBrandingToHtml(raw, branding);
+        assert.ok(out.includes('id="header-logo-img" class="brand-logo-img" src="/uploads/branding/header-logo-test.png"'), `${rel} must inject visible header logo src`);
+        assert.ok(out.includes('id="footer-logo-img" class="footer-logo-img" src="/uploads/branding/footer-logo-test.png"'), `${rel} must inject visible footer logo src`);
+        assert.match(out, /id="header-brand-fallback"[^>]*hidden\s+style="display:none;"/, `${rel} must hide legacy header text fallback`);
+        assert.match(out, /id="footer-brand-text"[^>]*hidden\s+style="display:none;"/, `${rel} must hide legacy footer text fallback`);
+    }
+    const stylesCss = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+    assert.ok(stylesCss.includes('#header-logo-img[src]:not([src=""]) ~ #header-brand-fallback'), 'styles.css must suppress text logo fallback via pure CSS when src is present');
+});

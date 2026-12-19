@@ -74,6 +74,11 @@
         var headerBrandTitle = document.getElementById('header-brand-title') || document.querySelector('.brand-text strong');
         var headerBallIcon = document.getElementById('header-ball-icon');
 
+        // Never revert an SSR-injected uploaded logo back to legacy text fallback
+        var existingHeaderSrc = (headerLogoImg && headerLogoImg.getAttribute('src')) || '';
+        if (!headerLogo && existingHeaderSrc) {
+            headerLogo = existingHeaderSrc;
+        }
         // Uploaded header logo takes over brand text (icon + title)
         if (headerLogo && headerLogoImg) {
             headerLogoImg.onload = function () {
@@ -93,15 +98,16 @@
                 }
             };
             headerLogoImg.alt = title || 'Norra Scores';
-            headerLogoImg.src = headerLogo;
-            // optimistic show if cached
+            if (headerLogoImg.getAttribute('src') !== headerLogo) {
+                headerLogoImg.src = headerLogo;
+            }
             headerLogoImg.hidden = false;
             headerLogoImg.style.display = 'block';
             if (headerBrandFallback) {
                 headerBrandFallback.style.display = 'none';
                 headerBrandFallback.hidden = true;
             }
-        } else if (headerLogoImg) {
+        } else if (headerLogoImg && !existingHeaderSrc) {
             headerLogoImg.hidden = true;
             headerLogoImg.style.display = 'none';
             if (headerBrandFallback) {
@@ -139,9 +145,15 @@
         if (!footerBrandText && footerLogoImg && footerLogoImg.parentElement) {
             footerBrandText = footerLogoImg.parentElement.querySelector('span');
         }
+        var existingFooterSrc = (footerLogoImg && footerLogoImg.getAttribute('src')) || '';
+        if (!footerLogo && existingFooterSrc) {
+            footerLogo = existingFooterSrc;
+        }
         if (footerLogo && footerLogoImg) {
             footerLogoImg.alt = title || 'Norra Scores';
-            footerLogoImg.src = footerLogo;
+            if (footerLogoImg.getAttribute('src') !== footerLogo) {
+                footerLogoImg.src = footerLogo;
+            }
             footerLogoImg.hidden = false;
             footerLogoImg.style.display = 'block';
             if (footerBrandText) {

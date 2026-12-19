@@ -15,6 +15,7 @@ const {
     slugifyCountry
 } = require('../services/seoRenderer');
 const { inferLeagueCountry } = require('../services/soccerSerializer');
+const { injectBrandingIntoHtml } = require('../services/htmlBrandingInjector');
 
 const PAGE_TEMPLATE = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 const LEAGUE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -253,12 +254,13 @@ async function storedMatchEvents(leagueSlug, eventId) {
         .lean();
 }
 
-function renderResponse(res, context, status = 200) {
+async function renderResponse(res, context, status = 200) {
     res.status(status);
     res.type('html');
     res.set('Cache-Control', status === 200 ? 'public, max-age=60, stale-while-revalidate=300' : 'no-store');
     if (status !== 200) res.set('X-Robots-Tag', 'noindex, nofollow');
-    return res.send(renderSeoPage(PAGE_TEMPLATE, context));
+    const html = await injectBrandingIntoHtml(renderSeoPage(PAGE_TEMPLATE, context));
+    return res.send(html);
 }
 
 function renderNotFound(req, res) {
@@ -285,6 +287,11 @@ function redirectToCanonical(req, res, canonicalPath) {
 
 const homeHtmlCache = { html: null, expiresAt: 0, inFlight: null };
 
+function invalidateHomeHtmlCache() {
+    homeHtmlCache.html = null;
+    homeHtmlCache.expiresAt = 0;
+}
+
 module.exports = app => {
     app.get('/', async(req, res) => {
         const legacyLeague = String(req.query.league || '').toLowerCase();
@@ -302,13 +309,14 @@ module.exports = app => {
         try {
             const leagues = await availableLeagues();
             const matches = await currentMatchContent(leagues);
-            const renderedHtml = renderSeoPage(PAGE_TEMPLATE, {
+            const rawRenderedHtml = renderSeoPage(PAGE_TEMPLATE, {
                 kind: 'home',
                 baseUrl: siteUrl(req),
                 leagues,
                 ...matches,
                 generatedAt: new Date()
             });
+            const renderedHtml = await injectBrandingIntoHtml(rawRenderedHtml);
 
             homeHtmlCache.html = renderedHtml;
             homeHtmlCache.expiresAt = Date.now() + 45 * 1000;
@@ -830,3 +838,5 @@ module.exports = app => {
         }
     });
 };
+
+module.exports.invalidateHomeHtmlCache = invalidateHomeHtmlCache;

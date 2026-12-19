@@ -236,24 +236,26 @@ app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
     }
 }));
 
+const { sendBrandedHtmlFile } = require('./services/htmlBrandingInjector');
+
 // Commercial Pricing Page
 app.get(['/pricing', '/pricing/'], (req, res) => {
-    return res.sendFile(path.join(__dirname, 'public', 'pricing', 'index.html'));
+    return sendBrandedHtmlFile(res, path.join(__dirname, 'public', 'pricing', 'index.html'));
 });
 
 // Developer Documentation Portal
 app.get(['/docs', '/docs/'], (req, res) => {
-    return res.sendFile(path.join(__dirname, 'public', 'docs', 'index.html'));
+    return sendBrandedHtmlFile(res, path.join(__dirname, 'public', 'docs', 'index.html'));
 });
 
 // Customer Account Portal
 app.get(['/account', '/account/'], (req, res) => {
-    return res.sendFile(path.join(__dirname, 'public', 'account', 'index.html'));
+    return sendBrandedHtmlFile(res, path.join(__dirname, 'public', 'account', 'index.html'));
 });
 
 // Admin Dashboard
 app.get(['/admin', '/admin/'], (req, res) => {
-    return res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+    return sendBrandedHtmlFile(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 // Real White-Label Live Scores Embed & Drop-In JS Widget SDK (cross-origin embeddable)
@@ -275,11 +277,11 @@ app.get('/widget.js', (req, res) => {
 
 // Legal Pages (Terms & Privacy)
 app.get('/terms', (req, res) => {
-    return res.sendFile(path.join(__dirname, 'public', 'terms.html'));
+    return sendBrandedHtmlFile(res, path.join(__dirname, 'public', 'terms.html'));
 });
 
 app.get('/privacy', (req, res) => {
-    return res.sendFile(path.join(__dirname, 'public', 'privacy.html'));
+    return sendBrandedHtmlFile(res, path.join(__dirname, 'public', 'privacy.html'));
 });
 
 // Standalone APK and Android App Package Download

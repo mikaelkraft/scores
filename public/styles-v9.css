@@ -4269,3 +4269,18 @@ body.theme-light .btn-telemetry-retry:hover {
   border-color: #2563eb;
   color: #ffffff;
 }
+
+/* Zero-flash brand logos: whenever SSR or JS sets a real src on the uploaded logo img,
+   hide the legacy text fallback immediately via pure CSS before any JS runs. */
+#header-logo-img[src]:not([src=""]) {
+  display: block;
+}
+#header-logo-img[src]:not([src=""]) ~ #header-brand-fallback {
+  display: none !important;
+}
+#footer-logo-img[src]:not([src=""]) {
+  display: block;
+}
+#footer-logo-img[src]:not([src=""]) ~ #footer-brand-text {
+  display: none !important;
+}

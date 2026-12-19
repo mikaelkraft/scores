@@ -7255,14 +7255,18 @@
             const headerBallIcon = document.getElementById('header-ball-icon') || document.querySelector('.brand-icon');
             const headerBrandTitle = document.getElementById('header-brand-title') || document.querySelector('.brand-text strong');
 
+            const ssrHeaderSrc = (headerLogoImg && headerLogoImg.getAttribute('src')) || '';
             const resolvedHeaderLogo = res.branding?.headerLogoUrl
+                || ssrHeaderSrc
                 || (function(){ try { return localStorage.getItem('norra_header_logo') || ''; } catch(e){ return ''; } })();
             if (res.branding?.headerLogoUrl) {
                 try { localStorage.setItem('norra_header_logo', res.branding.headerLogoUrl); } catch(e){}
             }
             if (resolvedHeaderLogo) {
                 if (headerLogoImg) {
-                    headerLogoImg.src = resolvedHeaderLogo;
+                    if (headerLogoImg.getAttribute('src') !== resolvedHeaderLogo) {
+                        headerLogoImg.src = resolvedHeaderLogo;
+                    }
                     headerLogoImg.alt = res.branding?.siteTitle || 'Norra Scores';
                     headerLogoImg.hidden = false;
                     headerLogoImg.style.display = 'block';
@@ -7271,7 +7275,7 @@
                     headerBrandFallback.style.display = 'none';
                     headerBrandFallback.hidden = true;
                 }
-            } else {
+            } else if (!ssrHeaderSrc) {
                 if (headerLogoImg) {
                     headerLogoImg.hidden = true;
                     headerLogoImg.style.display = 'none';
@@ -7287,8 +7291,17 @@
 
             const footerLogoImg = document.getElementById('footer-logo-img');
             const footerBrandText = document.getElementById('footer-brand-text') || (footerLogoImg?.parentElement?.querySelector('span'));
-            if (footerLogoImg && res.branding?.footerLogoUrl) {
-                footerLogoImg.src = res.branding.footerLogoUrl;
+            const ssrFooterSrc = (footerLogoImg && footerLogoImg.getAttribute('src')) || '';
+            const resolvedFooterLogo = res.branding?.footerLogoUrl
+                || ssrFooterSrc
+                || (function(){ try { return localStorage.getItem('norra_footer_logo') || ''; } catch(e){ return ''; } })();
+            if (res.branding?.footerLogoUrl) {
+                try { localStorage.setItem('norra_footer_logo', res.branding.footerLogoUrl); } catch(e){}
+            }
+            if (footerLogoImg && resolvedFooterLogo) {
+                if (footerLogoImg.getAttribute('src') !== resolvedFooterLogo) {
+                    footerLogoImg.src = resolvedFooterLogo;
+                }
                 footerLogoImg.alt = res.branding?.siteTitle || 'Norra Scores';
                 footerLogoImg.hidden = false;
                 footerLogoImg.style.display = 'block';
@@ -7296,7 +7309,7 @@
                     footerBrandText.style.display = 'none';
                     footerBrandText.hidden = true;
                 }
-            } else if (footerLogoImg) {
+            } else if (footerLogoImg && !ssrFooterSrc) {
                 footerLogoImg.hidden = true;
                 footerLogoImg.style.display = 'none';
                 if (footerBrandText) {

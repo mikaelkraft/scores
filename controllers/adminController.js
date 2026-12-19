@@ -103,6 +103,7 @@ const {
     sanitizeSettingsForAdmin,
     isMaskedPlaceholder
 } = require('../services/runtimeSettingsService');
+const { invalidateBrandingCache } = require('../services/htmlBrandingInjector');
 const proxyManager = require('../services/proxyManager');
 const flutterwaveService = require('../services/flutterwaveService');
 const paypalService = require('../services/paypalService');
@@ -162,6 +163,8 @@ router.put('/api/admin/settings', requireAdmin, async (req, res) => {
 
         // Immediately reflect saved Proxy (IPcraze) & Gateway (Flutterwave v3 / PayPal) config into server runtime & process.env
         applyRuntimeSettings(settings);
+        invalidateBrandingCache();
+        try { require('./seoController').invalidateHomeHtmlCache(); } catch (_) {}
         const { settings: sanitized, runtimeStatus } = sanitizeSettingsForAdmin(settings);
 
         return res.json({
@@ -373,6 +376,8 @@ router.post('/api/admin/upload-logo', requireAdmin, upload.single('logo'), async
         else if (logoType === 'favicon') updateField = { faviconUrl: fileUrl };
 
         await SiteSetting.updateOne({ key: 'global' }, { $set: updateField });
+        invalidateBrandingCache();
+        try { require('./seoController').invalidateHomeHtmlCache(); } catch (_) {}
 
         const labelMap = { header: 'Header logo', footer: 'Footer logo', favicon: 'Favicon' };
         return res.json({
