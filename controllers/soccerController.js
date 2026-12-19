@@ -484,7 +484,7 @@ router.get('/:league/fixtures', validateLeague, async(req, res) => {
         const [count, matches] = await Promise.all([
             SoccerMatch.countDocuments(filter),
             SoccerMatch.find(filter)
-                .sort({ date: 1 })
+                .sort({ date: status === 'scheduled' ? 1 : -1 })
                 .skip((page - 1) * limit)
                 .limit(limit)
                 .lean()

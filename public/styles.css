@@ -2646,6 +2646,16 @@ dialog.match-dialog::backdrop {
     max-height: 100%;
 }
 
+/* Dark-theme inversion for monochrome dark league logos (EPL lion, UCL starball) */
+html:not([data-theme="light"]) body:not(.theme-light) .quick-league-btn[data-slug="eng.1"] .quick-league-avatar img,
+html:not([data-theme="light"]) body:not(.theme-light) .sidebar-league-link[data-slug="eng.1"] .league-avatar-img img,
+html:not([data-theme="light"]) body:not(.theme-light) .fs-league-section[data-league-slug="eng.1"] .fs-league-flag-img img,
+html:not([data-theme="light"]) body:not(.theme-light) .quick-league-btn[data-slug="uefa.champions"] .quick-league-avatar img,
+html:not([data-theme="light"]) body:not(.theme-light) .sidebar-league-link[data-slug="uefa.champions"] .league-avatar-img img,
+html:not([data-theme="light"]) body:not(.theme-light) .fs-league-section[data-league-slug="uefa.champions"] .fs-league-flag-img img {
+    filter: brightness(0) invert(1) contrast(1.05);
+}
+
 .quick-league-more-btn {
     font-weight: 700;
     background: var(--bg-surface-elevated, rgba(255, 255, 255, 0.05));

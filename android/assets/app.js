@@ -4406,7 +4406,7 @@
 
     function fixtureQuery(page) {
         const params = new URLSearchParams({
-            limit: '60',
+            limit: '100',
             page: String(page),
             status: elements['fixture-status'] ? elements['fixture-status'].value : 'all'
         });
