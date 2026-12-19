@@ -75,6 +75,7 @@ module.exports = (app) => {
                     ipcrazeEvictions: Number(st?.ipcraze?.evictions || 0),
                     ipcrazeBackoffMs: Number(st?.ipcraze?.backoffRemainingMs || 0),
                     ipcrazeLastError: st?.ipcraze?.lastError || null,
+                    ipcrazeLastUpstreamStatus: st?.ipcraze?.lastUpstreamStatus || null,
                     staticProxies: Number(st?.activeProxies || 0)
                 };
             } catch (_) {}

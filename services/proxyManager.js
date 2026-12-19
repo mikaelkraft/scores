@@ -26,6 +26,7 @@ class ProxyManager {
         this.ipcrazeConsecutive503 = 0;
         this.ipcrazeAuthWarned = false;
         this.ipcrazeLastError = '';
+        this.ipcrazeLastUpstreamStatus = null;
         this.leasedProxies = []; // [{ proxy_id, proxy_url, leasedAt }]
         this.ipcrazeStats = { successes: 0, failures: 0, evictions: 0, relays: 0, leases: 0 };
         this.initFromEnv();
@@ -46,8 +47,13 @@ class ProxyManager {
     }
 
     configureIPcraze({ apiBase = '', apiKey = '', mode = 'fallback', country = '' } = {}) {
-        const cleanBase = String(apiBase || '').trim().replace(/\/+$/, '');
+        let cleanBase = String(apiBase || '').trim().replace(/\/+$/, '');
+        // Auto-append /api/v1 if operator enters bare origin like https://ipcraze.onrender.com
+        if (cleanBase && !/\/api\/v\d+$/i.test(cleanBase)) {
+            cleanBase = `${cleanBase}/api/v1`;
+        }
         const cleanKey = String(apiKey || '').trim();
+        // Accept all valid IPcraze key prefixes (ipa_*, ipc_*, or master PROXY_POOL_API_KEY)
         this.ipcrazeApiBase = cleanBase || (cleanKey ? 'https://ipcraze.onrender.com/api/v1' : '');
         this.ipcrazeApiKey = cleanKey;
         const normalizedMode = String(mode || 'fallback').trim().toLowerCase();
@@ -57,6 +63,7 @@ class ProxyManager {
         this.ipcrazeConsecutive503 = 0;
         this.ipcrazeAuthWarned = false;
         this.ipcrazeLastError = '';
+        this.ipcrazeLastUpstreamStatus = null;
         this.leasedProxies = [];
         if (this.hasIPcraze()) {
             console.log(`🛡️ [ProxyManager] IPcraze REST API enabled (${this.ipcrazeApiBase}, mode=${this.ipcrazeMode}${this.ipcrazeCountry ? `, country=${this.ipcrazeCountry}` : ''}).`);
@@ -126,14 +133,18 @@ class ProxyManager {
                             this.ipcrazeLastError = `HTTP 503 (pool replenishing, ${delaySec}s backoff)`;
                             return reject(new Error(`IPcraze pool replenishing (503), backing off ${delaySec}s`));
                         }
-                        if (status === 401 || status === 402) {
+                        if (status === 401 || status === 402 || status === 403) {
                             this.ipcrazeBackoffUntil = Date.now() + 5 * 60 * 1000;
-                            this.ipcrazeLastError = status === 401 ? 'HTTP 401 (invalid or revoked IPcraze API key)' : 'HTTP 402 (IPcraze plan expired)';
+                            this.ipcrazeLastError = status === 401
+                                ? 'IPcraze HTTP 401 (invalid or revoked API key)'
+                                : (status === 402
+                                    ? 'IPcraze HTTP 402 (plan expired)'
+                                    : 'IPcraze HTTP 403 (key lacks scope or hit admin-only route)');
                             if (!this.ipcrazeAuthWarned) {
                                 this.ipcrazeAuthWarned = true;
-                                console.warn(`⚠️ [ProxyManager] IPcraze auth/plan error (HTTP ${status}); pausing IPcraze for 5m.`);
+                                console.warn(`⚠️ [ProxyManager] ${this.ipcrazeLastError}; pausing IPcraze for 5m.`);
                             }
-                            return reject(new Error(`IPcraze HTTP ${status}`));
+                            return reject(new Error(this.ipcrazeLastError));
                         }
                         if (status < 200 || status >= 300) {
                             this.ipcrazeLastError = `HTTP ${status}`;
@@ -200,8 +211,21 @@ class ProxyManager {
         }).catch(() => null);
     }
 
-    async ipcrazeRelay(targetUrl, { method = 'GET', headers = {}, body, maxAttempts = 2, timeoutSec = 6, protocols = ['http', 'https', 'socks5'], anonymity, country, sessionId } = {}) {
-        const safeTimeoutSec = Math.max(1, Math.min(15, Math.round(timeoutSec || 6)));
+    async ipcrazeRelay(targetUrl, {
+        method = 'GET',
+        headers = {},
+        body,
+        maxAttempts = 4,
+        timeoutSec = 7,
+        protocols = ['http', 'https', 'socks5', 'socks4'],
+        retryOnStatus = [403, 429, 502, 503],
+        includeBody = true,
+        maxBodyBytes = 262144,
+        anonymity,
+        country,
+        sessionId
+    } = {}) {
+        const safeTimeoutSec = Math.max(1, Math.min(15, Math.round(timeoutSec || 7)));
         const reqBody = {
             target_url: targetUrl,
             method,
@@ -211,9 +235,12 @@ class ProxyManager {
                 ...headers
             },
             ...(body !== undefined ? { body } : {}),
-            max_attempts: Math.max(1, Math.min(5, maxAttempts || 2)),
+            max_attempts: Math.max(1, Math.min(5, maxAttempts || 4)),
             timeout_sec: safeTimeoutSec,
             protocols,
+            include_body: Boolean(includeBody),
+            ...(includeBody && maxBodyBytes ? { max_body_bytes: maxBodyBytes } : {}),
+            ...(Array.isArray(retryOnStatus) && retryOnStatus.length ? { retry_on_status: retryOnStatus } : {}),
             ...(anonymity ? { anonymity } : {}),
             ...((country || this.ipcrazeCountry) ? { country: country || this.ipcrazeCountry } : {}),
             ...(sessionId ? { session_id: sessionId } : {})
@@ -222,7 +249,7 @@ class ProxyManager {
         return this._ipcrazeRequest('/relay', {
             method: 'POST',
             body: reqBody,
-            timeoutMs: (safeTimeoutSec + 3) * 1000
+            timeoutMs: (safeTimeoutSec + 4) * 1000
         });
     }
 
@@ -239,54 +266,63 @@ class ProxyManager {
     async _fetchJsonViaIPcraze(targetUrl, { headers = {}, timeoutMs = 6000, sessionId, country } = {}) {
         if (!this.isIPcrazeAvailable()) return null;
 
-        // Mode 1: Direct /relay when explicitly requested
-        if (this.ipcrazeMode === 'relay') {
+        const tryRelay = async () => {
             try {
                 const relayRes = await this.ipcrazeRelay(targetUrl, {
                     headers,
+                    maxAttempts: 4,
+                    retryOnStatus: [403, 429, 502, 503],
+                    includeBody: true,
+                    maxBodyBytes: 262144,
                     timeoutSec: Math.max(2, Math.min(12, Math.ceil(timeoutMs / 1000))),
                     country,
                     sessionId
                 });
-                const rawBody = relayRes?.body ?? relayRes?.body_preview;
-                if (relayRes?.status_code === 200 && typeof rawBody === 'string' && rawBody.trim()) {
+                const upstreamCode = Number(relayRes?.status_code || 0);
+                this.ipcrazeLastUpstreamStatus = upstreamCode || null;
+                const rawBody = (typeof relayRes?.body === 'string' && relayRes.body.length > 0)
+                    ? relayRes.body
+                    : relayRes?.body_preview;
+                if (upstreamCode === 200 && typeof rawBody === 'string' && rawBody.trim()) {
                     const parsed = JSON.parse(rawBody);
                     this.ipcrazeStats.successes += 1;
                     return parsed;
                 }
-                if (relayRes?.proxy_id && (relayRes?.status_code === 403 || relayRes?.status_code === 429)) {
-                    this.ipcrazeEvict(relayRes.proxy_id, `upstream_${relayRes.status_code}_blocked`);
+                // Upstream target 403/429 inside a 200 OK /relay response is an exit-IP block, NOT an IPcraze auth failure:
+                // evict that exit IP cleanly without triggering IPcraze control-plane backoff.
+                if (relayRes?.proxy_id && (upstreamCode === 403 || upstreamCode === 429)) {
+                    this.ipcrazeEvict(relayRes.proxy_id, `upstream_${upstreamCode}_blocked`);
                 }
                 this.ipcrazeStats.failures += 1;
             } catch {
                 this.ipcrazeStats.failures += 1;
             }
             return null;
-        }
+        };
 
-        // Mode 2: Leased SOCKS5/HTTPS/HTTP proxy tunnel (untruncated full JSON body + instant eviction on failure)
-        let lease = this._getCachedIPcrazeLease();
-        if (!lease) {
-            try {
-                const fresh = await this.ipcrazeLease({
-                    protocols: ['socks5', 'https', 'http'],
-                    country,
-                    sessionId,
-                    timeoutMs: Math.min(3500, timeoutMs)
-                });
-                if (fresh?.proxy_url && /^(https?|socks[45]):\/\//i.test(fresh.proxy_url)) {
-                    lease = fresh;
+        const tryLeaseTunnel = async () => {
+            let lease = this._getCachedIPcrazeLease();
+            if (!lease) {
+                try {
+                    const fresh = await this.ipcrazeLease({
+                        protocols: ['socks5', 'https', 'http'],
+                        country,
+                        sessionId,
+                        timeoutMs: Math.min(3500, timeoutMs)
+                    });
+                    if (fresh?.proxy_url && /^(https?|socks[45]):\/\//i.test(fresh.proxy_url)) {
+                        lease = fresh;
+                    }
+                } catch {
+                    return null;
                 }
-            } catch {
-                // Fall through to /relay below
             }
-        }
-
-        if (lease?.proxy_url) {
+            if (!lease?.proxy_url) return null;
             try {
                 const res = /^socks[45]:\/\//i.test(lease.proxy_url)
                     ? await this._socksProxyGet(lease.proxy_url, targetUrl, { headers, timeoutMs })
                     : await this._connectProxyGet(lease.proxy_url, targetUrl, { headers, timeoutMs });
+                this.ipcrazeLastUpstreamStatus = res.statusCode || null;
                 if (res.statusCode === 200) {
                     const parsed = JSON.parse(res.body);
                     this.ipcrazeStats.successes += 1;
@@ -300,29 +336,22 @@ class ProxyManager {
                 this.ipcrazeStats.failures += 1;
                 this.ipcrazeEvict(lease.proxy_id, err?.message?.slice(0, 60) || 'tunnel_error');
             }
-        }
+            return null;
+        };
 
-        // Secondary IPcraze fallback: single-call POST /relay (handles socks5/elite pool automatically)
-        if (this.isIPcrazeAvailable()) {
-            try {
-                const relayRes = await this.ipcrazeRelay(targetUrl, {
-                    headers,
-                    maxAttempts: 2,
-                    timeoutSec: Math.max(2, Math.min(10, Math.ceil(timeoutMs / 1000))),
-                    country,
-                    sessionId
-                });
-                const rawBody = relayRes?.body ?? relayRes?.body_preview;
-                if (relayRes?.status_code === 200 && typeof rawBody === 'string' && rawBody.trim()) {
-                    const parsed = JSON.parse(rawBody);
-                    this.ipcrazeStats.successes += 1;
-                    return parsed;
-                }
-            } catch {
-                this.ipcrazeStats.failures += 1;
-            }
+        // In 'lease' mode try leased tunnel first then /relay; in 'fallback'/'relay'/'always' modes
+        // use single-call POST /api/v1/relay (with include_body:true + retry_on_status:[403,429,502,503] + max_attempts:4) first!
+        if (this.ipcrazeMode === 'lease') {
+            const viaLease = await tryLeaseTunnel();
+            if (viaLease !== null) return viaLease;
+            return this.isIPcrazeAvailable() ? tryRelay() : null;
         }
-        return null;
+        if (this.ipcrazeMode === 'relay') {
+            return tryRelay();
+        }
+        const viaRelay = await tryRelay();
+        if (viaRelay !== null) return viaRelay;
+        return this.isIPcrazeAvailable() ? tryLeaseTunnel() : null;
     }
 
     setProxies(proxyList) {
@@ -754,6 +783,7 @@ class ProxyManager {
                 leasedCount: this.leasedProxies.length,
                 backoffRemainingMs: Math.max(0, this.ipcrazeBackoffUntil - Date.now()),
                 lastError: this.ipcrazeLastError || null,
+                lastUpstreamStatus: this.ipcrazeLastUpstreamStatus || null,
                 ...this.ipcrazeStats
             }
         };

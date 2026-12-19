@@ -265,7 +265,7 @@ async function loadSettings() {
             document.getElementById('setting-ipcraze-key').value = '';
             document.getElementById('setting-ipcraze-key').placeholder = proxyCfg.hasIpcrazeApiKey
                 ? `Stored via ${proxyCfg.ipcrazeKeySource || 'env'} (${proxyCfg.ipcrazeApiKeyMasked || '••••'}) — leave blank to keep`
-                : 'ipc_your_scoped_bearer_key';
+                : 'ipa_your_scoped_bearer_key';
         }
         if (document.getElementById('setting-ipcraze-mode')) document.getElementById('setting-ipcraze-mode').value = proxyCfg.ipcrazeMode || 'fallback';
         if (document.getElementById('setting-ipcraze-country')) document.getElementById('setting-ipcraze-country').value = proxyCfg.ipcrazeCountry || '';

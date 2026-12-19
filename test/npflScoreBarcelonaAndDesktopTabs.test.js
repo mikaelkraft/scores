@@ -1343,7 +1343,7 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
         req.on('data', chunk => { body += chunk; });
         req.on('end', () => {
             calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: body ? JSON.parse(body) : null });
-            if (req.headers.authorization !== 'Bearer ipc_test_secret_key') {
+            if (req.headers.authorization !== 'Bearer ipa_60722b41testkey') {
                 res.writeHead(401, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ error: 'unauthorized' }));
             }
@@ -1365,6 +1365,7 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
                     attempts: 1,
                     evicted_proxies: [],
                     headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ ok: true, source: 'ipcraze-relay' }),
                     body_preview: JSON.stringify({ ok: true, source: 'ipcraze-relay' })
                 }));
             }
@@ -1392,9 +1393,10 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
     try {
+        // Also verifies bare origin auto-appends /api/v1 and ipa_ keys are accepted
         proxyManager.configureIPcraze({
-            apiBase: `http://127.0.0.1:${port}/api/v1`,
-            apiKey: 'ipc_test_secret_key',
+            apiBase: `http://127.0.0.1:${port}`,
+            apiKey: 'ipa_60722b41testkey',
             mode: 'relay',
             country: 'US'
         });
@@ -1408,7 +1410,14 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
         assert.equal(relayed.source, 'ipcraze-relay');
         const relayCall = calls.find(c => c.url === '/api/v1/relay');
         assert.equal(relayCall.body.country, 'US');
+        assert.equal(relayCall.body.include_body, true);
+        assert.equal(relayCall.body.max_attempts, 4);
+        assert.deepEqual(relayCall.body.retry_on_status, [403, 429, 502, 503]);
         assert.equal(relayCall.body.target_url, 'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard');
+        // Ensure we ONLY call permitted tenant routes (/pool, /relay, /proxies/lease, /proxies/evict)
+        for (const c of calls) {
+            assert.match(c.url, /^\/api\/v1\/(pool|relay|proxies\/lease|proxies\/evict)$/);
+        }
 
         const lease = await proxyManager.ipcrazeLease({ sessionId: 'telemetry-1' });
         assert.equal(lease.proxy_id, 'http://198.51.100.42:8080');
