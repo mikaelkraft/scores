@@ -436,6 +436,12 @@ app.use((error, req, res, next) => {
 const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server started on port ${PORT}`);
 
+    // Immediately register MongoDB 'connected' hook so Admin-saved IPcraze & Gateway env settings hydrate at t=0
+    try {
+        const { attachRuntimeSettingsHydration } = require('./services/runtimeSettingsService');
+        attachRuntimeSettingsHydration();
+    } catch (_) {}
+
     // Seed / Ensure Norra AI Master Admin Key exists in database
     const ApiKey = require('./models/apiKey');
     setTimeout(async () => {
@@ -468,8 +474,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     // Initial live scoreboard and in-play ingestion on boot (5 seconds after server is accepting traffic)
     setTimeout(async () => {
         try {
-            // Hydrate Admin-configured IPcraze Proxy & Payment Gateway settings from MongoDB into process.env & services
-            const { hydrateRuntimeSettingsFromDb } = require('./services/runtimeSettingsService');
+            // Hydrate Admin-configured IPcraze Proxy & Payment Gateway settings from MongoDB on every connect/reconnect
+            const { attachRuntimeSettingsHydration, hydrateRuntimeSettingsFromDb } = require('./services/runtimeSettingsService');
+            attachRuntimeSettingsHydration();
             await hydrateRuntimeSettingsFromDb().catch(() => {});
 
             if (typeof refreshDynamicLeagueRostersFromDb === 'function') {

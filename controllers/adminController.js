@@ -138,7 +138,7 @@ router.put('/api/admin/settings', requireAdmin, async (req, res) => {
             }
         }
         if (updateData.proxySettings) {
-            const mergedProxy = { ...(existing?.proxySettings || {}), ...updateData.proxySettings };
+            const mergedProxy = { ...(existing?.proxySettings || {}), ...updateData.proxySettings, ipcrazeUserToggled: true };
             if (isMaskedPlaceholder(updateData.proxySettings.ipcrazeApiKey)) {
                 mergedProxy.ipcrazeApiKey = existing?.proxySettings?.ipcrazeApiKey || '';
             }

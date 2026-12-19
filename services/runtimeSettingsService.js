@@ -5,11 +5,14 @@
  * without requiring an Azure Portal restart.
  */
 
+const mongoose = require('../database');
 const { config } = require('../config/env');
 const proxyManager = require('./proxyManager');
 const flutterwaveService = require('./flutterwaveService');
 const paypalService = require('./paypalService');
 const SiteSetting = require('../models/siteSetting');
+
+let hydrationListenerAttached = false;
 
 function maskSecret(val) {
     const s = String(val || '').trim();
@@ -37,11 +40,13 @@ function applyRuntimeSettings(settingsDoc) {
     const effectiveIpcrazeMode = String(ps.ipcrazeMode || process.env.IPCRAZE_MODE || 'fallback').trim().toLowerCase();
     const effectiveIpcrazeCountry = String(ps.ipcrazeCountry ?? process.env.IPCRAZE_COUNTRY ?? '').trim().toUpperCase();
 
-    // Respect explicit toggle when configured via Admin; fall back to env key if Admin never configured proxySettings
-    const hasAdminProxyToggle = typeof ps.ipcrazeEnabled === 'boolean' && (ps.ipcrazeApiKey || ps.ipcrazeEnabled === true || ps.ipcrazeApiBase);
-    const shouldEnableIpcraze = hasAdminProxyToggle
-        ? Boolean(ps.ipcrazeEnabled && effectiveIpcrazeKey)
-        : Boolean(effectiveIpcrazeKey);
+    // Respect explicit Admin toggle ONLY when Admin has explicitly configured proxySettings;
+    // never let Mongoose schema default (ipcrazeEnabled: false) wipe a server-side process.env.IPCRAZE_API_KEY!
+    const explicitlyDisabledByAdmin = Boolean(ps.ipcrazeUserToggled && ps.ipcrazeEnabled === false);
+    const shouldEnableIpcraze = !explicitlyDisabledByAdmin && Boolean(
+        (ps.ipcrazeEnabled === true && effectiveIpcrazeKey) ||
+        (!ps.ipcrazeUserToggled && effectiveIpcrazeKey)
+    );
 
     if (shouldEnableIpcraze) {
         process.env.IPCRAZE_API_BASE = effectiveIpcrazeBase;
@@ -58,7 +63,7 @@ function applyRuntimeSettings(settingsDoc) {
             mode: effectiveIpcrazeMode,
             country: effectiveIpcrazeCountry
         });
-    } else if (ps.ipcrazeEnabled === false && Object.prototype.hasOwnProperty.call(ps, 'ipcrazeEnabled')) {
+    } else if (explicitlyDisabledByAdmin) {
         proxyManager.configureIPcraze({});
     }
 
@@ -97,7 +102,10 @@ function applyRuntimeSettings(settingsDoc) {
 
 async function hydrateRuntimeSettingsFromDb() {
     try {
-        const settings = await SiteSetting.getGlobalSettings();
+        if (mongoose.connection.readyState !== 1) {
+            return null;
+        }
+        const settings = await SiteSetting.findOne({ key: 'global' }).lean();
         if (settings) {
             applyRuntimeSettings(settings);
         }
@@ -105,6 +113,17 @@ async function hydrateRuntimeSettingsFromDb() {
     } catch (err) {
         console.warn('[RuntimeSettings] DB hydration skipped:', err.message);
         return null;
+    }
+}
+
+function attachRuntimeSettingsHydration() {
+    if (hydrationListenerAttached) return;
+    hydrationListenerAttached = true;
+    mongoose.connection.on('connected', () => {
+        hydrateRuntimeSettingsFromDb().catch(() => {});
+    });
+    if (mongoose.connection.readyState === 1) {
+        hydrateRuntimeSettingsFromDb().catch(() => {});
     }
 }
 
@@ -121,7 +140,7 @@ function sanitizeSettingsForAdmin(settingsDoc) {
     const storedIpcrazeKey = String(ps.ipcrazeApiKey || '').trim();
     const envIpcrazeKey = String(process.env.IPCRAZE_API_KEY || '').trim();
     obj.proxySettings = {
-        ipcrazeEnabled: typeof ps.ipcrazeEnabled === 'boolean' ? ps.ipcrazeEnabled : Boolean(envIpcrazeKey),
+        ipcrazeEnabled: ps.ipcrazeUserToggled ? Boolean(ps.ipcrazeEnabled) : Boolean(storedIpcrazeKey || envIpcrazeKey),
         ipcrazeApiBase: ps.ipcrazeApiBase || process.env.IPCRAZE_API_BASE || 'https://ipcraze.onrender.com/api/v1',
         ipcrazeApiKey: '', // Never send raw secret to browser
         ipcrazeApiKeyMasked: maskSecret(storedIpcrazeKey || envIpcrazeKey),
@@ -189,6 +208,7 @@ function sanitizeSettingsForAdmin(settingsDoc) {
 module.exports = {
     applyRuntimeSettings,
     hydrateRuntimeSettingsFromDb,
+    attachRuntimeSettingsHydration,
     sanitizeSettingsForAdmin,
     maskSecret,
     isMaskedPlaceholder

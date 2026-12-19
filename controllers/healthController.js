@@ -61,6 +61,22 @@ module.exports = (app) => {
                 syncHealth = getSyncHealthStatus();
             } catch (_) {}
 
+            let proxyHealth = null;
+            try {
+                const proxyManager = require('../services/proxyManager');
+                const st = proxyManager.getStats();
+                proxyHealth = {
+                    ipcrazeConfigured: Boolean(st?.ipcraze?.configured),
+                    ipcrazeAvailable: Boolean(st?.ipcraze?.available),
+                    ipcrazeMode: st?.ipcraze?.mode || 'fallback',
+                    ipcrazeCountry: st?.ipcraze?.country || null,
+                    ipcrazeSuccesses: Number(st?.ipcraze?.successes || 0),
+                    ipcrazeFailures: Number(st?.ipcraze?.failures || 0),
+                    ipcrazeEvictions: Number(st?.ipcraze?.evictions || 0),
+                    staticProxies: Number(st?.activeProxies || 0)
+                };
+            } catch (_) {}
+
             const healthData = {
                 status: isHealthy ? 'healthy' : 'degraded',
                 timestamp: new Date().toISOString(),
@@ -72,6 +88,7 @@ module.exports = (app) => {
                     name: mongoose.connection.name || 'N/A'
                 },
                 sync: syncHealth,
+                proxy: proxyHealth,
                 memory: {
                     used: Math.round(process.memoryUsage().heapUsed / 1024 / 1024) + ' MB',
                     total: Math.round(process.memoryUsage().heapTotal / 1024 / 1024) + ' MB'

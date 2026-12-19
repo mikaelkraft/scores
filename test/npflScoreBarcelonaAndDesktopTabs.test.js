@@ -1488,6 +1488,28 @@ test('German 2. Bundesliga (Nürnberg), Coupe de France, CAF CL dedup, Admin IPc
         assert.equal(sanitized.proxySettings.hasIpcrazeApiKey, true);
         assert.equal(sanitized.paymentSettings.flutterwaveSecretHash, '', 'Raw Flutterwave webhook hash must never be sent to browser');
 
+        // Default unsaved schema (ipcrazeEnabled: false, ipcrazeUserToggled: false) must NOT wipe an existing server env IPCRAZE_API_KEY
+        runtimeSettings.applyRuntimeSettings({
+            proxySettings: {
+                ipcrazeEnabled: false,
+                ipcrazeUserToggled: false,
+                ipcrazeApiBase: 'https://ipcraze.onrender.com/api/v1',
+                ipcrazeApiKey: ''
+            }
+        });
+        assert.equal(proxyManager.isIPcrazeAvailable(), true, 'Untoggled default SiteSetting must preserve server env IPCRAZE_API_KEY');
+
+        // Explicit Admin disable (ipcrazeUserToggled: true, ipcrazeEnabled: false) DOES disable IPcraze
+        runtimeSettings.applyRuntimeSettings({
+            proxySettings: {
+                ipcrazeEnabled: false,
+                ipcrazeUserToggled: true,
+                ipcrazeApiBase: 'https://ipcraze.onrender.com/api/v1',
+                ipcrazeApiKey: ''
+            }
+        });
+        assert.equal(proxyManager.isIPcrazeAvailable(), false, 'Explicit Admin toggle off must pause IPcraze');
+
         // 3. Flutterwave v3 timing-safe webhook verification (both verif-hash and HMAC-SHA256)
         const rawBody = JSON.stringify({ event: 'charge.completed', data: { tx_ref: 'norra_flw_123' } });
         assert.equal(flutterwaveService.verifyWebhookSignature(rawBody, 'flw_wh_secret_hash_test', ''), true);
