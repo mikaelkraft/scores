@@ -7,6 +7,7 @@
 
 const http = require('http');
 const https = require('https');
+const net = require('net');
 const tls = require('tls');
 const zlib = require('zlib');
 const { URL } = require('url');
@@ -24,6 +25,7 @@ class ProxyManager {
         this.ipcrazeBackoffUntil = 0;
         this.ipcrazeConsecutive503 = 0;
         this.ipcrazeAuthWarned = false;
+        this.ipcrazeLastError = '';
         this.leasedProxies = []; // [{ proxy_id, proxy_url, leasedAt }]
         this.ipcrazeStats = { successes: 0, failures: 0, evictions: 0, relays: 0, leases: 0 };
         this.initFromEnv();
@@ -54,6 +56,7 @@ class ProxyManager {
         this.ipcrazeBackoffUntil = 0;
         this.ipcrazeConsecutive503 = 0;
         this.ipcrazeAuthWarned = false;
+        this.ipcrazeLastError = '';
         this.leasedProxies = [];
         if (this.hasIPcraze()) {
             console.log(`🛡️ [ProxyManager] IPcraze REST API enabled (${this.ipcrazeApiBase}, mode=${this.ipcrazeMode}${this.ipcrazeCountry ? `, country=${this.ipcrazeCountry}` : ''}).`);
@@ -113,16 +116,19 @@ class ProxyManager {
                         if (status === 429) {
                             const retryAfterSec = Math.max(5, Math.min(300, parseInt(res.headers['retry-after'] || '15', 10) || 15));
                             this.ipcrazeBackoffUntil = Date.now() + retryAfterSec * 1000;
+                            this.ipcrazeLastError = `HTTP 429 (retry-after ${retryAfterSec}s)`;
                             return reject(new Error(`IPcraze rate limited (429), backing off ${retryAfterSec}s`));
                         }
                         if (status === 503) {
                             this.ipcrazeConsecutive503 += 1;
                             const delaySec = Math.min(60, 10 * Math.pow(2, this.ipcrazeConsecutive503 - 1));
                             this.ipcrazeBackoffUntil = Date.now() + delaySec * 1000;
+                            this.ipcrazeLastError = `HTTP 503 (pool replenishing, ${delaySec}s backoff)`;
                             return reject(new Error(`IPcraze pool replenishing (503), backing off ${delaySec}s`));
                         }
                         if (status === 401 || status === 402) {
                             this.ipcrazeBackoffUntil = Date.now() + 5 * 60 * 1000;
+                            this.ipcrazeLastError = status === 401 ? 'HTTP 401 (invalid or revoked IPcraze API key)' : 'HTTP 402 (IPcraze plan expired)';
                             if (!this.ipcrazeAuthWarned) {
                                 this.ipcrazeAuthWarned = true;
                                 console.warn(`⚠️ [ProxyManager] IPcraze auth/plan error (HTTP ${status}); pausing IPcraze for 5m.`);
@@ -130,9 +136,11 @@ class ProxyManager {
                             return reject(new Error(`IPcraze HTTP ${status}`));
                         }
                         if (status < 200 || status >= 300) {
+                            this.ipcrazeLastError = `HTTP ${status}`;
                             return reject(new Error(`IPcraze HTTP ${status}: ${raw.slice(0, 200)}`));
                         }
                         this.ipcrazeConsecutive503 = 0;
+                        this.ipcrazeLastError = '';
                         try {
                             resolve(JSON.parse(raw));
                         } catch (e) {
@@ -155,7 +163,7 @@ class ProxyManager {
         return this._ipcrazeRequest('/pool', { method: 'GET', timeoutMs });
     }
 
-    async ipcrazeLease({ protocols = ['http', 'https'], anonymity, country, sessionId, timeoutMs = 4500 } = {}) {
+    async ipcrazeLease({ protocols = ['socks5', 'https', 'http', 'socks4'], anonymity, country, sessionId, timeoutMs = 4500 } = {}) {
         const body = {
             protocols,
             ...(anonymity ? { anonymity } : {}),
@@ -164,10 +172,11 @@ class ProxyManager {
         };
         const data = await this._ipcrazeRequest('/proxies/lease', { method: 'POST', body, timeoutMs });
         this.ipcrazeStats.leases += 1;
-        if (data?.proxy_url && /^https?:\/\//i.test(data.proxy_url)) {
+        if (data?.proxy_url && /^(https?|socks[45]):\/\//i.test(data.proxy_url)) {
             const lease = {
                 proxy_id: String(data.proxy_id || data.proxy_url),
                 proxy_url: String(data.proxy_url),
+                protocol: String(data.protocol || '').toLowerCase(),
                 leasedAt: Date.now()
             };
             this.leasedProxies = [
@@ -255,17 +264,17 @@ class ProxyManager {
             return null;
         }
 
-        // Mode 2: Leased HTTP/HTTPS proxy via CONNECT tunnel (untruncated full JSON body + instant eviction on failure)
+        // Mode 2: Leased SOCKS5/HTTPS/HTTP proxy tunnel (untruncated full JSON body + instant eviction on failure)
         let lease = this._getCachedIPcrazeLease();
         if (!lease) {
             try {
                 const fresh = await this.ipcrazeLease({
-                    protocols: ['http', 'https'],
+                    protocols: ['socks5', 'https', 'http'],
                     country,
                     sessionId,
                     timeoutMs: Math.min(3500, timeoutMs)
                 });
-                if (fresh?.proxy_url && /^https?:\/\//i.test(fresh.proxy_url)) {
+                if (fresh?.proxy_url && /^(https?|socks[45]):\/\//i.test(fresh.proxy_url)) {
                     lease = fresh;
                 }
             } catch {
@@ -275,7 +284,9 @@ class ProxyManager {
 
         if (lease?.proxy_url) {
             try {
-                const res = await this._connectProxyGet(lease.proxy_url, targetUrl, { headers, timeoutMs });
+                const res = /^socks[45]:\/\//i.test(lease.proxy_url)
+                    ? await this._socksProxyGet(lease.proxy_url, targetUrl, { headers, timeoutMs })
+                    : await this._connectProxyGet(lease.proxy_url, targetUrl, { headers, timeoutMs });
                 if (res.statusCode === 200) {
                     const parsed = JSON.parse(res.body);
                     this.ipcrazeStats.successes += 1;
@@ -287,7 +298,7 @@ class ProxyManager {
                 }
             } catch (err) {
                 this.ipcrazeStats.failures += 1;
-                this.ipcrazeEvict(lease.proxy_id, err?.message?.slice(0, 60) || 'connect_error');
+                this.ipcrazeEvict(lease.proxy_id, err?.message?.slice(0, 60) || 'tunnel_error');
             }
         }
 
@@ -533,6 +544,138 @@ class ProxyManager {
     }
 
     /**
+     * Pure-Node SOCKS5 TCP/TLS tunnel GET (supports IPcraze's HTTPS-capable socks5 proxies for untruncated JSON).
+     */
+    _socksProxyGet(proxyUrl, targetUrl, { headers = {}, timeoutMs = 6000 } = {}) {
+        return new Promise((resolve, reject) => {
+            let socket = null;
+            let settled = false;
+            const done = (err, val) => {
+                if (settled) return;
+                settled = true;
+                if (err) {
+                    if (socket && !socket.destroyed) socket.destroy();
+                    return reject(err);
+                }
+                resolve(val);
+            };
+            try {
+                const pUrl = new URL(proxyUrl);
+                const tUrl = new URL(targetUrl);
+                const targetPort = Number(tUrl.port) || (tUrl.protocol === 'http:' ? 80 : 443);
+                const proxyPort = Number(pUrl.port) || 1080;
+                const hasAuth = Boolean(pUrl.username || pUrl.password);
+                socket = net.connect({ host: pUrl.hostname, port: proxyPort });
+                socket.setTimeout(timeoutMs, () => done(new Error(`SOCKS5 timeout (${timeoutMs}ms)`)));
+                socket.on('error', (err) => done(err));
+
+                let step = 'greeting';
+                let buf = Buffer.alloc(0);
+
+                const sendConnectRequest = () => {
+                    step = 'connect';
+                    const hostBuf = Buffer.from(tUrl.hostname, 'utf8');
+                    const reqBuf = Buffer.alloc(7 + hostBuf.length);
+                    reqBuf[0] = 0x05; // VER 5
+                    reqBuf[1] = 0x01; // CMD CONNECT
+                    reqBuf[2] = 0x00; // RSV
+                    reqBuf[3] = 0x03; // ATYP DOMAINNAME
+                    reqBuf[4] = hostBuf.length;
+                    hostBuf.copy(reqBuf, 5);
+                    reqBuf.writeUInt16BE(targetPort, 5 + hostBuf.length);
+                    socket.write(reqBuf);
+                };
+
+                const startHttpOverTunnel = () => {
+                    socket.removeAllListeners('data');
+                    const reqOpts = {
+                        host: tUrl.hostname,
+                        port: targetPort,
+                        path: `${tUrl.pathname}${tUrl.search}`,
+                        method: 'GET',
+                        headers: {
+                            Host: tUrl.host,
+                            'User-Agent': 'NorraScores/2.2 (+https://scores.mynorra.xyz)',
+                            'Accept': 'application/json, text/plain, */*',
+                            'Accept-Encoding': 'gzip, deflate',
+                            ...headers
+                        },
+                        timeout: timeoutMs
+                    };
+                    const onResponse = (res) => {
+                        let stream = res;
+                        const enc = String(res.headers['content-encoding'] || '').toLowerCase();
+                        if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
+                        else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
+                        else if (enc === 'br' && zlib.createBrotliDecompress) stream = res.pipe(zlib.createBrotliDecompress());
+                        let body = '';
+                        stream.on('data', chunk => { body += chunk; });
+                        stream.on('end', () => {
+                            if (socket && !socket.destroyed) socket.end();
+                            done(null, { statusCode: res.statusCode, headers: res.headers, body });
+                        });
+                        stream.on('error', (err) => done(err));
+                    };
+
+                    if (tUrl.protocol === 'https:') {
+                        const tlsSocket = tls.connect({ socket, servername: tUrl.hostname });
+                        const innerReq = https.request({ ...reqOpts, createConnection: () => tlsSocket }, onResponse);
+                        innerReq.on('error', (err) => done(err));
+                        innerReq.on('timeout', () => innerReq.destroy(new Error(`SOCKS5 HTTPS timeout (${timeoutMs}ms)`)));
+                        innerReq.end();
+                    } else {
+                        const innerReq = http.request({ ...reqOpts, createConnection: () => socket }, onResponse);
+                        innerReq.on('error', (err) => done(err));
+                        innerReq.on('timeout', () => innerReq.destroy(new Error(`SOCKS5 HTTP timeout (${timeoutMs}ms)`)));
+                        innerReq.end();
+                    }
+                };
+
+                socket.on('connect', () => {
+                    socket.write(hasAuth ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]));
+                });
+
+                socket.on('data', (chunk) => {
+                    buf = Buffer.concat([buf, chunk]);
+                    if (step === 'greeting' && buf.length >= 2) {
+                        const method = buf[1];
+                        buf = buf.slice(2);
+                        if (method === 0x00) {
+                            sendConnectRequest();
+                        } else if (method === 0x02 && hasAuth) {
+                            step = 'auth';
+                            const u = Buffer.from(decodeURIComponent(pUrl.username || ''), 'utf8');
+                            const p = Buffer.from(decodeURIComponent(pUrl.password || ''), 'utf8');
+                            const authBuf = Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]);
+                            socket.write(authBuf);
+                        } else {
+                            done(new Error(`SOCKS5 unsupported auth method: ${method}`));
+                        }
+                    } else if (step === 'auth' && buf.length >= 2) {
+                        const status = buf[1];
+                        buf = buf.slice(2);
+                        if (status !== 0x00) return done(new Error('SOCKS5 auth failed'));
+                        sendConnectRequest();
+                    } else if (step === 'connect' && buf.length >= 4) {
+                        if (buf[1] !== 0x00) return done(new Error(`SOCKS5 connect rejected (code ${buf[1]})`));
+                        const atyp = buf[3];
+                        let needed = 10;
+                        if (atyp === 0x01) needed = 10;
+                        else if (atyp === 0x04) needed = 22;
+                        else if (atyp === 0x03) needed = buf.length >= 5 ? 7 + buf[4] : 9999;
+                        if (buf.length >= needed) {
+                            step = 'ready';
+                            startHttpOverTunnel();
+                        }
+                    }
+                });
+            } catch (err) {
+                done(err);
+            }
+        });
+    }
+
+    /**
      * Fetch JSON using configured rotating proxy (static SCRAPER_PROXIES or IPcraze REST API),
      * automatically falling back between proxy and direct HTTPS for maximum speed & resilience.
      */
@@ -610,6 +753,7 @@ class ProxyManager {
                 available: this.isIPcrazeAvailable(),
                 leasedCount: this.leasedProxies.length,
                 backoffRemainingMs: Math.max(0, this.ipcrazeBackoffUntil - Date.now()),
+                lastError: this.ipcrazeLastError || null,
                 ...this.ipcrazeStats
             }
         };
