@@ -357,7 +357,7 @@
                 <span style="font-size: 13px; color: var(--text-muted);">Platform configuration, ads, API subscriptions, and branding</span>
             </div>
             <div style="display: flex; gap: 10px; align-items: center;">
-                <button type="button" onclick="toggleTheme()" class="btn-theme-pill" aria-label="Toggle theme" title="Toggle theme">🌓</button>
+                <button type="button" onclick="toggleTheme()" class="btn-theme-pill" aria-label="Toggle theme" title="Toggle theme"><svg class="ph-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23Z"/></svg></button>
                 <button type="button" onclick="handleLogout()" class="btn-logout" id="btn-admin-logout" aria-label="Log Out">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -1241,8 +1241,8 @@
 
     <!-- Floating Sticky Action Dock (Back to Top + Theme Switcher) -->
     <aside class="sticky-action-dock" id="sticky-action-dock" aria-label="Quick page actions">
-        <button id="sticky-back-to-top" class="sticky-action-btn sticky-back-to-top" type="button" aria-label="Back to top" title="Scroll to top of page">↑</button>
-        <button id="sticky-theme-toggle" class="sticky-action-btn" type="button" aria-label="Toggle dark/light theme" title="Toggle theme">🌓</button>
+        <button id="sticky-back-to-top" class="sticky-action-btn sticky-back-to-top" type="button" aria-label="Back to top" title="Scroll to top of page"><svg class="ph-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></button>
+        <button id="sticky-theme-toggle" class="sticky-action-btn" type="button" aria-label="Toggle dark/light theme" title="Toggle theme"><svg class="ph-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23Z"/></svg></button>
     </aside>
 
     <script src="/assets/shared-shell.js"></script>
@@ -1262,12 +1262,15 @@
                 document.body.setAttribute('data-theme', cleanTheme);
                 document.body.classList.toggle('theme-light', isLight);
             }
-            const icon = isLight ? '🌙' : '☀️';
+            const moonSvg = '<svg class="ph-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.36A88,88,0,0,1,65.64,67.09,89,89,0,0,1,98.69,40.48C94,77.67,106.25,115.65,134,143.39s65.72,40,102.91,35.3A89,89,0,0,1,188.9,190.36Z"/></svg>';
+            const sunSvg = '<svg class="ph-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>';
+            const iconHtml = isLight ? moonSvg : sunSvg;
             const title = 'Switch to ' + (isLight ? 'Dark' : 'Light') + ' Mode';
             const t1 = document.getElementById('theme-toggle');
             const t2 = document.getElementById('sticky-theme-toggle');
-            if (t1) { t1.textContent = icon; t1.title = title; }
-            if (t2) { t2.textContent = icon; t2.title = title; }
+            if (t1) { t1.innerHTML = iconHtml; t1.title = title; }
+            if (t2) { t2.innerHTML = iconHtml; t2.title = title; }
+            document.querySelectorAll('.btn-theme-pill').forEach(b => { b.innerHTML = iconHtml; b.title = title; });
             const meta = document.querySelector('meta[name="theme-color"]');
             if (meta) meta.setAttribute('content', isLight ? '#ffffff' : '#080b12');
         }

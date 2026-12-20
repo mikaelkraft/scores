@@ -17,6 +17,7 @@
         var b2 = document.getElementById('sticky-theme-toggle');
         if (b1) { b1.innerHTML = iconHtml; b1.title = title; }
         if (b2) { b2.innerHTML = iconHtml; b2.title = title; }
+        document.querySelectorAll('.btn-theme-pill').forEach(function (b) { b.innerHTML = iconHtml; b.title = title; });
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', isLight ? '#ffffff' : '#080b12');
     }

@@ -7695,11 +7695,11 @@
         const customHtml = slotData.customHtml || slotData.htmlContent;
         const targetUrl = slotData.targetUrl || slotData.linkUrl || '#';
         if (customHtml && customHtml.trim()) {
-            el.innerHTML = `<span class="ad-slot-label">Sponsored Advertisement</span>` + customHtml;
+            el.innerHTML = `<span class="ad-slot-label">Ads</span>` + customHtml;
             el.hidden = false;
         } else if (slotData.imageUrl) {
             el.innerHTML = `
-                <span class="ad-slot-label">Sponsored Advertisement</span>
+                <span class="ad-slot-label">Ads</span>
                 <a href="${escapeHtml(targetUrl)}" target="_blank" rel="noopener noreferrer">
                     <img src="${escapeHtml(slotData.imageUrl)}" alt="Sponsor" style="max-width:100%; height:auto; border-radius:8px;">
                 </a>

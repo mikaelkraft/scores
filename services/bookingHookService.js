@@ -511,7 +511,6 @@ class BookingHookService {
             useProxy: true,
             preferProxy: proxyReady,
             sessionId: `booking_${id}`,
-            country: bookie?.country || undefined,
             headers: {
                 'Accept': 'application/json, text/plain, */*',
                 'Accept-Language': 'en-US,en;q=0.9',
@@ -674,7 +673,6 @@ class BookingHookService {
             useProxy: true,
             preferProxy: proxyReady,
             sessionId: `booking_post_${id}`,
-            country: bookie.country || undefined,
             headers: {
                 'Accept': 'application/json, text/plain, */*',
                 'Accept-Language': 'en-US,en;q=0.9',
@@ -697,7 +695,7 @@ class BookingHookService {
                 tryEndpoints.push({
                     url: `https://www.sportybet.com/api/${region}/orders/share`,
                     body: { selections: sportySelections },
-                    headers: { Referer: `https://www.sportybet.com/${region}/`, OperId: '2' },
+                    headers: { Referer: `https://www.sportybet.com/${region}/`, Origin: 'https://www.sportybet.com', OperId: '2' },
                     extractCode: (res) => res?.data?.shareCode || res?.shareCode || null,
                     buildUrl: (code) => `https://www.sportybet.com/${region}/?shareCode=${encodeURIComponent(code)}`
                 });
@@ -707,7 +705,7 @@ class BookingHookService {
                 tryEndpoints.push({
                     url: `https://www.msport.com/api/${region}/orders/share`,
                     body: { selections: sportySelections },
-                    headers: { Referer: `https://www.msport.com/${region}/` },
+                    headers: { Referer: `https://www.msport.com/${region}/`, Origin: 'https://www.msport.com' },
                     extractCode: (res) => res?.data?.shareCode || res?.shareCode || null,
                     buildUrl: (code) => `https://www.msport.com/${region}/m/share-code?shareCode=${encodeURIComponent(code)}`
                 });
@@ -717,7 +715,7 @@ class BookingHookService {
                 tryEndpoints.push({
                     url: `https://www.bangbet.com/api/${region}/bet/share`,
                     body: { selections: sportySelections },
-                    headers: { Referer: `https://www.bangbet.com/${region}/` },
+                    headers: { Referer: `https://www.bangbet.com/${region}/`, Origin: 'https://www.bangbet.com' },
                     extractCode: (res) => res?.data?.shareCode || res?.data?.code || res?.shareCode || null,
                     buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
                 });
@@ -801,6 +799,17 @@ class BookingHookService {
             };
         }
 
+        const isSportradarIds = selections.some(s => String(s.eventId || '').startsWith('sr:'));
+        if (isSportradarIds && (id === 'bet9ja' || id === '1xbet' || id === '22bet' || id === 'melbet' || id === 'paripesa')) {
+            return {
+                created: false,
+                code: null,
+                directUrl: null,
+                reason: 'cross_provider_id_mismatch'
+            };
+        }
+
+        let lastCreationError = '';
         for (const ep of tryEndpoints) {
             try {
                 const payload = await proxyManager.postJson(ep.url, ep.body, {
@@ -818,12 +827,20 @@ class BookingHookService {
                         proxyUsed: Boolean(proxyOpts.preferProxy)
                     };
                 }
-            } catch (_) {
-                // Try next region/endpoint
+                if (payload?.message || payload?.bizMsg || payload?.R) {
+                    lastCreationError = String(payload.message || payload.bizMsg || payload.R).slice(0, 80);
+                }
+            } catch (err) {
+                lastCreationError = err?.message ? String(err.message).slice(0, 80) : lastCreationError;
             }
         }
 
-        return { created: false, code: null, directUrl: null, reason: 'target_rejected_or_blocked' };
+        return {
+            created: false,
+            code: null,
+            directUrl: null,
+            reason: lastCreationError ? `target_rejected_or_blocked (${lastCreationError})` : 'target_rejected_or_blocked'
+        };
     }
 
     /**
