@@ -372,17 +372,24 @@ body.theme-light .nav-link-norra:hover {
     border-radius: 8px;
     width: 32px;
     height: 32px;
-    display: grid;
-    place-items: center;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: 14px;
     cursor: pointer;
-    color: var(--text-muted);
+    color: var(--text-main);
     transition: var(--transition-smooth);
 }
 .btn-icon-toggle:hover {
     border-color: var(--border-strong);
-    color: var(--text-main);
+    color: var(--color-primary);
     background: var(--bg-surface-elevated);
+}
+.btn-icon-toggle svg,
+.sticky-action-btn svg {
+    display: block;
+    pointer-events: none;
 }
 .ph-icon {
     display: inline-block;

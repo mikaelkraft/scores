@@ -8373,7 +8373,7 @@
                 headerSoundBtn.setAttribute('aria-pressed', String(on));
             }
             if (stickySoundBtn) {
-                stickySoundBtn.textContent = on ? '🔊' : '🔔';
+                stickySoundBtn.innerHTML = soundIconHtml;
                 stickySoundBtn.title = on ? 'Goal Alert Sound: ON (Click to mute)' : 'Goal Alert Sound: MUTED (Click to enable)';
                 stickySoundBtn.setAttribute('aria-pressed', String(on));
             }
