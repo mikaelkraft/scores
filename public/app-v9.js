@@ -8362,10 +8362,13 @@
             }
             const icon = document.getElementById('goal-alert-icon');
             const label = document.getElementById('goal-alert-label');
-            if (icon) icon.textContent = on ? '🔊' : '🔔';
+            const speakerOnSvg = '<svg class="ph-icon" width="15" height="15" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM144,207.64,84.91,161.69A7.94,7.94,0,0,0,80,160H32V96H80a7.94,7.94,0,0,0,4.91-1.69L144,48.36ZM197.66,98.34a8,8,0,0,1,0,11.32,26,26,0,0,1,0,36.68,8,8,0,0,1-11.32-11.32,10,10,0,0,0,0-14.14A8,8,0,0,1,197.66,98.34Zm22.62-22.62a8,8,0,0,1,0,11.31,58,58,0,0,1,0,81.94,8,8,0,1,1-11.31-11.32,42,42,0,0,0,0-59.31A8,8,0,0,1,220.28,75.72Z"/></svg>';
+            const bellOffSvg = '<svg class="ph-icon" width="15" height="15" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z"/></svg>';
+            const soundIconHtml = on ? speakerOnSvg : bellOffSvg;
+            if (icon) icon.innerHTML = soundIconHtml;
             if (label) label.textContent = on ? 'Sound: ON' : 'Sound: OFF';
             if (headerSoundBtn) {
-                headerSoundBtn.textContent = on ? '🔊' : '🔔';
+                headerSoundBtn.innerHTML = soundIconHtml;
                 headerSoundBtn.title = on ? 'Goal Alert Sound: ON (Click to mute)' : 'Goal Alert Sound: MUTED (Click to enable)';
                 headerSoundBtn.setAttribute('aria-pressed', String(on));
             }
@@ -8688,7 +8691,7 @@
                                     <span style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.5px;">Converted Booking Code</span>
                                     <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px;">
                                         <strong style="font-size: 20px; font-family: monospace; color: var(--color-primary); letter-spacing: 1px; word-break: break-all;">${escapeHtml(data.convertedCode)}</strong>
-                                        <button type="button" id="copy-converted-code-btn" style="background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; color: var(--text-main);">📋 Copy</button>
+                                        <button type="button" id="copy-converted-code-btn" style="background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; color: var(--text-main); display:inline-flex; align-items:center; gap:4px;"><svg class="ph-icon" width="13" height="13" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg> Copy</button>
                                     </div>
                                 ` : `
                                     <div style="font-size: 12.5px; color: var(--text-main); line-height: 1.45;">

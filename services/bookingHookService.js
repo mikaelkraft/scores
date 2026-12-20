@@ -504,14 +504,17 @@ class BookingHookService {
         }
 
         const bookie = SUPPORTED_BOOKMAKERS.find(b => b.id === id);
+        const pStatus = typeof proxyManager.getStatus === 'function' ? proxyManager.getStatus() : {};
+        const proxyReady = Boolean(proxyManager.isIPcrazeAvailable?.() || pStatus.ipcrazeConfigured || proxyManager.hasProxies?.());
         const proxyOpts = {
-            timeoutMs: 5500,
+            timeoutMs: 8500,
             useProxy: true,
-            preferProxy: proxyManager.isIPcrazeAvailable() || proxyManager.hasProxies(),
+            preferProxy: proxyReady,
             sessionId: `booking_${id}`,
             country: bookie?.country || undefined,
             headers: {
                 'Accept': 'application/json, text/plain, */*',
+                'Accept-Language': 'en-US,en;q=0.9',
                 'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
             }
         };
@@ -534,11 +537,18 @@ class BookingHookService {
                 });
             }
         } else if (id === 'bet9ja') {
-            candidateEndpoints.push({
-                url: `https://coupon.bet9ja.com/desktop/feapi/CouponAjax/GetBookABetCoupon?couponCode=${encodeURIComponent(cleanCode)}`,
-                parser: parseBet9jaPayload,
-                headers: { Referer: 'https://sports.bet9ja.com/' }
-            });
+            candidateEndpoints.push(
+                {
+                    url: `https://coupon.bet9ja.com/desktop/feapi/CouponAjax/GetBookABetCoupon?couponCode=${encodeURIComponent(cleanCode)}`,
+                    parser: parseBet9jaPayload,
+                    headers: { Referer: 'https://sports.bet9ja.com/', Origin: 'https://sports.bet9ja.com' }
+                },
+                {
+                    url: `https://mobile.bet9ja.com/api/coupon/GetBookABetCoupon?couponCode=${encodeURIComponent(cleanCode)}`,
+                    parser: parseBet9jaPayload,
+                    headers: { Referer: 'https://mobile.bet9ja.com/', Origin: 'https://mobile.bet9ja.com' }
+                }
+            );
         } else if (id === '1xbet' || id === '22bet' || id === 'melbet' || id === 'paripesa') {
             const hostMap = { '1xbet': '1xbet.com', '22bet': '22bet.com', melbet: 'melbet.com', paripesa: 'paripesa.com' };
             const host = hostMap[id];
@@ -657,14 +667,17 @@ class BookingHookService {
             return { created: false, code: null, directUrl: null, reason: 'unsupported_bookmaker' };
         }
 
+        const pStatus = typeof proxyManager.getStatus === 'function' ? proxyManager.getStatus() : {};
+        const proxyReady = Boolean(proxyManager.isIPcrazeAvailable?.() || pStatus.ipcrazeConfigured || proxyManager.hasProxies?.());
         const proxyOpts = {
-            timeoutMs: 6500,
+            timeoutMs: 8500,
             useProxy: true,
-            preferProxy: proxyManager.isIPcrazeAvailable() || proxyManager.hasProxies(),
+            preferProxy: proxyReady,
             sessionId: `booking_post_${id}`,
             country: bookie.country || undefined,
             headers: {
                 'Accept': 'application/json, text/plain, */*',
+                'Accept-Language': 'en-US,en;q=0.9',
                 'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
             }
         };
@@ -801,7 +814,8 @@ class BookingHookService {
                         created: true,
                         code: clean,
                         directUrl: ep.buildUrl(clean),
-                        creationSource: ep.url
+                        creationSource: ep.url,
+                        proxyUsed: Boolean(proxyOpts.preferProxy)
                     };
                 }
             } catch (_) {
@@ -886,7 +900,7 @@ class BookingHookService {
             liveExtracted: true,
             liveCreated: Boolean(created.created),
             creationReason: created.created ? null : (created.reason || 'unavailable'),
-            proxyUsed: Boolean(extracted.proxyUsed),
+            proxyUsed: Boolean(extracted.proxyUsed || created.proxyUsed),
             sourceCode: cleanSource,
             convertedCode: created.created ? created.code : null,
             from: source.id,

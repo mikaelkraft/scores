@@ -45,9 +45,13 @@ function checkAndConsumeQuota(identifier, limit = 5) {
  * Returns supported bookmakers and conversion capability
  */
 router.get('/api/v1/booking/providers', (req, res) => {
-    res.set('Cache-Control', 'public, max-age=3600');
+    const proxyManager = require('../services/proxyManager');
+    const proxyStatus = typeof proxyManager.getStatus === 'function' ? proxyManager.getStatus() : {};
+    res.set('Cache-Control', 'public, max-age=300');
     return res.json({
         status: 'success',
+        proxyActive: Boolean(proxyStatus.ipcrazeAvailable || proxyStatus.hasProxies),
+        proxyMode: proxyStatus.ipcrazeMode || 'direct',
         providers: bookingHookService.getSupportedBookmakers()
     });
 });

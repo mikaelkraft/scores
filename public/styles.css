@@ -384,6 +384,11 @@ body.theme-light .nav-link-norra:hover {
     color: var(--text-main);
     background: var(--bg-surface-elevated);
 }
+.ph-icon {
+    display: inline-block;
+    vertical-align: -0.15em;
+    flex-shrink: 0;
+}
 
 /* LiveScore Command Header */
 .livescore-header {
