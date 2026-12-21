@@ -5011,7 +5011,7 @@
                 if (tlTab) {
                     const existingHint = tlTab.querySelector('.optimistic-sync-hint');
                     if (!existingHint) {
-                        tlTab.insertAdjacentHTML('beforeend', '<div class="telemetry-loading-center optimistic-sync-hint" role="status" aria-live="polite"><span class="telemetry-loading-spinner" aria-hidden="true"></span><span>Loading match telemetry &amp; stats…</span><span class="telemetry-loading-sub">Syncing live events, boxscore &amp; lineups</span></div>');
+                        tlTab.insertAdjacentHTML('beforeend', '<div class="telemetry-loading-center optimistic-sync-hint" role="status" aria-live="polite"><span class="telemetry-loading-spinner" aria-hidden="true"></span><span>Loading events and stats...</span></div>');
                     }
                 }
                 await loadMatchDetails(eventId, true, leagueSlug, matchObj);
@@ -5041,7 +5041,7 @@
     }
 
     function renderMatchSkeleton() {
-        return `<div class="skel-match-modal" role="status" aria-label="Loading match telemetry">
+        return `<div class="skel-match-modal" role="status" aria-label="Loading events and stats">
             <div class="skel-line skel-wide"></div>
             <div class="skel-line skel-mid"></div>
             <div class="skel-stats-grid">
@@ -5051,7 +5051,7 @@
             <div class="skel-line skel-wide"></div>
             <div class="skel-line skel-wide"></div>
             <div class="skel-line skel-mid"></div>
-            <p class="skel-caption">Loading match telemetry…</p>
+            <p class="skel-caption">Loading events and stats...</p>
         </div>`;
     }
 
@@ -6577,7 +6577,7 @@
                         <span>Match Timeline</span>
                         <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal;">${isOptimisticLoading ? 'Loading…' : `${displayEvents.length} events`}</span>
                     </h4>
-                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (isOptimisticLoading ? '<div class="telemetry-loading-center optimistic-sync-hint" role="status" aria-live="polite"><span class="telemetry-loading-spinner" aria-hidden="true"></span><span>Loading match telemetry &amp; events…</span><span class="telemetry-loading-sub">Please wait while live stats sync</span></div>' : (timelineRows || (scorers.length ? scorers.map(goal => {
+                    <div>${isPreMatch ? '<p style="color:var(--text-muted); font-size:13px;">Match has not started yet. Play-by-play events will appear live after kickoff.</p>' : (isOptimisticLoading ? '<div class="telemetry-loading-center optimistic-sync-hint" role="status" aria-live="polite"><span class="telemetry-loading-spinner" aria-hidden="true"></span><span>Loading events and stats...</span></div>' : (timelineRows || (scorers.length ? scorers.map(goal => {
                         const athleteName = goal.athlete?.displayName || goal.athlete?.fullName || goal.text || 'Goal';
                         const teamName = goal.team?.displayName || goal.team?.name || '';
                         return `<div class="timeline-row goal-event" style="display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--border-subtle);">

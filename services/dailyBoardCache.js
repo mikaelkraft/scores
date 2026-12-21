@@ -298,7 +298,9 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
     for (const live of liveMatches) {
         if (!live) continue;
         const keys = matchIdentityKeys(live);
-        for (const k of keys) liveKeySet.add(k);
+        if (!live._fromDbFallback) {
+            for (const k of keys) liveKeySet.add(k);
+        }
 
         let existingIdx = -1;
         for (const k of keys) {
@@ -359,6 +361,11 @@ function patchLiveMatchesInBoard(dateKey, liveMatches, { isFullSnapshot = true }
                 const canUpgradeFt = Boolean(existing._autoFinalized && lvH !== null && lvA !== null)
                     || (lvH !== null && lvA !== null && liveGoals > existingGoals);
                 if (!canUpgradeFt) continue;
+            }
+
+            // Guard against stale DB fallback rows locking an existing live match at an old clock/score
+            if (live._fromDbFallback && !exFinished && !lvFinished && parseClockMinutes(existing) >= parseClockMinutes(live)) {
+                continue;
             }
 
             // Guard against lagging live sources (e.g. stale DB snapshot at 45' 1-0) regressing a newer live state (78' 2-1)

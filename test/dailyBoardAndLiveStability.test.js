@@ -195,4 +195,70 @@ test('Frontend fixes: competitionName hoisted before H2H synthesis, unified live
     assert.match(appJs, /state\.liveOrderSlots/, 'app.js must lock live match slot order within each league until FT');
     assert.match(appJs, /Date\.now\(\)\s*-\s*modalClosedAt\s*<\s*450/, 'fixtures-list click handler must shield against modal close ghost-clicks');
     assert.match(appJs, /state\.renderedMatchesById/, 'openMatch must use renderedMatchesById for instant optimistic telemetry open');
+    assert.ok(appJs.includes('Loading events and stats...'), 'app.js must show concise Loading events and stats... text with spinner');
+    assert.equal(appJs.includes('Loading match telemetry'), false, 'app.js must not show old Loading match telemetry copy');
+});
+
+test('dailyBoardCache ignores stale _fromDbFallback rows and proxyManager.fetchJson races Direct + IPcraze when raceProxy=true', async () => {
+    const dateKey = '20261221';
+    const kickoff = new Date(Date.now() - 140 * 60 * 1000).toISOString();
+    dailyBoardCache.clearBoardCache();
+    dailyBoardCache.setReadyBoard(dateKey, [
+        {
+            id: 'pafos_999',
+            uid: 'ls:pafos_999',
+            league_slug: 'cyp.1',
+            league: { slug: 'cyp.1', name: 'Cyprus 1st Division', country: 'Cyprus' },
+            date: kickoff,
+            status: { state: 'in', isLive: true, completed: false, clock: "38'", detail: "38'" },
+            home: { name: 'Pafos FC', score: 1 },
+            away: { name: 'APOEL', score: 1 },
+            source: { provider: 'livescore', livescore_id: 'pafos_999' }
+        }
+    ]);
+
+    // Stale DB fallback row at 38' 1-1 must NOT reset _missedLivePolls or block reconciliation
+    dailyBoardCache.patchLiveMatchesInBoard(dateKey, [
+        {
+            id: 'pafos_999',
+            uid: 'ls:pafos_999',
+            league_slug: 'cyp.1',
+            date: kickoff,
+            status: { state: 'in', isLive: true, completed: false, clock: "38'", detail: "38'" },
+            home: { name: 'Pafos FC', score: 1 },
+            away: { name: 'APOEL', score: 1 },
+            _fromDbFallback: true
+        }
+    ], { isFullSnapshot: true });
+
+    // Trigger second empty full snapshot so missed >= 2 at 140m elapsed auto-finalizes
+    dailyBoardCache.patchLiveMatchesInBoard(dateKey, [], { isFullSnapshot: true });
+    const after = dailyBoardCache.getReadyBoard(dateKey).matches.find(m => m.id === 'pafos_999');
+    assert.equal(after.status.state, 'post');
+    assert.equal(after.status.completed, true);
+
+    // proxyManager.fetchJson with raceProxy=true resolves via IPcraze when direct fails
+    const proxyManager = require('../services/proxyManager');
+    const origDirect = proxyManager._directGet;
+    const origIP = proxyManager._fetchJsonViaIPcraze;
+    const origAvail = proxyManager.isIPcrazeAvailable;
+    const origMode = proxyManager.ipcrazeMode;
+
+    proxyManager.isIPcrazeAvailable = () => true;
+    proxyManager.ipcrazeMode = 'fallback';
+    proxyManager._directGet = async () => ({ statusCode: 403, body: 'blocked' });
+    proxyManager._fetchJsonViaIPcraze = async () => ({ ok: true, fast: 'ipcraze' });
+
+    try {
+        const res = await proxyManager.fetchJson('https://prod-public-api.livescore.com/v1/api/app/statistics/soccer/123', {
+            timeoutMs: 1500,
+            raceProxy: true
+        });
+        assert.deepEqual(res, { ok: true, fast: 'ipcraze' });
+    } finally {
+        proxyManager._directGet = origDirect;
+        proxyManager._fetchJsonViaIPcraze = origIP;
+        proxyManager.isIPcrazeAvailable = origAvail;
+        proxyManager.ipcrazeMode = origMode;
+    }
 });

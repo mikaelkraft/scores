@@ -713,10 +713,17 @@ function getLeaguePriority(slug = '') {
 
 const proxyManager = require('../services/proxyManager');
 
-function fetchUpstreamJsonFast(url, timeoutMs = 3500) {
+function fetchUpstreamJsonFast(url, timeoutMs = 3500, opts = {}) {
     // High-volume scoreboard fetches (ESPN / LiveScore) go direct with a tight timeout so cold board builds
-    // never hang 35s+ waiting on rotating proxy relays. Anti-bot telemetry & booking extractors still use IPcraze.
+    // never hang 35s+ waiting on rotating proxy relays. Live polls & telemetry can pass { raceProxy: true }.
     const isBulkScoreboard = /site\.api\.espn\.com|prod-public-api\.livescore\.com/i.test(String(url || ''));
+    if (opts.raceProxy || opts.useProxy !== undefined) {
+        return proxyManager.fetchJson(url, {
+            timeoutMs: Math.min(timeoutMs, isBulkScoreboard ? 4500 : 6000),
+            useProxy: opts.useProxy !== undefined ? Boolean(opts.useProxy) : true,
+            raceProxy: Boolean(opts.raceProxy)
+        }).catch(() => null);
+    }
     return proxyManager.fetchJson(url, {
         timeoutMs: Math.min(timeoutMs, isBulkScoreboard ? 4500 : 6000),
         useProxy: !isBulkScoreboard
@@ -874,8 +881,8 @@ async function fetchFreshWorldwideLiveMatches() {
     // Parallel fetch from upstream LiveScore worldwide feed, ESPN scoreboard, and MongoDB
     const todayUtcKey = parseDateParam('today');
     const [liveScoreData, espnScoreboard, espnTopBoards, dbLiveMatches, storedLeagues] = await Promise.all([
-        fetchUpstreamJsonFast('https://prod-public-api.livescore.com/v1/api/app/live/soccer/0', 3200),
-        fetchUpstreamJsonFast('https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard', 3200),
+        fetchUpstreamJsonFast('https://prod-public-api.livescore.com/v1/api/app/live/soccer/0', 3800, { raceProxy: true }),
+        fetchUpstreamJsonFast('https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard', 3500, { raceProxy: true }),
         fetchEspnDayBoardExtras(todayUtcKey).catch(() => []),
         SoccerMatch.find(liveFilter).maxTimeMS(2500).sort({ date: 1 }).lean().catch(() => []),
         SoccerLeague.find({ active: true }).maxTimeMS(2500).lean().catch(() => [])
@@ -1176,9 +1183,33 @@ async function fetchFreshWorldwideLiveMatches() {
         }
     }
 
-    // 3. Ingest in-play matches from MongoDB
+    // 3. Ingest in-play matches from MongoDB (marked _fromDbFallback so stale DB rows never lock live polls)
     if (Array.isArray(dbLiveMatches)) {
+        const finishedIdSet = new Set();
+        for (const fm of finishedMatches) {
+            if (fm?.id) finishedIdSet.add(String(fm.id));
+            if (fm?.source?.livescore_id) finishedIdSet.add(String(fm.source.livescore_id));
+            if (fm?.source?.espn_id) finishedIdSet.add(String(fm.source.espn_id));
+        }
+        const liveFeedIds = new Set(candidateMatches.map(cm => String(cm.id || '')));
+        const hasFreshLiveScoreFeed = Boolean(liveScoreData && Array.isArray(liveScoreData.Stages));
         for (const m of dbLiveMatches) {
+            const dbEvId = String(m.source?.event_id || m._id || '');
+            const dbLsId = m.source?.livescore_id ? String(m.source.livescore_id) : '';
+            const dbEspnId = m.source?.espn_id ? String(m.source.espn_id) : '';
+            if (finishedIdSet.has(dbEvId) || (dbLsId && finishedIdSet.has(dbLsId)) || (dbEspnId && finishedIdSet.has(dbEspnId))) {
+                continue;
+            }
+            if (liveFeedIds.has(dbEvId) || (dbLsId && liveFeedIds.has(dbLsId))) {
+                continue;
+            }
+            // If LiveScore live feed succeeded and this is a LiveScore-only match whose DB row hasn't updated in >5m, skip stale fallback
+            if (hasFreshLiveScoreFeed && (m.source?.provider === 'livescore' || (dbLsId && !dbEspnId))) {
+                const updatedMs = m.updatedAt ? new Date(m.updatedAt).getTime() : 0;
+                if (updatedMs && (Date.now() - updatedMs > 5 * 60 * 1000)) {
+                    continue;
+                }
+            }
             // Drop any match whose kickoff was > 135 minutes ago or in future, or has zero clock
             const rawMClock = String(m.status?.clock || m.status?.detail || '').trim();
             const isZeroClock = rawMClock === '0' || rawMClock === "0'" || rawMClock === '00' || rawMClock === '00:00' || rawMClock === 'NS';
@@ -1224,6 +1255,7 @@ async function fetchFreshWorldwideLiveMatches() {
                     completed: false,
                     isLive: true
                 },
+                _fromDbFallback: true,
                 home: {
                     id: m.home?.source_id,
                     name: m.home?.name || m.home?.display_name,
@@ -1401,6 +1433,7 @@ async function fetchFreshWorldwideLiveMatches() {
                     completed: false,
                     isLive: true
                 },
+                _fromDbFallback: true,
                 home: {
                     id: m.home?.source_id,
                     name: m.home?.display_name || m.home?.name,
@@ -4589,12 +4622,12 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
 
         const [espnRes, lsH2hRes, ssData] = await Promise.all([
             queryEspnId ? withPredBudget(
-                proxyManager.fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, { timeoutMs: 2600, useProxy: false }),
-                2800
+                proxyManager.fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, { timeoutMs: 3400, raceProxy: true }),
+                3600
             ) : Promise.resolve(null),
             lsH2hId ? withPredBudget(
-                proxyManager.fetchJson(`https://prod-public-api.livescore.com/v1/api/app/h2h/soccer/${encodeURIComponent(lsH2hId)}`, { timeoutMs: 2500, useProxy: false }),
-                2700
+                proxyManager.fetchJson(`https://prod-public-api.livescore.com/v1/api/app/h2h/soccer/${encodeURIComponent(lsH2hId)}`, { timeoutMs: 3400, raceProxy: true }),
+                3600
             ) : Promise.resolve(null),
             (h2hMap.size < 8 && curHName && curAName) ? withPredBudget(
                 fetchAggregatedH2H({ homeName: curHName, awayName: curAName }),
@@ -6813,7 +6846,7 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
             const tryEspn = /^\d{5,}$/.test(eventId)
                 ? proxyManager.fetchJson(
                     `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(eventId)}`,
-                    { timeoutMs: 3200 }
+                    { timeoutMs: 3600, raceProxy: true }
                 ).catch(() => null)
                 : Promise.resolve(null);
             const tryLs = (async () => {
@@ -6821,7 +6854,7 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                     const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
                     return await Promise.race([
                         fetchLiveScoreMatchDetails(eventId).catch(() => null),
-                        new Promise(r => setTimeout(() => r(null), 2600))
+                        new Promise(r => setTimeout(() => r(null), 4000))
                     ]);
                 } catch {
                     return null;
@@ -6947,11 +6980,11 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
         const hName = match.home?.display_name || match.home?.name || match.home?.displayName || '';
         const aName = match.away?.display_name || match.away?.name || match.away?.displayName || '';
 
-        // Run DB queries + ESPN + LiveScore + SportScore ALL IN PARALLEL (was a 4-step ~14s sequential waterfall)
+        // Run DB queries + ESPN + LiveScore + SportScore ALL IN PARALLEL (racing Direct + IPcraze proxy)
         const espnPromise = queryEspnId
             ? proxyManager.fetchJson(
                 `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league_slug || 'all'}/summary?event=${encodeURIComponent(queryEspnId)}`,
-                { timeoutMs: 2800 }
+                { timeoutMs: 3600, raceProxy: true }
             ).catch(() => null)
             : Promise.resolve(null);
 
@@ -6961,7 +6994,7 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                     const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
                     return await Promise.race([
                         fetchLiveScoreMatchDetails(validLsId).catch(() => null),
-                        new Promise(r => setTimeout(() => r(null), 2400))
+                        new Promise(r => setTimeout(() => r(null), 4000))
                     ]);
                 } catch {
                     return null;
@@ -6972,7 +7005,7 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
         const ssPromise = (!isPreMatchApi && hName && aName)
             ? Promise.race([
                 fetchSportScoreMatchDetail({ homeName: hName, awayName: aName, matchDate: match.date }).catch(() => null),
-                new Promise(r => setTimeout(() => r(null), 2000))
+                new Promise(r => setTimeout(() => r(null), 3200))
             ])
             : Promise.resolve(null);
 

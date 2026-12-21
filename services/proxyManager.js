@@ -753,7 +753,7 @@ class ProxyManager {
      * Fetch JSON using configured rotating proxy (static SCRAPER_PROXIES or IPcraze REST API),
      * automatically falling back between proxy and direct HTTPS for maximum speed & resilience.
      */
-    async fetchJson(targetUrl, { headers = {}, timeoutMs = 6000, useProxy = true, sessionId, country, preferProxy } = {}) {
+    async fetchJson(targetUrl, { headers = {}, timeoutMs = 6000, useProxy = true, sessionId, country, preferProxy, raceProxy = false } = {}) {
         // 1. Static rotating proxy pool (SCRAPER_PROXIES / PROXY_URL) if configured
         const proxy = (useProxy && this.hasProxies()) ? this.getNextProxy() : null;
         if (proxy) {
@@ -782,6 +782,28 @@ class ProxyManager {
             this.ipcrazeMode === 'relay' ||
             this.isAntiBotDomain(targetUrl)
         );
+
+        // 2a. Fast race mode for live telemetry/events: race Direct + IPcraze concurrently
+        if (raceProxy && ipcrazeReady && !ipcrazeFirst) {
+            const directBranch = this._directGet(targetUrl, { headers, timeoutMs }).then((res) => {
+                if (res.statusCode === 200) return JSON.parse(res.body);
+                throw new Error(`HTTP ${res.statusCode} fetching ${targetUrl}`);
+            });
+            const proxyBranch = this._fetchJsonViaIPcraze(targetUrl, {
+                headers,
+                timeoutMs: Math.max(timeoutMs, 4200),
+                sessionId,
+                country
+            }).then((data) => {
+                if (data !== null) return data;
+                throw new Error(`IPcraze returned null for ${targetUrl}`);
+            });
+            try {
+                return await Promise.any([directBranch, proxyBranch]);
+            } catch (aggErr) {
+                throw aggErr?.errors?.[0] || aggErr;
+            }
+        }
 
         if (ipcrazeFirst) {
             const viaIPcraze = await this._fetchJsonViaIPcraze(targetUrl, { headers, timeoutMs, sessionId, country });

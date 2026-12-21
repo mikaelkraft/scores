@@ -278,13 +278,17 @@ const ESPN_STANDINGS_SLUGS = new Set([
 
 const proxyManager = require('./proxyManager');
 
-function fetchJson(url, timeoutMs = 14000) {
+function fetchJson(url, timeoutOrOpts = 14000) {
+    const opts = (timeoutOrOpts && typeof timeoutOrOpts === 'object') ? timeoutOrOpts : { timeoutMs: timeoutOrOpts };
+    const isLsTelemetry = /prod-public-api\.livescore\.com\/v1\/api\/app\/(statistics|incidents|lineups|info)/i.test(String(url || ''));
     return proxyManager.fetchJson(url, {
         headers: {
             'User-Agent': 'NorraScores/2.1',
-            'Accept-Encoding': 'gzip, deflate'
+            'Accept-Encoding': 'gzip, deflate',
+            ...(opts.headers || {})
         },
-        timeoutMs
+        timeoutMs: opts.timeoutMs || (isLsTelemetry ? 3800 : 14000),
+        raceProxy: opts.raceProxy !== undefined ? Boolean(opts.raceProxy) : isLsTelemetry
     });
 }
 
