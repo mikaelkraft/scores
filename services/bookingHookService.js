@@ -13,6 +13,253 @@ const zlib = require('zlib');
 const { URL } = require('url');
 const proxyManager = require('./proxyManager');
 const dailyBoardCache = require('./dailyBoardCache');
+const { areTeamNamesMatching, normalizeTeamName } = require('./soccerSyncService');
+
+function splitEventTeams(sel = {}) {
+    if (sel.homeTeam && sel.awayTeam) {
+        return { home: String(sel.homeTeam).trim(), away: String(sel.awayTeam).trim() };
+    }
+    const parts = String(sel.event || '').split(/\s+(?:vs\.?|v|-|@)\s+/i);
+    return {
+        home: parts[0] ? parts[0].trim() : '',
+        away: parts[1] ? parts[1].trim() : ''
+    };
+}
+
+function mapSelectionToSportradarMarket(market = '', pick = '') {
+    const m = String(market || '').toLowerCase();
+    const p = String(pick || '').toLowerCase();
+    if (/double\s*chance|dc\b/i.test(m)) {
+        if (/1x|home\s*or\s*draw/i.test(p)) return { marketId: '10', outcomeId: '9', specifier: '' };
+        if (/12|home\s*or\s*away/i.test(p)) return { marketId: '10', outcomeId: '10', specifier: '' };
+        if (/x2|draw\s*or\s*away/i.test(p)) return { marketId: '10', outcomeId: '11', specifier: '' };
+    }
+    if (/draw\s*no\s*bet|dnb/i.test(m)) {
+        if (/1|home/i.test(p)) return { marketId: '11', outcomeId: '4', specifier: '' };
+        if (/2|away/i.test(p)) return { marketId: '11', outcomeId: '5', specifier: '' };
+    }
+    if (/gg|btts|both\s+teams/i.test(m)) {
+        const isYes = /\b(yes|gg|y)\b/i.test(p) && !/\b(no|ng)\b/i.test(p);
+        return { marketId: '29', outcomeId: isYes ? '74' : '76', specifier: '' };
+    }
+    if (/over\s*\/?\s*under|total\s*goals|o\/u/i.test(m)) {
+        const lineMatch = `${m} ${p}`.match(/(\d+(?:\.\d+)?)/);
+        const line = lineMatch ? lineMatch[1] : '2.5';
+        const isOver = /over|ov/i.test(p);
+        return { marketId: '18', outcomeId: isOver ? '12' : '13', specifier: `total=${line}` };
+    }
+    // Default 1X2
+    if (/^(x|draw)\b|\(x\)/i.test(p)) return { marketId: '1', outcomeId: '2', specifier: '' };
+    if (/^(2|away)\b|\(2\)|away\s*win/i.test(p)) return { marketId: '1', outcomeId: '3', specifier: '' };
+    return { marketId: '1', outcomeId: '1', specifier: '' };
+}
+
+function matchBet9jaOutcomeFromEvent(eventData, market = '', pick = '') {
+    const oddsMap = eventData?.D?.O || eventData?.data?.O || eventData?.O || null;
+    if (!oddsMap || typeof oddsMap !== 'object') return null;
+
+    const mLower = String(market || '').toLowerCase();
+    const pLower = String(pick || '').toLowerCase();
+    const want1x2 = /1x2|match\s*winner|full\s*time/i.test(mLower);
+    const wantBtts = /gg|btts|both\s+teams/i.test(mLower);
+    const wantDc = /double\s*chance/i.test(mLower);
+    const wantOu = /over|under|total\s*goals/i.test(mLower);
+    const lineMatch = `${mLower} ${pLower}`.match(/(\d+(?:\.\d+)?)/);
+    const wantLine = lineMatch ? lineMatch[1] : '2.5';
+
+    for (const [key, item] of Object.entries(oddsMap)) {
+        if (!item || typeof item !== 'object') continue;
+        const mName = String(item.M_NAME || item.MN || '').toLowerCase();
+        const oName = String(item.SGN || item.O_NAME || item.SN || '').toLowerCase();
+        let matched = false;
+        if (want1x2 && (/1x2|3\s*way|match\s*result/i.test(mName) || mName === '')) {
+            if ((/^(1|home)|\bhome\s*win|\(1\)/i.test(pLower) && /^(1|home)$/i.test(oName))
+                || (/^(x|draw)|\bdraw\b|\(x\)/i.test(pLower) && /^(x|draw)$/i.test(oName))
+                || (/^(2|away)|\baway\s*win|\(2\)/i.test(pLower) && /^(2|away)$/i.test(oName))) {
+                matched = true;
+            }
+        } else if (wantBtts && /gg|ng|both\s*teams|goal\s*\/?\s*no/i.test(mName)) {
+            if ((/yes|gg/i.test(pLower) && /^(gg|yes)$/i.test(oName))
+                || (/no|ng/i.test(pLower) && /^(ng|no)$/i.test(oName))) {
+                matched = true;
+            }
+        } else if (wantDc && /double\s*chance/i.test(mName)) {
+            if ((/1x/i.test(pLower) && /^1x$/i.test(oName))
+                || (/12/i.test(pLower) && /^12$/i.test(oName))
+                || (/x2/i.test(pLower) && /^x2$/i.test(oName))) {
+                matched = true;
+            }
+        } else if (wantOu && /over|under|total/i.test(mName) && mName.includes(wantLine)) {
+            if ((/over/i.test(pLower) && /over/i.test(oName))
+                || (/under/i.test(pLower) && /under/i.test(oName))) {
+                matched = true;
+            }
+        }
+        if (matched) {
+            return {
+                marketId: String(item.M_ID || item.MID || ''),
+                outcomeId: String(item.S_ID || item.O_ID || key),
+                odds: Number(item.V ?? item.odds ?? 1.5)
+            };
+        }
+    }
+    return null;
+}
+
+async function resolveSportyEventForSelection(sel, proxyOpts) {
+    const { home, away } = splitEventTeams(sel);
+    const keyword = home || away;
+    if (!keyword) return null;
+    try {
+        const searchUrl = `https://www.sportybet.com/api/ng/factsCenter/event/search?keyword=${encodeURIComponent(keyword)}`;
+        const data = await proxyManager.fetchJson(searchUrl, {
+            ...proxyOpts,
+            timeoutMs: 4500,
+            headers: { ...proxyOpts.headers, Referer: 'https://www.sportybet.com/ng/', OperId: '2' }
+        });
+        const events = data?.data?.events || data?.data?.tournaments?.flatMap(t => t.events || []) || [];
+        const matchEv = events.find(ev => {
+            const h = ev.homeTeamName || '';
+            const a = ev.awayTeamName || '';
+            return (home && away)
+                ? (areTeamNamesMatching(h, home) && areTeamNamesMatching(a, away))
+                : (areTeamNamesMatching(h, keyword) || areTeamNamesMatching(a, keyword));
+        });
+        if (!matchEv?.eventId) return null;
+        const mapped = mapSelectionToSportradarMarket(sel.market, sel.pick);
+        return {
+            ...sel,
+            eventId: String(matchEv.eventId),
+            marketId: mapped.marketId,
+            outcomeId: mapped.outcomeId,
+            specifier: mapped.specifier
+        };
+    } catch {
+        return null;
+    }
+}
+
+async function resolveBet9jaEventForSelection(sel, proxyOpts) {
+    const { home, away } = splitEventTeams(sel);
+    const keyword = home || away;
+    if (!keyword) return null;
+    try {
+        const searchUrl = `https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/SearchEvents?text=${encodeURIComponent(keyword)}&v_cache_version=1`;
+        const searchData = await proxyManager.fetchJson(searchUrl, {
+            ...proxyOpts,
+            timeoutMs: 4500,
+            headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' }
+        });
+        const list = searchData?.D?.E || searchData?.D || searchData?.data || [];
+        const rows = Array.isArray(list) ? list : (typeof list === 'object' ? Object.values(list) : []);
+        const matchEv = rows.find(ev => {
+            const label = String(ev?.DS || ev?.E_NAME || ev?.NAME || '');
+            const parts = label.split(/\s+-\s+|\s+vs\.?\s+/i);
+            const h = parts[0]?.trim() || ev?.H || '';
+            const a = parts[1]?.trim() || ev?.A || '';
+            if (home && away && h && a) {
+                return areTeamNamesMatching(h, home) && areTeamNamesMatching(a, away);
+            }
+            const normLabel = normalizeTeamName(label);
+            return home && away && normLabel.includes(normalizeTeamName(home)) && normLabel.includes(normalizeTeamName(away));
+        });
+        const eid = matchEv?.ID || matchEv?.E_ID;
+        if (!eid) return null;
+
+        const evUrl = `https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetEvent?EVENTID=${encodeURIComponent(eid)}`;
+        const evData = await proxyManager.fetchJson(evUrl, {
+            ...proxyOpts,
+            timeoutMs: 4500,
+            headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' }
+        });
+        const picked = matchBet9jaOutcomeFromEvent(evData, sel.market, sel.pick);
+        if (!picked?.outcomeId) return null;
+        return {
+            ...sel,
+            eventId: String(eid),
+            marketId: picked.marketId,
+            outcomeId: picked.outcomeId,
+            odds: picked.odds || sel.odds
+        };
+    } catch {
+        return null;
+    }
+}
+
+async function resolveBetB2bEventForSelection(sel, host, proxyOpts) {
+    const { home, away } = splitEventTeams(sel);
+    const keyword = home || away;
+    if (!keyword) return null;
+    try {
+        const searchUrl = `https://${host}/service-api/LineFeed/Web_SearchZip?text=${encodeURIComponent(keyword)}&limit=15&lng=en`;
+        const data = await proxyManager.fetchJson(searchUrl, {
+            ...proxyOpts,
+            timeoutMs: 4500,
+            headers: { ...proxyOpts.headers, Referer: `https://${host}/en/` }
+        });
+        const events = data?.Value || [];
+        const matchEv = Array.isArray(events) && events.find(ev => {
+            const h = ev.O1 || ev.Opp1 || '';
+            const a = ev.O2 || ev.Opp2 || '';
+            return (home && away)
+                ? (areTeamNamesMatching(h, home) && areTeamNamesMatching(a, away))
+                : (areTeamNamesMatching(h, keyword) || areTeamNamesMatching(a, keyword));
+        });
+        const gameId = matchEv?.I || matchEv?.GameId;
+        if (!gameId) return null;
+
+        const mLower = String(sel.market || '').toLowerCase();
+        const pLower = String(sel.pick || '').toLowerCase();
+        let type = 1;
+        let param = 0;
+        if (/double\s*chance/i.test(mLower)) {
+            type = /1x/i.test(pLower) ? 4 : (/12/i.test(pLower) ? 5 : 6);
+        } else if (/over|under|total/i.test(mLower)) {
+            const lm = `${mLower} ${pLower}`.match(/(\d+(?:\.\d+)?)/);
+            param = lm ? Number(lm[1]) : 2.5;
+            type = /over/i.test(pLower) ? 9 : 10;
+        } else if (/gg|btts|both\s*teams/i.test(mLower)) {
+            type = /yes|gg/i.test(pLower) ? 180 : 181;
+        } else {
+            type = /^(x|draw)\b|\(x\)/i.test(pLower) ? 2 : (/^(2|away)\b|\(2\)|away\s*win/i.test(pLower) ? 3 : 1);
+        }
+        return {
+            ...sel,
+            eventId: gameId,
+            marketId: type,
+            outcomeId: param
+        };
+    } catch {
+        return null;
+    }
+}
+
+async function resolveSelectionsForTargetBookmaker(bookmakerId, selections = [], proxyOpts = {}) {
+    const id = String(bookmakerId || '').toLowerCase().trim();
+    const isSportyFamily = id === 'sportybet' || id === 'msport' || id === 'bangbet';
+    const isBet9ja = id === 'bet9ja';
+    const betB2bHosts = { '1xbet': '1xbet.com', '22bet': '22bet.com', melbet: 'melbet.com', paripesa: 'paripesa.com' };
+
+    return Promise.all(selections.map(async (sel) => {
+        const eid = String(sel.eventId || '');
+        if (isSportyFamily) {
+            if (eid.startsWith('sr:') && sel.marketId && sel.outcomeId) return sel;
+            const resolved = await resolveSportyEventForSelection(sel, proxyOpts);
+            return resolved || sel;
+        }
+        if (isBet9ja) {
+            if (eid && !eid.startsWith('sr:') && sel.outcomeId && String(sel.outcomeId).length > 3) return sel;
+            const resolved = await resolveBet9jaEventForSelection(sel, proxyOpts);
+            return resolved || sel;
+        }
+        if (betB2bHosts[id]) {
+            if (eid && !eid.startsWith('sr:') && Number.isFinite(Number(eid))) return sel;
+            const resolved = await resolveBetB2bEventForSelection(sel, betB2bHosts[id], proxyOpts);
+            return resolved || sel;
+        }
+        return sel;
+    }));
+}
 
 const SUPPORTED_BOOKMAKERS = [
     {
@@ -680,7 +927,9 @@ class BookingHookService {
             }
         };
 
-        const sportySelections = selections
+        const resolvedSelections = await resolveSelectionsForTargetBookmaker(id, selections, proxyOpts);
+
+        const sportySelections = resolvedSelections
             .filter(s => s.eventId && s.marketId && s.outcomeId)
             .map(s => ({
                 eventId: String(s.eventId),
@@ -721,8 +970,8 @@ class BookingHookService {
                 });
             }
         } else if (id === 'bet9ja') {
-            const b9Events = selections
-                .filter(s => s.outcomeId || s.eventId)
+            const b9Events = resolvedSelections
+                .filter(s => !String(s.eventId || '').startsWith('sr:') && (s.outcomeId || s.eventId))
                 .map(s => ({
                     S_ID: String(s.outcomeId || s.eventId),
                     E_ID: String(s.eventId || ''),
@@ -733,7 +982,7 @@ class BookingHookService {
                 tryEndpoints.push({
                     url: 'https://coupon.bet9ja.com/desktop/feapi/CouponAjax/SaveBookABetCoupon',
                     body: { S: b9Events, STAKE: 100 },
-                    headers: { Referer: 'https://sports.bet9ja.com/' },
+                    headers: { Referer: 'https://sports.bet9ja.com/', Origin: 'https://sports.bet9ja.com' },
                     extractCode: (res) => res?.D?.C || res?.D?.couponCode || res?.couponCode || null,
                     buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
                 });
@@ -741,8 +990,8 @@ class BookingHookService {
         } else if (id === '1xbet' || id === '22bet' || id === 'melbet' || id === 'paripesa') {
             const hostMap = { '1xbet': '1xbet.com', '22bet': '22bet.com', melbet: 'melbet.com', paripesa: 'paripesa.com' };
             const host = hostMap[id];
-            const b2bEvents = selections
-                .filter(s => s.eventId)
+            const b2bEvents = resolvedSelections
+                .filter(s => s.eventId && !String(s.eventId).startsWith('sr:'))
                 .map(s => ({
                     GameId: s.eventId,
                     Type: s.marketId || 1,
@@ -753,13 +1002,13 @@ class BookingHookService {
                 tryEndpoints.push({
                     url: `https://${host}/service-api/LiveFeed/SaveCoupon`,
                     body: { Events: b2bEvents, Sum: 100, CurrencyId: 1 },
-                    headers: { Referer: `https://${host}/en/` },
+                    headers: { Referer: `https://${host}/en/`, Origin: `https://${host}` },
                     extractCode: (res) => res?.Value?.Code || res?.Value?.CouponCode || res?.Code || null,
                     buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
                 });
             }
         } else if (id === 'betking') {
-            const bkSelections = selections.map(s => ({
+            const bkSelections = resolvedSelections.map(s => ({
                 EventId: s.eventId || '',
                 MarketId: s.marketId || '',
                 SelectionId: s.outcomeId || '',
@@ -773,7 +1022,7 @@ class BookingHookService {
                 buildUrl: (code) => `${bookie.baseUrl}${encodeURIComponent(code)}`
             });
         } else if (id === 'betway') {
-            const bwSelections = selections.map(s => ({
+            const bwSelections = resolvedSelections.map(s => ({
                 EventId: s.eventId || '',
                 MarketId: s.marketId || '',
                 OutcomeId: s.outcomeId || '',
@@ -794,12 +1043,12 @@ class BookingHookService {
                 code: null,
                 directUrl: null,
                 reason: bookie.liveExtractSupported
-                    ? 'missing_selection_ids_for_target'
+                    ? 'cross_provider_event_not_found'
                     : 'target_no_public_post_api'
             };
         }
 
-        const isSportradarIds = selections.some(s => String(s.eventId || '').startsWith('sr:'));
+        const isSportradarIds = resolvedSelections.some(s => String(s.eventId || '').startsWith('sr:'));
         if (isSportradarIds && (id === 'bet9ja' || id === '1xbet' || id === '22bet' || id === 'melbet' || id === 'paripesa')) {
             return {
                 created: false,
@@ -946,3 +1195,4 @@ module.exports.parseSportyStylePayload = parseSportyStylePayload;
 module.exports.parseBet9jaPayload = parseBet9jaPayload;
 module.exports.parseBetB2bPayload = parseBetB2bPayload;
 module.exports.translateMarketForBookmaker = translateMarketForBookmaker;
+module.exports.resolveSelectionsForTargetBookmaker = resolveSelectionsForTargetBookmaker;

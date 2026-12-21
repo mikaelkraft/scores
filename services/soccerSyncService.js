@@ -1673,6 +1673,10 @@ const TEAM_NAME_ALIASES = {
     'hok': 'hoek',
     'ol lyonnes': 'lyon',
     'ollyonnes': 'lyon',
+    'hamarkameratene': 'hamkam',
+    'ham-kam': 'hamkam',
+    'ham kam': 'hamkam',
+    'hamkam': 'hamkam',
     'as far': 'farrabat',
     'asfar': 'farrabat',
     'far': 'farrabat',
@@ -2300,6 +2304,8 @@ function cleanCompetitionName(name) {
     let cleaned = String(name).trim();
     // Collapse duplicate adjacent words: e.g. "Friendlies Friendlies" -> "Friendlies"
     cleaned = cleaned.replace(/\b([A-Za-z]+)(?:\s+\1\b)+/gi, '$1');
+    // Unify redundant country-prefixed Baller League UK titles ("England Baller League UK" -> "Baller League UK")
+    cleaned = cleaned.replace(/^england\s+(baller\s+league(?:\s+uk)?)$/i, '$1');
     return cleaned;
 }
 

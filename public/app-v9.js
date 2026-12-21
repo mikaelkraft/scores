@@ -1064,6 +1064,8 @@
         let cleaned = String(name).trim();
         // Collapse duplicate adjacent words: e.g. "Friendlies Friendlies" -> "Friendlies"
         cleaned = cleaned.replace(/\b([A-Za-z]+)(?:\s+\1\b)+/gi, '$1');
+        // Unify redundant country-prefixed Baller League UK titles ("England Baller League UK" -> "Baller League UK")
+        cleaned = cleaned.replace(/^england\s+(baller\s+league(?:\s+uk)?)$/i, '$1');
         return cleaned;
     }
 
@@ -1241,6 +1243,7 @@
             .replace(/\bstade\s+brestois\b|\bbrest\b/g, 'brest')
             .replace(/\bstade\s+de\s+reims\b|\breims\b/g, 'reims')
             .replace(/\bolympique\s+lyonnais\b|\bol\s+lyonnes\b|\blyon\b/g, 'lyon')
+            .replace(/\bhamarkameratene\b|\bham[-\s]?kam\b/g, 'hamkam')
             .replace(/\b(?:as\s+far(?:\s+rabat)?|far\s+rabat)\b/g, 'farrabat')
             .replace(/\b(?:fc\s+)?fleury(?:\s+91)?\b/g, 'fleury91')
             .replace(/\baustria\s+vienn?a\b|\baustria\s+wien\b/g, 'austriawien')
@@ -2600,6 +2603,20 @@
                 name = 'Première Ligue';
                 country = 'France';
             }
+        }
+        // Norway Eliteserien / Eliteserien Pro/Rel -> unify into nor.1 / Norwegian Eliteserien
+        if (slug.startsWith('nor.') || /eliteserien/i.test(name || '')) {
+            country = 'Norway';
+            if (/eliteserien/i.test(name || '')) {
+                slug = 'nor.1';
+                name = 'Norwegian Eliteserien';
+            }
+        }
+        // England Baller League UK / Baller League UK -> unify into eng.lower / Baller League UK
+        if (/baller\s+league/i.test(name || '')) {
+            country = 'England';
+            slug = 'eng.lower';
+            name = 'Baller League UK';
         }
         // "Scotland Scottish Cup" → Scottish Cup
         if ((slug === 'scottish.cup' || slug === 'sco.cup' || /scottish\s+cup/i.test(name || '')) && /scotland/i.test(country || name || '')) {

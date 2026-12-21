@@ -107,6 +107,77 @@ test('Booking Hook Service createLiveShareCode posts to bookmaker endpoint and r
     }
 });
 
+test('Booking Hook Service resolves cross-bookmaker SportyBet -> Bet9ja selections and creates live share code', async () => {
+    const proxyManager = require('../services/proxyManager');
+    const origFetchJson = proxyManager.fetchJson;
+    const origPostJson = proxyManager.postJson;
+
+    proxyManager.fetchJson = async (url) => {
+        if (url.includes('SearchEvents')) {
+            return {
+                D: {
+                    E: [
+                        { ID: '998877', DS: 'Rio Ave - Benfica' }
+                    ]
+                }
+            };
+        }
+        if (url.includes('GetEvent') && url.includes('998877')) {
+            return {
+                D: {
+                    O: {
+                        'S_1X2_2': { M_ID: '1', M_NAME: '1X2', S_ID: '55443322', SGN: '2', V: 1.48 }
+                    }
+                }
+            };
+        }
+        throw new Error('Unexpected fetchJson URL: ' + url);
+    };
+
+    proxyManager.postJson = async (url, payload) => {
+        if (url.includes('SaveBookABetCoupon')) {
+            const parsed = typeof payload === 'string' ? JSON.parse(payload) : payload;
+            assert.ok(Array.isArray(parsed.S));
+            assert.equal(parsed.S[0].E_ID, '998877');
+            assert.equal(parsed.S[0].S_ID, '55443322');
+            return { R: 'OK', D: { C: 'B9JA777' } };
+        }
+        throw new Error('Unexpected postJson URL: ' + url);
+    };
+
+    try {
+        const sportySelections = [
+            {
+                bookmaker: 'sportybet',
+                eventId: 'sr:match:551122',
+                marketId: '1',
+                outcomeId: '3',
+                homeTeam: 'Rio Ave FC',
+                awayTeam: 'Benfica',
+                event: 'Rio Ave FC vs Benfica',
+                market: '1X2',
+                pick: 'Away Win (2)',
+                odds: 1.5
+            }
+        ];
+
+        const resolved = await bookingHookService.resolveSelectionsForTargetBookmaker('bet9ja', sportySelections);
+        assert.equal(Array.isArray(resolved), true);
+        assert.equal(resolved.length, 1);
+        assert.equal(resolved[0].eventId, '998877');
+        assert.equal(resolved[0].outcomeId, '55443322');
+
+        const created = await bookingHookService.createLiveShareCode('bet9ja', sportySelections, { allowLiveInTest: true });
+        assert.equal(created.created, true);
+        assert.equal(created.code, 'B9JA777');
+        assert.ok(created.directUrl.includes('bet9ja.com'));
+        assert.ok(created.directUrl.includes('B9JA777'));
+    } finally {
+        proxyManager.fetchJson = origFetchJson;
+        proxyManager.postJson = origPostJson;
+    }
+});
+
 test('Flutterwave Service initiates mock checkout when live credentials not set', async () => {
     const payment = await flutterwaveService.initializePayment({
         tx_ref: 'tx_norra_test_123',

@@ -1333,6 +1333,8 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
     assert.equal(syncSvc.areTeamNamesMatching('Golden Arrows', 'Lamontville Golden Arrows', 'rsa.1', 'rsa.1'), true);
     assert.equal(syncSvc.areTeamNamesMatching('AS FAR', 'FAR Rabat', 'caf.confed', 'caf.confed'), true);
     assert.equal(syncSvc.areTeamNamesMatching('FC Fleury 91 W', 'FC Fleury 91', 'fra.w.1', 'fra.w.1'), true);
+    assert.equal(syncSvc.areTeamNamesMatching('Hamarkameratene', 'HamKam', 'nor.1', 'nor.1'), true);
+    assert.equal(syncSvc.cleanCompetitionName('England Baller League UK'), 'Baller League UK');
 
     // 2. footballApiController routes fast upstream game & ESPN summary fetches through proxyManager
     assert.ok(footballCtrl.includes('return proxyManager.fetchJson(url, {') && footballCtrl.includes('useProxy: !isBulkScoreboard'), 'fetchUpstreamJsonFast must route through proxyManager.fetchJson while keeping bulk ESPN/LiveScore board builds direct');
