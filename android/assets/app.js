@@ -2532,7 +2532,7 @@
             aus: 'Australia', nzl: 'New Zealand', jpn: 'Japan',
             chn: 'China', kor: 'South Korea', ksa: 'Saudi Arabia', sau: 'Saudi Arabia',
             ind: 'India', idn: 'Indonesia', tha: 'Thailand', mys: 'Malaysia', sgp: 'Singapore', vnm: 'Vietnam',
-            qat: 'Qatar', uae: 'UAE', irn: 'Iran', irq: 'Iraq', jor: 'Jordan', bhr: 'Bahrain', kwt: 'Kuwait', omn: 'Oman', oma: 'Oman', uzb: 'Uzbekistan', phi: 'Philippines', vie: 'Vietnam', smr: 'San Marino', ner: 'Niger', bul: 'Bulgaria',
+            qat: 'Qatar', uae: 'UAE', irn: 'Iran', irq: 'Iraq', jor: 'Jordan', bhr: 'Bahrain', kwt: 'Kuwait', omn: 'Oman', oma: 'Oman', lbn: 'Lebanon', uzb: 'Uzbekistan', phi: 'Philippines', vie: 'Vietnam', smr: 'San Marino', ner: 'Niger', bul: 'Bulgaria',
             egy: 'Egypt', rsa: 'South Africa', nga: 'Nigeria', mar: 'Morocco', gha: 'Ghana', ken: 'Kenya', uga: 'Uganda', sen: 'Senegal',
             tza: 'Tanzania', zmb: 'Zambia', zwe: 'Zimbabwe', eth: 'Ethiopia',
             rwa: 'Rwanda', cod: 'DR Congo', cmr: 'Cameroon', civ: 'Ivory Coast',

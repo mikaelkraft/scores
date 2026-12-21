@@ -1344,6 +1344,12 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
     assert.equal(syncSvc.cleanCompetitionName("Women's Super League", 'eng.w.1', 'England'), "Women's Super League");
     assert.equal(syncSvc.cleanCompetitionName("UEFA Women's Champions League", 'uefa.w.champions', 'International'), "UEFA Women's Champions League");
     assert.equal(syncSvc.cleanCompetitionName('A-League Women', 'aus.w.1', 'Australia'), 'A-League Women');
+    assert.equal(syncSvc.resolveLeagueSlug('Qatar Stars League', 'Qatar'), 'qat.1');
+    assert.equal(syncSvc.resolveLeagueSlug('Amir Cup', 'Qatar'), 'qat.cup');
+    assert.equal(syncSvc.resolveLeagueSlug('Premier League', 'Bahrain'), 'bhr.1');
+    assert.equal(syncSvc.resolveLeagueSlug("King's Cup", 'Bahrain'), 'bhr.cup');
+    assert.equal(syncSvc.resolveLeagueSlug('Professional League', 'Oman'), 'omn.1');
+    assert.ok(syncSvc.LIVESCORE_STAGE_TABLE_MAP['qat.1'] && syncSvc.LIVESCORE_STAGE_TABLE_MAP['bhr.1'] && syncSvc.LIVESCORE_STAGE_TABLE_MAP['omn.1']);
 
     // 2. footballApiController routes fast upstream game & ESPN summary fetches through proxyManager
     assert.ok(footballCtrl.includes('return proxyManager.fetchJson(url, {') && footballCtrl.includes('useProxy: !isBulkScoreboard'), 'fetchUpstreamJsonFast must route through proxyManager.fetchJson while keeping bulk ESPN/LiveScore board builds direct');

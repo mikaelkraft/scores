@@ -239,7 +239,19 @@ const TARGET_LEAGUES = [
     { slug: 'afc.saff', name: 'SAFF Championship', abbreviation: 'SAFF', country: 'Asia', kind: 'international', sort_order: 162, logo: 'https://flagcdn.com/w80/un.png' },
     { slug: 'srb.1', name: 'Serbian SuperLiga', abbreviation: 'SuperLiga', country: 'Serbia', kind: 'club', sort_order: 163, logo: 'https://flagcdn.com/w80/rs.png' },
     { slug: 'srb.lower', name: 'Serbian Prva Liga', abbreviation: 'Prva Liga', country: 'Serbia', kind: 'club', sort_order: 164, logo: 'https://flagcdn.com/w80/rs.png' },
-    { slug: 'mex.lower', name: 'Liga Premier de México', abbreviation: 'Liga Premier', country: 'Mexico', kind: 'club', sort_order: 165, logo: 'https://flagcdn.com/w80/mx.png' }
+    { slug: 'mex.lower', name: 'Liga Premier de México', abbreviation: 'Liga Premier', country: 'Mexico', kind: 'club', sort_order: 165, logo: 'https://flagcdn.com/w80/mx.png' },
+    { slug: 'qat.2', name: 'Qatar Second Division', abbreviation: 'QSL 2', country: 'Qatar', kind: 'club', sort_order: 166 },
+    { slug: 'qat.cup', name: 'Qatar Amir Cup', abbreviation: 'Amir Cup', country: 'Qatar', kind: 'cup', sort_order: 167 },
+    { slug: 'bhr.2', name: 'Bahraini Second Division', abbreviation: 'Bahrain 2nd', country: 'Bahrain', kind: 'club', sort_order: 168 },
+    { slug: 'bhr.cup', name: "Bahrain King's Cup", abbreviation: "King's Cup", country: 'Bahrain', kind: 'cup', sort_order: 169 },
+    { slug: 'omn.1', name: 'Oman Professional League', abbreviation: 'Oman PL', country: 'Oman', kind: 'club', sort_order: 170 },
+    { slug: 'lbn.1', name: 'Lebanese Premier League', abbreviation: 'Lebanon PL', country: 'Lebanon', kind: 'club', sort_order: 171 },
+    { slug: 'geo.1', name: 'Georgian Erovnuli Liga', abbreviation: 'Erovnuli Liga', country: 'Georgia', kind: 'club', sort_order: 172 },
+    { slug: 'hun.1', name: 'Hungarian NB I', abbreviation: 'NB I', country: 'Hungary', kind: 'club', sort_order: 173 },
+    { slug: 'alb.1', name: 'Albanian Kategoria Superiore', abbreviation: 'Superiore', country: 'Albania', kind: 'club', sort_order: 174 },
+    { slug: 'mkd.1', name: 'North Macedonian First League', abbreviation: '1. MFL', country: 'North Macedonia', kind: 'club', sort_order: 175 },
+    { slug: 'svk.1', name: 'Slovak Niké Liga', abbreviation: 'Niké Liga', country: 'Slovakia', kind: 'club', sort_order: 176 },
+    { slug: 'svn.1', name: 'Slovenian PrvaLiga', abbreviation: 'PrvaLiga', country: 'Slovenia', kind: 'club', sort_order: 177 }
 ];
 
 const LIVESCORE_STAGE_TABLE_MAP = {
@@ -259,6 +271,15 @@ const LIVESCORE_STAGE_TABLE_MAP = {
     // Americas / Asia / Middle East
     'bra.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/brazil/serie-a/1',
     'ksa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/saudi-arabia/saudi-professional-league/1',
+    'qat.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/qatar/qatar-stars-league/1',
+    'bhr.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/bahrain/premier-league/1',
+    'omn.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/oman/professional-league/1',
+    'kwt.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/kuwait/premier-league/1',
+    'jor.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/jordan/pro-league/1',
+    'isr.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/israel/premier-league/1',
+    'hun.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/hungary/nb-i/1',
+    'kaz.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/kazakhstan/premier-league/1',
+    'geo.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/georgia/erovnuli-liga/1',
     // Africa
     'nga.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/nigeria/npfl/1',
     'gha.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/ghana/premier-league/1',
@@ -2965,9 +2986,19 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         return 'ksa.1';
     }
     if (country.includes('kuwait') || text.includes('kwt.1')) return 'kwt.1';
-    if (country.includes('bahrain') || text.includes('bhr.1')) return 'bhr.1';
+    if (country.includes('bahrain') || text.includes('bhr.')) {
+        if (text.includes('cup') || text.includes('king')) return 'bhr.cup';
+        if (text.includes('bhr.2') || /second\s+division|2nd\s+division/i.test(text)) return 'bhr.2';
+        return 'bhr.1';
+    }
     if (country.includes('emirates') || country.includes('uae') || text.includes('uae.1')) return 'uae.1';
-    if (country.includes('qatar') || text.includes('qat.1')) return 'qat.1';
+    if (country.includes('qatar') || text.includes('qat.')) {
+        if (text.includes('amir') || text.includes('cup')) return 'qat.cup';
+        if (text.includes('qat.2') || /second\s+division|2nd\s+division/i.test(text)) return 'qat.2';
+        return 'qat.1';
+    }
+    if (country.includes('oman') || text.includes('omn.1')) return 'omn.1';
+    if (country.includes('lebanon') || text.includes('lbn.1')) return 'lbn.1';
     if (country.includes('iraq') || text.includes('irq.1')) return 'irq.1';
     if (country.includes('jordan') || text.includes('jor.1')) return 'jor.1';
     if (country.includes('iran') || text.includes('irn.1') || text.includes('persepolis') || text.includes('esteghlal')) return 'irn.1';

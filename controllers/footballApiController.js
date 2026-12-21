@@ -458,6 +458,7 @@ function inferMatchCountry(m) {
     if (slug.startsWith('irq.')) return 'Iraq';
     if (slug.startsWith('jor.')) return 'Jordan';
     if (slug.startsWith('omn.')) return 'Oman';
+    if (slug.startsWith('lbn.')) return 'Lebanon';
     if (slug.startsWith('uzb.')) return 'Uzbekistan';
     if (slug.startsWith('mar.')) return 'Morocco';
     if (slug.startsWith('dza.')) return 'Algeria';
