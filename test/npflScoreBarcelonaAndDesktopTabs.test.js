@@ -1335,6 +1335,15 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
     assert.equal(syncSvc.areTeamNamesMatching('FC Fleury 91 W', 'FC Fleury 91', 'fra.w.1', 'fra.w.1'), true);
     assert.equal(syncSvc.areTeamNamesMatching('Hamarkameratene', 'HamKam', 'nor.1', 'nor.1'), true);
     assert.equal(syncSvc.cleanCompetitionName('England Baller League UK'), 'Baller League UK');
+    assert.equal(syncSvc.cleanCompetitionName('1st Division', 'cyp.1', 'Cyprus'), 'Cyprus 1st Division');
+    assert.equal(syncSvc.cleanCompetitionName('Liga F', 'esp.w.1', 'Spain'), 'Liga F (Women)');
+    assert.equal(syncSvc.cleanCompetitionName('Frauen-Bundesliga', 'ger.w.1', 'Germany'), 'Frauen-Bundesliga (Women)');
+    assert.equal(syncSvc.cleanCompetitionName('Fraun Bundesliga', '', 'Germany'), 'Fraun Bundesliga (Women)');
+    assert.equal(syncSvc.cleanCompetitionName('Liga MX Femenil', 'mex.w.1', 'Mexico'), 'Liga MX Femenil (Women)');
+    assert.equal(syncSvc.cleanCompetitionName('Liga MX Femenil: Apertura', 'mex.w.1', 'Mexico'), 'Liga MX Femenil (Women): Apertura');
+    assert.equal(syncSvc.cleanCompetitionName("Women's Super League", 'eng.w.1', 'England'), "Women's Super League");
+    assert.equal(syncSvc.cleanCompetitionName("UEFA Women's Champions League", 'uefa.w.champions', 'International'), "UEFA Women's Champions League");
+    assert.equal(syncSvc.cleanCompetitionName('A-League Women', 'aus.w.1', 'Australia'), 'A-League Women');
 
     // 2. footballApiController routes fast upstream game & ESPN summary fetches through proxyManager
     assert.ok(footballCtrl.includes('return proxyManager.fetchJson(url, {') && footballCtrl.includes('useProxy: !isBulkScoreboard'), 'fetchUpstreamJsonFast must route through proxyManager.fetchJson while keeping bulk ESPN/LiveScore board builds direct');

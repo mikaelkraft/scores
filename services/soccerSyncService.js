@@ -160,21 +160,22 @@ const TARGET_LEAGUES = [
     { slug: 'jor.1', name: 'Jordanian Pro League', abbreviation: 'Pro League', country: 'Jordan', kind: 'club', sort_order: 95 },
     { slug: 'bhr.1', name: 'Bahraini Premier League', abbreviation: 'Premier League', country: 'Bahrain', kind: 'club', sort_order: 96 },
     { slug: 'isl.1', name: 'Icelandic Besta deild', abbreviation: 'Besta deild', country: 'Iceland', kind: 'club', sort_order: 97 },
-    { slug: 'esp.w.1', name: 'Liga F', abbreviation: 'Liga F', country: 'Spain', kind: 'club', sort_order: 98 },
-    { slug: 'ger.w.1', name: 'Frauen-Bundesliga', abbreviation: 'Frauen-BL', country: 'Germany', kind: 'club', sort_order: 99 },
-    { slug: 'fra.w.1', name: 'Première Ligue', abbreviation: 'D1 Arkema', country: 'France', kind: 'club', sort_order: 100 },
-    { slug: 'ita.w.1', name: 'Serie A Femminile', abbreviation: 'Serie A Fem', country: 'Italy', kind: 'club', sort_order: 101 },
+    { slug: 'cyp.1', name: 'Cyprus 1st Division', abbreviation: 'Cyprus 1st Div', country: 'Cyprus', kind: 'club', sort_order: 97 },
+    { slug: 'esp.w.1', name: 'Liga F (Women)', abbreviation: 'Liga F', country: 'Spain', kind: 'club', sort_order: 98 },
+    { slug: 'ger.w.1', name: 'Frauen-Bundesliga (Women)', abbreviation: 'Frauen-BL', country: 'Germany', kind: 'club', sort_order: 99 },
+    { slug: 'fra.w.1', name: 'Première Ligue (Women)', abbreviation: 'D1 Arkema', country: 'France', kind: 'club', sort_order: 100 },
+    { slug: 'ita.w.1', name: 'Serie A Femminile (Women)', abbreviation: 'Serie A Fem', country: 'Italy', kind: 'club', sort_order: 101 },
     { slug: 'uefa.w.champions', name: 'UEFA Women\'s Champions League', abbreviation: 'UWCL', country: 'International', kind: 'club', sort_order: 102 },
-    { slug: 'eng.w.cup', name: 'WSL Players Cup', abbreviation: 'WSL Cup', country: 'England', kind: 'cup', sort_order: 103 },
+    { slug: 'eng.w.cup', name: 'WSL Players Cup (Women)', abbreviation: 'WSL Cup', country: 'England', kind: 'cup', sort_order: 103 },
     { slug: 'eng.w.fa', name: 'Women\'s FA Cup', abbreviation: 'Women\'s FA Cup', country: 'England', kind: 'cup', sort_order: 104 },
     { slug: 'aus.w.1', name: 'A-League Women', abbreviation: 'A-League W', country: 'Australia', kind: 'club', sort_order: 105 },
-    { slug: 'mex.w.1', name: 'Liga MX Femenil', abbreviation: 'Liga MX Fem', country: 'Mexico', kind: 'club', sort_order: 106 },
+    { slug: 'mex.w.1', name: 'Liga MX Femenil (Women)', abbreviation: 'Liga MX Fem', country: 'Mexico', kind: 'club', sort_order: 106 },
     { slug: 'jpn.w.1', name: "Japan Women's WE League", abbreviation: 'WE League', country: 'Japan', kind: 'club', sort_order: 107 },
     { slug: 'sui.w.1', name: 'Swiss Women\'s Super League', abbreviation: 'Swiss WSL', country: 'Switzerland', kind: 'club', sort_order: 107 },
     { slug: 'bel.w.1', name: 'Belgian Super League Women', abbreviation: 'Super League W', country: 'Belgium', kind: 'club', sort_order: 108 },
     { slug: 'sco.w.1', name: 'Scottish Women\'s Premier League', abbreviation: 'SWPL', country: 'Scotland', kind: 'club', sort_order: 109 },
-    { slug: 'bra.w.1', name: 'Brasileirão Feminino', abbreviation: 'Brasileirão Fem', country: 'Brazil', kind: 'club', sort_order: 110 },
-    { slug: 'usa.w.usl', name: 'USL Super League', abbreviation: 'USL Super League', country: 'United States', kind: 'club', sort_order: 110 },
+    { slug: 'bra.w.1', name: 'Brasileirão Feminino (Women)', abbreviation: 'Brasileirão Fem', country: 'Brazil', kind: 'club', sort_order: 110 },
+    { slug: 'usa.w.usl', name: 'USL Super League (Women)', abbreviation: 'USL Super League', country: 'United States', kind: 'club', sort_order: 110 },
     { slug: 'w.international', name: 'Women\'s International Football', abbreviation: 'Women Intl', country: 'International', kind: 'international', sort_order: 111 },
     { slug: 'eng.u21', name: 'Premier League 2', abbreviation: 'PL2 / U21', country: 'England', kind: 'club', sort_order: 112 },
     { slug: 'eng.5', name: 'National League', abbreviation: 'National League', country: 'England', kind: 'club', sort_order: 104 },
@@ -2299,13 +2300,43 @@ function resolveTurkishTierFromTeams(homeName = '', awayName = '', currentSlug =
     return currentSlug;
 }
 
-function cleanCompetitionName(name) {
+function cleanCompetitionName(name, slug = '', country = '') {
     if (!name) return '';
     let cleaned = String(name).trim();
     // Collapse duplicate adjacent words: e.g. "Friendlies Friendlies" -> "Friendlies"
     cleaned = cleaned.replace(/\b([A-Za-z]+)(?:\s+\1\b)+/gi, '$1');
     // Unify redundant country-prefixed Baller League UK titles ("England Baller League UK" -> "Baller League UK")
     cleaned = cleaned.replace(/^england\s+(baller\s+league(?:\s+uk)?)$/i, '$1');
+
+    // Cyprus 1st Division / 2nd Division / Cup
+    const sLower = String(slug || '').toLowerCase();
+    const cLower = String(country || '').toLowerCase();
+    if (sLower.startsWith('cyp.') || cLower.includes('cyprus')) {
+        if (/^(?:cyprus\s+)?(?:1st|first|1\.)\s*division$/i.test(cleaned) || /^cypriot\s+first\s+division$/i.test(cleaned)) {
+            cleaned = 'Cyprus 1st Division';
+        } else if (/^(?:cyprus\s+)?(?:2nd|second|2\.)\s*division$/i.test(cleaned)) {
+            cleaned = 'Cyprus 2nd Division';
+        } else if (/^cup$/i.test(cleaned)) {
+            cleaned = 'Cyprus Cup';
+        }
+    }
+
+    // Append (Women) to non-English / unlabelled women's competitions unless "Women" / "Women's" is already in the name
+    const hasWomenWord = /\bwomen(?:'s|s)?\b/i.test(cleaned);
+    const isWomenSlug = /(?:^|\.)w(?:\.|$)|wchampions/i.test(sLower);
+    const isWomenKeyword = /\b(?:femenil|femminile|femenina|femenino|feminino|feminina|frauen|fraun|féminine|feminine|vrouwen|damallsvenskan|toppserien|kvinner|naisten|kansallinen|kobiet|kad[ıi]n|nadeshiko|liga\s*f|premi[eè]re\s+ligue|d1\s+arkema|nwsl|wsl)\b|frauen[-\s]?bundesliga/i.test(cleaned);
+    if (!hasWomenWord && (isWomenSlug || isWomenKeyword)) {
+        if (/\s*\(W\)\s*$/i.test(cleaned)) {
+            cleaned = cleaned.replace(/\s*\(W\)\s*$/i, ' (Women)');
+        } else if (cleaned.includes(':')) {
+            const colonIdx = cleaned.indexOf(':');
+            const base = cleaned.slice(0, colonIdx).trim();
+            const rest = cleaned.slice(colonIdx);
+            cleaned = `${base} (Women)${rest}`;
+        } else {
+            cleaned = `${cleaned} (Women)`;
+        }
+    }
     return cleaned;
 }
 
@@ -5041,12 +5072,12 @@ async function syncLiveScoreInPlay() {
             } else {
                 displayName = leagueName.replace(/^international\s+/i, '');
             }
-            displayName = cleanCompetitionName(displayName);
+            displayName = cleanCompetitionName(displayName, targetSlug, country);
 
             const leagueDef = TARGET_LEAGUES.find(l => l.slug === targetSlug) || {
                 slug: targetSlug,
                 name: displayName,
-                abbreviation: cleanCompetitionName(leagueName).slice(0, 16),
+                abbreviation: cleanCompetitionName(leagueName, targetSlug, country).slice(0, 16),
                 country: (cLower === 'international' || cLower === 'world') ? 'International' : country,
                 kind: 'club'
             };

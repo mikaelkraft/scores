@@ -63,22 +63,51 @@ const COUNTRY_OVERRIDE_BY_LEAGUE = {
     'uefa.champions': 'Other'
 };
 
-function cleanCompetitionName(name) {
+function cleanCompetitionName(name, slug = '', country = '') {
     if (!name) return '';
     let cleaned = String(name).trim();
     // Collapse duplicate adjacent words: e.g. "Friendlies Friendlies" -> "Friendlies"
     cleaned = cleaned.replace(/\b([A-Za-z]+)(?:\s+\1\b)+/gi, '$1');
+    cleaned = cleaned.replace(/^england\s+(baller\s+league(?:\s+uk)?)$/i, '$1');
+
+    const sLower = String(slug || '').toLowerCase();
+    const cLower = String(country || '').toLowerCase();
+    if (sLower.startsWith('cyp.') || cLower.includes('cyprus')) {
+        if (/^(?:cyprus\s+)?(?:1st|first|1\.)\s*division$/i.test(cleaned) || /^cypriot\s+first\s+division$/i.test(cleaned)) {
+            cleaned = 'Cyprus 1st Division';
+        } else if (/^(?:cyprus\s+)?(?:2nd|second|2\.)\s*division$/i.test(cleaned)) {
+            cleaned = 'Cyprus 2nd Division';
+        } else if (/^cup$/i.test(cleaned)) {
+            cleaned = 'Cyprus Cup';
+        }
+    }
+
+    const hasWomenWord = /\bwomen(?:'s|s)?\b/i.test(cleaned);
+    const isWomenSlug = /(?:^|\.)w(?:\.|$)|wchampions/i.test(sLower);
+    const isWomenKeyword = /\b(?:femenil|femminile|femenina|femenino|feminino|feminina|frauen|fraun|féminine|feminine|vrouwen|damallsvenskan|toppserien|kvinner|naisten|kansallinen|kobiet|kad[ıi]n|nadeshiko|liga\s*f|premi[eè]re\s+ligue|d1\s+arkema|nwsl|wsl)\b|frauen[-\s]?bundesliga/i.test(cleaned);
+    if (!hasWomenWord && (isWomenSlug || isWomenKeyword)) {
+        if (/\s*\(W\)\s*$/i.test(cleaned)) {
+            cleaned = cleaned.replace(/\s*\(W\)\s*$/i, ' (Women)');
+        } else if (cleaned.includes(':')) {
+            const colonIdx = cleaned.indexOf(':');
+            const base = cleaned.slice(0, colonIdx).trim();
+            const rest = cleaned.slice(colonIdx);
+            cleaned = `${base} (Women)${rest}`;
+        } else {
+            cleaned = `${cleaned} (Women)`;
+        }
+    }
     return cleaned;
 }
 
-function cleanLeagueName(name) {
+function cleanLeagueName(name, slug = '', country = '') {
     if (!name) return '';
     let cleaned = String(name)
         .replace(/^international\s*[-–:/]\s*/i, '')
         .replace(/^international\s+clubs\s*[-–:/]\s*/i, '')
         .replace(/^international\s+/i, '')
         .trim();
-    return cleanCompetitionName(cleaned);
+    return cleanCompetitionName(cleaned, slug, country);
 }
 
 function inferLeagueCountry(league) {
@@ -146,7 +175,7 @@ function serializeLeague(league) {
     return {
         id: league.source?.source_id || league.slug,
         uid: league.source?.source_id ? `s:600~l:${league.source.source_id}` : undefined,
-        name: cleanLeagueName(league.name),
+        name: cleanLeagueName(league.name, league.slug, inferLeagueCountry(league)),
         abbreviation: league.abbreviation,
         slug: league.slug,
         country: inferLeagueCountry(league),
