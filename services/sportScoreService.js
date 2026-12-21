@@ -36,7 +36,8 @@ function fetchJson(url, timeoutMs = 6000) {
             Accept: 'application/json',
             'Accept-Encoding': 'gzip, deflate'
         },
-        timeoutMs
+        timeoutMs,
+        raceProxy: true
     }).catch(() => null);
 }
 

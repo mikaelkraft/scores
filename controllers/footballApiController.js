@@ -38,18 +38,14 @@ async function fetchOnDemandDateMatches(dateKey) {
     }
     try {
         const { normalizeCountryName, resolveLeagueSlug, demoteIfNotTopFlight, inferCountryFromTeamNames, TARGET_LEAGUES } = require('../services/soccerSyncService');
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 6500);
-        const res = await fetch(`https://prod-public-api.livescore.com/v1/api/app/date/soccer/${dateKey}/0`, {
-            signal: ctrl.signal,
+        const data = await proxyManager.fetchJson(`https://prod-public-api.livescore.com/v1/api/app/date/soccer/${dateKey}/0`, {
+            timeoutMs: 4500,
+            raceProxy: true,
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
                 'Accept': 'application/json'
             }
-        });
-        clearTimeout(timer);
-        if (!res.ok) return [];
-        const data = await res.json().catch(() => null);
+        }).catch(() => null);
         if (!data || !Array.isArray(data.Stages)) return [];
 
         const out = [];
@@ -789,15 +785,16 @@ async function supplementTopLeaguesFromEspn(matches, dateKey) {
     if (!need.length) return list;
 
     const dates = [String(dateKey || '').replace(/-/g, '')];
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4500);
     try {
         await Promise.all(need.map(async (slug) => {
             try {
                 const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${dates[0]}`;
-                const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'NorraScores/1.0' } });
-                if (!res.ok) return;
-                const data = await res.json();
+                const data = await proxyManager.fetchJson(url, {
+                    timeoutMs: 4000,
+                    raceProxy: true,
+                    headers: { 'User-Agent': 'NorraScores/1.0' }
+                }).catch(() => null);
+                if (!data) return;
                 const events = data.events || [];
                 for (const ev of events) {
                     const comp = (ev.competitions || [])[0] || {};
@@ -864,9 +861,7 @@ async function supplementTopLeaguesFromEspn(matches, dateKey) {
                 }
             } catch (_) { /* skip league */ }
         }));
-    } finally {
-        clearTimeout(timer);
-    }
+    } catch (_) { /* skip */ }
     return list;
 }
 
@@ -6413,7 +6408,7 @@ async function getLeagueLeaders(leagueSlug) {
     // 1) Prefer ESPN official statistics (accurate top-flight scorers)
     try {
         const espnUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(slug)}/statistics`;
-        const espn = await fetchUpstreamJsonFast(espnUrl, 6000).catch(() => null);
+        const espn = await fetchUpstreamJsonFast(espnUrl, 5000, { raceProxy: true }).catch(() => null);
         const cats = espn?.stats || [];
         const goalsCat = cats.find(c => /goal/i.test(String(c.name || c.displayName || ''))) || cats[0];
         const assistsCat = cats.find(c => /assist/i.test(String(c.name || c.displayName || '')));
@@ -7194,7 +7189,8 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
             try {
                 const inc = await fetchUpstreamJsonFast(
                     `https://prod-public-api.livescore.com/v1/api/app/incidents/soccer/${validLsId}`,
-                    1800
+                    3500,
+                    { raceProxy: true }
                 );
                 const rawIncs = inc?.Incs || inc?.Incidents || inc?.incidents || [];
                 const rows = Array.isArray(rawIncs)

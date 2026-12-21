@@ -542,7 +542,7 @@ async function getCachedOrFetchLiveScoreStages() {
     const yesterdayStr = formatDateToScoreboard(new Date(now.getTime() - 86400000));
 
     const [liveData, dateData, tomorrowData, yesterdayData] = await Promise.all([
-        fetchJson('https://prod-public-api.livescore.com/v1/api/app/live/soccer/0').catch(() => null),
+        fetchJson('https://prod-public-api.livescore.com/v1/api/app/live/soccer/0', { timeoutMs: 5000, raceProxy: true }).catch(() => null),
         fetchJson(`https://prod-public-api.livescore.com/v1/api/app/date/soccer/${todayStr}/0`).catch(() => null),
         fetchJson(`https://prod-public-api.livescore.com/v1/api/app/date/soccer/${tomorrowStr}/0`).catch(() => null),
         fetchJson(`https://prod-public-api.livescore.com/v1/api/app/date/soccer/${yesterdayStr}/0`).catch(() => null)
@@ -3592,9 +3592,9 @@ async function fetchEspnMatchDetails(leagueSlug, eventId) {
     const cleanEid = String(eventId).trim();
     try {
         // Universal /all/summary works for all ESPN football matches worldwide and prevents 400s
-        let data = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(cleanEid)}`).catch(() => null);
+        let data = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(cleanEid)}`, { timeoutMs: 3800, raceProxy: true }).catch(() => null);
         if (!data && leagueSlug && leagueSlug !== 'all') {
-            data = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueSlug)}/summary?event=${encodeURIComponent(cleanEid)}`).catch(() => null);
+            data = await fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueSlug)}/summary?event=${encodeURIComponent(cleanEid)}`, { timeoutMs: 3800, raceProxy: true }).catch(() => null);
         }
         if (!data) return null;
 
