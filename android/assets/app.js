@@ -8648,9 +8648,43 @@
         }
     }
 
+    function getAuthBearerToken() {
+        try {
+            return localStorage.getItem('norra_user_token')
+                || localStorage.getItem('norra_admin_token')
+                || localStorage.getItem('admin_token')
+                || '';
+        } catch {
+            return '';
+        }
+    }
+
+    function formatQuotaLabel(quotaRemaining, quotaLimit, tier) {
+        if (quotaLimit === 'unlimited' || Number(quotaRemaining) >= 999999) {
+            const labelTier = tier && tier !== 'web_free' ? tier.toUpperCase() : 'PRO';
+            return `Unlimited conversions (${labelTier})`;
+        }
+        return `${quotaRemaining} daily conversions remaining`;
+    }
+
     function initBookingConverter() {
         const form = document.getElementById('booking-converter-form');
         if (!form) return;
+
+        const initToken = getAuthBearerToken();
+        const initQuotaEl = document.getElementById('converter-quota-text');
+        if (initToken && initQuotaEl) {
+            fetch('/api/v1/booking/quota', {
+                headers: { 'Authorization': `Bearer ${initToken}` }
+            })
+                .then(r => r.ok ? r.json() : null)
+                .then(q => {
+                    if (q && q.quotaRemaining !== undefined) {
+                        initQuotaEl.textContent = formatQuotaLabel(q.quotaRemaining, q.quotaLimit, q.tier);
+                    }
+                })
+                .catch(() => {});
+        }
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -8683,12 +8717,17 @@
             }
 
             try {
+                const authToken = getAuthBearerToken();
+                const reqHeaders = {
+                    'Content-Type': 'application/json',
+                    'x-device-id': deviceId
+                };
+                if (authToken) {
+                    reqHeaders['Authorization'] = `Bearer ${authToken}`;
+                }
                 const res = await fetch('/api/v1/booking/convert', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-device-id': deviceId
-                    },
+                    headers: reqHeaders,
                     body: JSON.stringify({
                         sourceCode: code,
                         fromBookmaker,
@@ -8720,7 +8759,7 @@
                 }
 
                 if (quotaText && data.quotaRemaining !== undefined) {
-                    quotaText.textContent = `${data.quotaRemaining} daily conversions remaining`;
+                    quotaText.textContent = formatQuotaLabel(data.quotaRemaining, data.quotaLimit, data.tier);
                 }
 
                 const isLiveCreated = data.liveCreated === true && Boolean(data.convertedCode);

@@ -113,21 +113,34 @@ test('Booking Hook Service resolves cross-bookmaker SportyBet -> Bet9ja selectio
     const origPostJson = proxyManager.postJson;
 
     proxyManager.fetchJson = async (url) => {
-        if (url.includes('SearchEvents')) {
+        if (url.includes('GetSports')) {
             return {
+                R: 'OK',
                 D: {
-                    E: [
-                        { ID: '998877', DS: 'Rio Ave - Benfica' }
-                    ]
+                    PAL: {
+                        '1': {
+                            SG: {
+                                '10924': {
+                                    SG_LANG: { en: 'Portugal' },
+                                    G: { '170001': { G_DESC: 'Primeira Liga' } }
+                                }
+                            }
+                        }
+                    }
                 }
             };
         }
-        if (url.includes('GetEvent') && url.includes('998877')) {
+        if (url.includes('GetEventsInGroupV2') && url.includes('170001')) {
             return {
+                R: 'OK',
                 D: {
-                    O: {
-                        'S_1X2_2': { M_ID: '1', M_NAME: '1X2', S_ID: '55443322', SGN: '2', V: 1.48 }
-                    }
+                    E: [
+                        {
+                            ID: '998877',
+                            DS: 'Rio Ave - Benfica',
+                            O: { 'S_1X2_1': '5.80', 'S_1X2_X': '4.10', 'S_1X2_2': '1.48' }
+                        }
+                    ]
                 }
             };
         }
@@ -139,7 +152,7 @@ test('Booking Hook Service resolves cross-bookmaker SportyBet -> Bet9ja selectio
             const parsed = typeof payload === 'string' ? JSON.parse(payload) : payload;
             assert.ok(Array.isArray(parsed.S));
             assert.equal(parsed.S[0].E_ID, '998877');
-            assert.equal(parsed.S[0].S_ID, '55443322');
+            assert.equal(parsed.S[0].S_ID, 'S_1X2_2');
             return { R: 'OK', D: { C: 'B9JA777' } };
         }
         throw new Error('Unexpected postJson URL: ' + url);
@@ -155,6 +168,7 @@ test('Booking Hook Service resolves cross-bookmaker SportyBet -> Bet9ja selectio
                 homeTeam: 'Rio Ave FC',
                 awayTeam: 'Benfica',
                 event: 'Rio Ave FC vs Benfica',
+                league: 'Primeira Liga',
                 market: '1X2',
                 pick: 'Away Win (2)',
                 odds: 1.5
@@ -165,7 +179,7 @@ test('Booking Hook Service resolves cross-bookmaker SportyBet -> Bet9ja selectio
         assert.equal(Array.isArray(resolved), true);
         assert.equal(resolved.length, 1);
         assert.equal(resolved[0].eventId, '998877');
-        assert.equal(resolved[0].outcomeId, '55443322');
+        assert.equal(resolved[0].outcomeId, 'S_1X2_2');
 
         const created = await bookingHookService.createLiveShareCode('bet9ja', sportySelections, { allowLiveInTest: true });
         assert.equal(created.created, true);
@@ -175,6 +189,66 @@ test('Booking Hook Service resolves cross-bookmaker SportyBet -> Bet9ja selectio
     } finally {
         proxyManager.fetchJson = origFetchJson;
         proxyManager.postJson = origPostJson;
+    }
+});
+
+test('Booking Controller activates authenticated user JWT tier limits on /api/v1/booking/quota and /convert', async () => {
+    const express = require('express');
+    const http = require('http');
+    const { generateToken } = require('../middleware/auth');
+    const User = require('../models/user');
+    const SiteSetting = require('../models/siteSetting');
+
+    const origGetSettings = SiteSetting.getGlobalSettings;
+    const origFindById = User.findById;
+    SiteSetting.getGlobalSettings = async () => ({ bookingSettings: { hookEnabled: true } });
+    User.findById = (id) => ({
+        lean: async () => ({
+            _id: id,
+            isActive: true,
+            role: 'user',
+            plan: id === 'user_pro_1' ? 'pro' : 'starter',
+            planExpiresAt: new Date(Date.now() + 86400000)
+        })
+    });
+
+    const app = express();
+    app.use(express.json());
+    require('../controllers/bookingController')(app);
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+
+    try {
+        const starterToken = generateToken({ userId: 'user_starter_1', role: 'user' });
+        const proToken = generateToken({ userId: 'user_pro_1', role: 'user' });
+
+        const qStarter = await fetch(`http://127.0.0.1:${port}/api/v1/booking/quota`, {
+            headers: { Authorization: `Bearer ${starterToken}` }
+        }).then(r => r.json());
+        assert.equal(qStarter.authenticated, true);
+        assert.equal(qStarter.tier, 'starter');
+        assert.equal(qStarter.quotaLimit, 500);
+        assert.equal(qStarter.quotaRemaining, 500);
+
+        const qPro = await fetch(`http://127.0.0.1:${port}/api/v1/booking/quota`, {
+            headers: { Authorization: `Bearer ${proToken}` }
+        }).then(r => r.json());
+        assert.equal(qPro.authenticated, true);
+        assert.equal(qPro.tier, 'pro');
+        assert.equal(qPro.quotaLimit, 'unlimited');
+        assert.equal(qPro.quotaRemaining, 999999);
+
+        const qAnon = await fetch(`http://127.0.0.1:${port}/api/v1/booking/quota`).then(r => r.json());
+        assert.equal(qAnon.authenticated, false);
+        assert.equal(qAnon.tier, 'web_free');
+        assert.equal(qAnon.quotaLimit, 2);
+    } finally {
+        SiteSetting.getGlobalSettings = origGetSettings;
+        User.findById = origFindById;
+        server.closeAllConnections?.();
+        await new Promise((r) => server.close(r));
     }
 });
 

@@ -2,7 +2,9 @@ const express = require('express');
 const router = express.Router();
 const bookingHookService = require('../services/bookingHookService');
 const { extractApiKey, optionalApiKeyAuth, requireFeature } = require('../middleware/apiKeyAuth');
+const { verifyToken } = require('../middleware/auth');
 const ApiKey = require('../models/apiKey');
+const User = require('../models/user');
 const SiteSetting = require('../models/siteSetting');
 
 // In-memory daily quota store for IP addresses & keys (for web demo / free tier protection)
@@ -14,7 +16,7 @@ function getClientIp(req) {
     return req.socket?.remoteAddress || req.ip || '127.0.0.1';
 }
 
-function checkAndConsumeQuota(identifier, limit = 5) {
+function checkAndConsumeQuota(identifier, limit = 5, { consume = true } = {}) {
     const now = Date.now();
     let entry = quotaCache.get(identifier);
     if (!entry || now > entry.resetAt) {
@@ -30,14 +32,115 @@ function checkAndConsumeQuota(identifier, limit = 5) {
             resetHours: Math.ceil((entry.resetAt - now) / (60 * 60 * 1000))
         };
     }
-    entry.count += 1;
+    if (consume) {
+        entry.count += 1;
+    }
     return {
         allowed: true,
         count: entry.count,
         limit,
-        remaining: limit - entry.count,
+        remaining: Math.max(0, limit - entry.count),
         resetHours: Math.ceil((entry.resetAt - now) / (60 * 60 * 1000))
     };
+}
+
+async function resolveBookingQuotaContext(req, { consume = true } = {}) {
+    const rawKey = extractApiKey(req);
+    let tier = 'web_free';
+    let quota = null;
+    let authenticated = false;
+
+    if (rawKey) {
+        const keyDoc = req.apiKey || req.apiKeyDoc || await ApiKey.findOne({ key: rawKey, active: true }).lean().catch(() => null);
+        if (keyDoc) {
+            authenticated = true;
+            tier = String(keyDoc.plan || 'free').toLowerCase();
+            if (tier === 'pro' || tier === 'whitelabel' || tier === 'enterprise' || tier === 'admin' || tier === 'internal') {
+                quota = { allowed: true, limit: 'unlimited', remaining: 999999 };
+            } else if (tier === 'starter') {
+                quota = checkAndConsumeQuota(`key:${rawKey}`, 500, { consume });
+            } else {
+                return {
+                    errorStatus: 403,
+                    errorPayload: {
+                        error: 'Booking code conversion is not included in the free developer plan. Upgrade to Starter ($10/mo) or higher to unlock.',
+                        plan: tier,
+                        feature: 'bookingCodes',
+                        upgradeRequired: true,
+                        requiredPlan: 'starter',
+                        upgradeUrl: '/pricing',
+                        plansUrl: '/api/plans'
+                    }
+                };
+            }
+        }
+    }
+
+    if (!quota) {
+        const authHdr = req.headers.authorization;
+        const bearerToken = (authHdr && authHdr.startsWith('Bearer '))
+            ? authHdr.slice(7).trim()
+            : (req.query?.token ? String(req.query.token).trim() : null);
+        const decoded = bearerToken ? verifyToken(bearerToken) : null;
+        if (decoded) {
+            let userPlan = null;
+            let userKeyId = decoded.userId ? String(decoded.userId) : String(decoded.username || 'admin');
+            if (decoded.role === 'admin') {
+                userPlan = 'admin';
+            } else if (decoded.userId) {
+                const user = await User.findById(decoded.userId).lean().catch(() => null);
+                if (user && user.isActive !== false) {
+                    const expired = user.planExpiresAt && new Date(user.planExpiresAt).getTime() < Date.now();
+                    userPlan = (user.role === 'admin')
+                        ? 'admin'
+                        : (expired ? 'free' : String(user.plan || 'free').toLowerCase());
+                } else if (decoded.plan) {
+                    userPlan = String(decoded.plan).toLowerCase();
+                }
+            }
+
+            if (userPlan) {
+                authenticated = true;
+                tier = userPlan;
+                if (tier === 'pro' || tier === 'whitelabel' || tier === 'enterprise' || tier === 'admin' || tier === 'internal') {
+                    quota = { allowed: true, limit: 'unlimited', remaining: 999999 };
+                } else if (tier === 'starter') {
+                    quota = checkAndConsumeQuota(`user:${userKeyId}`, 500, { consume });
+                } else {
+                    quota = checkAndConsumeQuota(`user:${userKeyId}`, 2, { consume });
+                }
+            }
+        }
+    }
+
+    if (!quota) {
+        const ip = getClientIp(req);
+        const deviceId = req.headers['x-device-id'] || req.headers['x-fingerprint'] || req.cookies?.norra_device_id || '';
+        const uaHash = Buffer.from(req.headers['user-agent'] || '').toString('base64').slice(0, 16);
+
+        const ipQuota = checkAndConsumeQuota(`ip:${ip}`, 2, { consume });
+        let devQuota = null;
+        if (deviceId) {
+            devQuota = checkAndConsumeQuota(`dev:${deviceId}`, 2, { consume });
+        } else if (uaHash) {
+            devQuota = checkAndConsumeQuota(`dev:${ip}:${uaHash}`, 2, { consume });
+        }
+
+        if (!ipQuota.allowed) {
+            quota = ipQuota;
+        } else if (devQuota && !devQuota.allowed) {
+            quota = devQuota;
+        } else {
+            quota = {
+                allowed: true,
+                limit: 2,
+                remaining: Math.min(ipQuota.remaining, devQuota ? devQuota.remaining : ipQuota.remaining),
+                resetHours: ipQuota.resetHours
+            };
+        }
+    }
+
+    return { tier, quota, authenticated };
 }
 
 /**
@@ -103,6 +206,24 @@ router.post('/api/v1/booking/generate', optionalApiKeyAuth, async (req, res) => 
 });
 
 /**
+ * GET /api/v1/booking/quota
+ * Returns caller's current conversion tier and remaining daily quota
+ */
+router.get('/api/v1/booking/quota', optionalApiKeyAuth, async (req, res) => {
+    const ctx = await resolveBookingQuotaContext(req, { consume: false });
+    if (ctx.errorStatus) {
+        return res.status(ctx.errorStatus).json(ctx.errorPayload);
+    }
+    return res.json({
+        status: 'success',
+        authenticated: ctx.authenticated,
+        tier: ctx.tier,
+        quotaLimit: ctx.quota.limit,
+        quotaRemaining: ctx.quota.remaining
+    });
+});
+
+/**
  * POST /api/v1/booking/convert
  * Hook to convert code between bookmakers with fair-use tier quota enforcement
  */
@@ -113,66 +234,16 @@ router.post('/api/v1/booking/convert', optionalApiKeyAuth, async (req, res) => {
             return res.status(403).json({ error: 'Universal Bet Booking Code Converter is currently disabled by administrator.' });
         }
 
-        const rawKey = extractApiKey(req);
-        let tier = 'web_free';
-        let quota = null;
-
-        if (rawKey) {
-            const keyDoc = req.apiKey || req.apiKeyDoc || await ApiKey.findOne({ key: rawKey, active: true }).lean().catch(() => null);
-            if (keyDoc) {
-                tier = keyDoc.plan || 'free';
-                if (tier === 'pro' || tier === 'whitelabel' || tier === 'enterprise' || tier === 'admin' || tier === 'internal') {
-                    quota = { allowed: true, limit: 'unlimited', remaining: 999999 };
-                } else if (tier === 'starter') {
-                    // Starter tier: 500 conversions / day
-                    quota = checkAndConsumeQuota(`key:${rawKey}`, 500);
-                } else {
-                    // Free Developer API keys do not include Booking Code Conversion (Starter+ feature per PLAN_LIMITS)
-                    return res.status(403).json({
-                        error: 'Booking code conversion is not included in the free developer plan. Upgrade to Starter ($10/mo) or higher to unlock.',
-                        plan: tier,
-                        feature: 'bookingCodes',
-                        upgradeRequired: true,
-                        requiredPlan: 'starter',
-                        upgradeUrl: '/pricing',
-                        plansUrl: '/api/plans'
-                    });
-                }
-            }
+        const ctx = await resolveBookingQuotaContext(req, { consume: true });
+        if (ctx.errorStatus) {
+            return res.status(ctx.errorStatus).json(ctx.errorPayload);
         }
-
-        if (!quota) {
-            // Anonymous web visitor: 2 free conversions / day per user IP / and device
-            const ip = getClientIp(req);
-            const deviceId = req.headers['x-device-id'] || req.headers['x-fingerprint'] || req.cookies?.norra_device_id || '';
-            const uaHash = Buffer.from(req.headers['user-agent'] || '').toString('base64').slice(0, 16);
-
-            const ipQuota = checkAndConsumeQuota(`ip:${ip}`, 2);
-            let devQuota = null;
-            if (deviceId) {
-                devQuota = checkAndConsumeQuota(`dev:${deviceId}`, 2);
-            } else if (uaHash) {
-                devQuota = checkAndConsumeQuota(`dev:${ip}:${uaHash}`, 2);
-            }
-
-            if (!ipQuota.allowed) {
-                quota = ipQuota;
-            } else if (devQuota && !devQuota.allowed) {
-                quota = devQuota;
-            } else {
-                quota = {
-                    allowed: true,
-                    limit: 2,
-                    remaining: Math.min(ipQuota.remaining, devQuota ? devQuota.remaining : ipQuota.remaining),
-                    resetHours: ipQuota.resetHours
-                };
-            }
-        }
+        const { tier, quota } = ctx;
 
         if (!quota.allowed) {
             return res.status(429).json({
                 status: 'rate_limited',
-                error: `Daily conversion limit reached (${quota.limit}/${quota.limit} free daily per IP/device). Upgrade to Starter ($10/mo) for 500 conversions/day or Pro ($29/mo) for unlimited conversions.`,
+                error: `Daily conversion limit reached (${quota.limit}/${quota.limit} daily for ${tier}). Upgrade to Starter ($10/mo) for 500 conversions/day or Pro ($29/mo) for unlimited conversions.`,
                 quotaLimit: quota.limit,
                 quotaRemaining: 0,
                 tier,

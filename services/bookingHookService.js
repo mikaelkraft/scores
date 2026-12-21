@@ -68,7 +68,42 @@ function matchBet9jaOutcomeFromEvent(eventData, market = '', pick = '') {
     const wantLine = lineMatch ? lineMatch[1] : '2.5';
 
     for (const [key, item] of Object.entries(oddsMap)) {
-        if (!item || typeof item !== 'object') continue;
+        if (item == null) continue;
+        // Real Bet9ja PalimpsestAjax format: { 'S_1X2_1': '2.30', 'S_DC_1X': '1.35', 'S_GGNG_Y': '1.80', 'S_OU@2.5_O': '1.90', ... }
+        if (typeof item === 'string' || typeof item === 'number') {
+            const kUpper = String(key).toUpperCase();
+            const oddVal = Number(item);
+            if (!Number.isFinite(oddVal) || oddVal <= 1.0) continue;
+            if (want1x2 && kUpper.startsWith('S_1X2_')) {
+                const suffix = kUpper.slice('S_1X2_'.length);
+                if ((/^(1|home)|\bhome\s*win|\(1\)/i.test(pLower) && suffix === '1')
+                    || (/^(x|draw)|\bdraw\b|\(x\)/i.test(pLower) && suffix === 'X')
+                    || (/^(2|away)|\baway\s*win|\(2\)/i.test(pLower) && suffix === '2')) {
+                    return { marketId: 'S_1X2', outcomeId: key, odds: oddVal };
+                }
+            } else if (wantBtts && kUpper.startsWith('S_GGNG_')) {
+                const suffix = kUpper.slice('S_GGNG_'.length);
+                if ((/yes|gg/i.test(pLower) && (suffix === 'Y' || suffix === 'GG'))
+                    || (/no|ng/i.test(pLower) && (suffix === 'N' || suffix === 'NG'))) {
+                    return { marketId: 'S_GGNG', outcomeId: key, odds: oddVal };
+                }
+            } else if (wantDc && kUpper.startsWith('S_DC_')) {
+                const suffix = kUpper.slice('S_DC_'.length);
+                if ((/1x/i.test(pLower) && suffix === '1X')
+                    || (/12/i.test(pLower) && suffix === '12')
+                    || (/x2/i.test(pLower) && suffix === 'X2')) {
+                    return { marketId: 'S_DC', outcomeId: key, odds: oddVal };
+                }
+            } else if (wantOu && kUpper.startsWith(`S_OU@${wantLine}_`)) {
+                const suffix = kUpper.slice(`S_OU@${wantLine}_`.length);
+                if ((/over|ov/i.test(pLower) && suffix === 'O')
+                    || (/under|un/i.test(pLower) && suffix === 'U')) {
+                    return { marketId: `S_OU@${wantLine}`, outcomeId: key, odds: oddVal };
+                }
+            }
+            continue;
+        }
+        if (typeof item !== 'object') continue;
         const mName = String(item.M_NAME || item.MN || '').toLowerCase();
         const oName = String(item.SGN || item.O_NAME || item.SN || '').toLowerCase();
         let matched = false;
@@ -139,40 +174,88 @@ async function resolveSportyEventForSelection(sel, proxyOpts) {
     }
 }
 
+let bet9jaSportsGroupsCache = { groups: [], expiresAt: 0 };
+
+async function getBet9jaSoccerGroups(proxyOpts) {
+    if (bet9jaSportsGroupsCache.groups.length && Date.now() < bet9jaSportsGroupsCache.expiresAt) {
+        return bet9jaSportsGroupsCache.groups;
+    }
+    const url = 'https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetSports?DISP=0&v_cache_version=1.240.0.1';
+    const data = await proxyManager.fetchJson(url, {
+        ...proxyOpts,
+        timeoutMs: 4500,
+        headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' }
+    }).catch(() => null);
+    const sgMap = data?.D?.PAL?.['1']?.SG || {};
+    const groups = [];
+    for (const sg of Object.values(sgMap)) {
+        const cat = String(sg?.SG_LANG?.en || '');
+        for (const [gid, gObj] of Object.entries(sg?.G || {})) {
+            groups.push({ gid: String(gid), desc: String(gObj?.G_DESC || ''), cat });
+        }
+    }
+    if (groups.length) {
+        bet9jaSportsGroupsCache = { groups, expiresAt: Date.now() + 10 * 60 * 1000 };
+    }
+    return groups;
+}
+
 async function resolveBet9jaEventForSelection(sel, proxyOpts) {
     const { home, away } = splitEventTeams(sel);
     const keyword = home || away;
     if (!keyword) return null;
+    const matchEventRow = (ev) => {
+        const label = String(ev?.DS || ev?.E_NAME || ev?.NAME || '');
+        const parts = label.split(/\s+-\s+|\s+vs\.?\s+/i);
+        const h = parts[0]?.trim() || ev?.H || '';
+        const a = parts[1]?.trim() || ev?.A || '';
+        if (home && away && h && a) {
+            return areTeamNamesMatching(h, home) && areTeamNamesMatching(a, away);
+        }
+        const normLabel = normalizeTeamName(label);
+        return home && away && normLabel.includes(normalizeTeamName(home)) && normLabel.includes(normalizeTeamName(away));
+    };
+
     try {
-        const searchUrl = `https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/SearchEvents?text=${encodeURIComponent(keyword)}&v_cache_version=1`;
-        const searchData = await proxyManager.fetchJson(searchUrl, {
-            ...proxyOpts,
-            timeoutMs: 4500,
-            headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' }
-        });
-        const list = searchData?.D?.E || searchData?.D || searchData?.data || [];
-        const rows = Array.isArray(list) ? list : (typeof list === 'object' ? Object.values(list) : []);
-        const matchEv = rows.find(ev => {
-            const label = String(ev?.DS || ev?.E_NAME || ev?.NAME || '');
-            const parts = label.split(/\s+-\s+|\s+vs\.?\s+/i);
-            const h = parts[0]?.trim() || ev?.H || '';
-            const a = parts[1]?.trim() || ev?.A || '';
-            if (home && away && h && a) {
-                return areTeamNamesMatching(h, home) && areTeamNamesMatching(a, away);
+        let matchEv = null;
+        const groups = await getBet9jaSoccerGroups(proxyOpts);
+        if (groups.length) {
+            const hint = `${sel.league || ''} ${sel.tournament || ''} ${sel.country || ''}`.toLowerCase();
+            const sortedGroups = [...groups].sort((a, b) => {
+                const aHit = hint && (hint.includes(a.desc.toLowerCase()) || hint.includes(a.cat.toLowerCase()) || a.desc.toLowerCase().includes(hint.trim())) ? 1 : 0;
+                const bHit = hint && (hint.includes(b.desc.toLowerCase()) || hint.includes(b.cat.toLowerCase()) || b.desc.toLowerCase().includes(hint.trim())) ? 1 : 0;
+                return bHit - aHit;
+            }).slice(0, 16);
+
+            for (let i = 0; i < sortedGroups.length && !matchEv; i += 4) {
+                const batch = sortedGroups.slice(i, i + 4);
+                const results = await Promise.all(batch.map(g =>
+                    proxyManager.fetchJson(
+                        `https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetEventsInGroupV2?DISP=0&GROUPID=${encodeURIComponent(g.gid)}&GROUPMARKETID=1&v_cache_version=1.240.0.1`,
+                        { ...proxyOpts, timeoutMs: 4000, headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' } }
+                    ).catch(() => null)
+                ));
+                for (const res of results) {
+                    const found = (res?.D?.E || []).find(matchEventRow);
+                    if (found) { matchEv = found; break; }
+                }
             }
-            const normLabel = normalizeTeamName(label);
-            return home && away && normLabel.includes(normalizeTeamName(home)) && normLabel.includes(normalizeTeamName(away));
-        });
+        }
+
         const eid = matchEv?.ID || matchEv?.E_ID;
         if (!eid) return null;
 
-        const evUrl = `https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetEvent?EVENTID=${encodeURIComponent(eid)}`;
-        const evData = await proxyManager.fetchJson(evUrl, {
-            ...proxyOpts,
-            timeoutMs: 4500,
-            headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' }
-        });
-        const picked = matchBet9jaOutcomeFromEvent(evData, sel.market, sel.pick);
+        // Try matching outcome directly from group event O map first; fall back to GetEvent for full market set
+        let picked = matchEv?.O ? matchBet9jaOutcomeFromEvent({ O: matchEv.O }, sel.market, sel.pick) : null;
+        if (!picked?.outcomeId) {
+            const evUrl = `https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetEvent?DISP=0&EVENTID=${encodeURIComponent(eid)}&v_cache_version=1.240.0.1`;
+            const evData = await proxyManager.fetchJson(evUrl, {
+                ...proxyOpts,
+                timeoutMs: 4500,
+                headers: { ...proxyOpts.headers, Referer: 'https://sports.bet9ja.com/' }
+            });
+            picked = matchBet9jaOutcomeFromEvent(evData, sel.market, sel.pick);
+        }
         if (!picked?.outcomeId) return null;
         return {
             ...sel,
