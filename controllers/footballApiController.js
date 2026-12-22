@@ -2690,26 +2690,49 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
 
         const slimMatchSelect = 'source.event_id source.provider source.uid source.livescore_id league_slug name short_name date scoreboard_date status.state status.name status.description status.detail status.short_detail status.clock status.period status.completed status.suspended home.source_id home.name home.display_name home.abbreviation home.logo home.score home.winner away.source_id away.name away.display_name away.abbreviation away.logo away.score away.winner note';
 
-        let [totalCount, priorityMatches, generalMatches, storedLeagues] = await Promise.all([
-            SoccerMatch.countDocuments(filter).maxTimeMS(5000).catch(() => 0),
-            needsPriorityMerge
-                ? SoccerMatch.find({ ...filter, league_slug: { $in: PRIORITY_GUARANTEED_LEAGUES } })
+        const shouldMergeLiveScoreDay = !from && !to && (status === 'all' || status === 'live' || status === 'finished' || status === 'scheduled');
+        const targetDayKey = date ? parseDateParam(date) : parseDateParam('today');
+        const withBoardBudget = (p, ms) => Promise.race([
+            Promise.resolve(p).catch(() => []),
+            new Promise(r => setTimeout(() => r([]), ms))
+        ]);
+
+        const dbPromise = Promise.race([
+            Promise.all([
+                SoccerMatch.countDocuments(filter).maxTimeMS(4500).catch(() => 0),
+                needsPriorityMerge
+                    ? SoccerMatch.find({ ...filter, league_slug: { $in: PRIORITY_GUARANTEED_LEAGUES } })
+                        .select(slimMatchSelect)
+                        .sort({ date: 1 })
+                        .limit(800)
+                        .maxTimeMS(5000)
+                        .lean()
+                        .catch(() => [])
+                    : Promise.resolve([]),
+                SoccerMatch.find(filter)
                     .select(slimMatchSelect)
                     .sort({ date: 1 })
-                    .limit(800)
-                    .maxTimeMS(6000)
+                    .skip((page - 1) * limit)
+                    .limit(limit)
+                    .maxTimeMS(6500)
                     .lean()
-                    .catch(() => [])
-                : Promise.resolve([]),
-            SoccerMatch.find(filter)
-                .select(slimMatchSelect)
-                .sort({ date: 1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .maxTimeMS(10000)
-                .lean()
-                .catch(() => []),
-            SoccerLeague.find({ active: true }).select('slug name abbreviation country logo').maxTimeMS(2500).lean().catch(() => [])
+                    .catch(() => []),
+                SoccerLeague.find({ active: true }).select('slug name abbreviation country logo').maxTimeMS(2500).lean().catch(() => [])
+            ]),
+            new Promise(r => setTimeout(() => r([0, [], [], []]), 7500))
+        ]);
+
+        const lsDayPromise = shouldMergeLiveScoreDay
+            ? withBoardBudget(fetchLiveScoreDayMatches(targetDayKey), 5500)
+            : Promise.resolve([]);
+        const espnExtrasPromise = shouldMergeLiveScoreDay
+            ? withBoardBudget(fetchEspnDayBoardExtras(targetDayKey), 4500)
+            : Promise.resolve([]);
+
+        let [[totalCount, priorityMatches, generalMatches, storedLeagues], lsDayMatchesPrefetched, espnExtrasPrefetched] = await Promise.all([
+            dbPromise,
+            lsDayPromise,
+            espnExtrasPromise
         ]);
 
         // Merge guaranteed top-flight matches first so busy Saturdays never truncate EPL/LaLiga/SerieA/Bundesliga/NPFL
@@ -3030,18 +3053,25 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
 
         // ALWAYS merge LiveScore date scoreboard (additive) for single-day queries. Mongo is often partial —
         // previously this only ran when the board was empty, which dropped LASK, most NPFL, etc.
-        if (!from && !to && (status === 'all' || status === 'live' || status === 'finished' || status === 'scheduled')) {
+        if (shouldMergeLiveScoreDay) {
             try {
-                const targetDayKey = date ? parseDateParam(date) : parseDateParam('today');
-                const withBoardBudget = (p, ms) => Promise.race([
-                    Promise.resolve(p).catch(() => []),
-                    new Promise(r => setTimeout(() => r([]), ms))
-                ]);
-                const [lsDayMatches, espnExtras] = await Promise.all([
-                    withBoardBudget(fetchLiveScoreDayMatches(targetDayKey), 5500),
-                    withBoardBudget(fetchEspnDayBoardExtras(targetDayKey), 4500)
-                ]);
-                const dayMatches = [...(Array.isArray(lsDayMatches) ? lsDayMatches : []), ...(Array.isArray(espnExtras) ? espnExtras : [])];
+                const dayMatches = [...(Array.isArray(lsDayMatchesPrefetched) ? lsDayMatchesPrefetched : []), ...(Array.isArray(espnExtrasPrefetched) ? espnExtrasPrefetched : [])];
+                // O(1) index of seenFixturesMap by event ID and tier-qualified team pair (eliminates O(N^2) nested scan)
+                const pairSigIndex = new Map();
+                const idSigIndex = new Map();
+                for (const [k, v] of seenFixturesMap) {
+                    const vid = String(v.match?.id || v.match?.source?.event_id || '');
+                    if (vid) idSigIndex.set(vid, k);
+                    const mhRaw = v.match?.home?.name || v.match?.home?.displayName || '';
+                    const maRaw = v.match?.away?.name || v.match?.away?.displayName || '';
+                    const mh = normalizeTeamName(mhRaw);
+                    const ma = normalizeTeamName(maRaw);
+                    if (mh && ma) {
+                        const vTier = getMatchTier(mhRaw, maRaw, v.match?.league?.slug || v.match?.league_slug || '');
+                        const pSig = `${[mh, ma].sort().join('_vs_')}_${vTier}`;
+                        if (!pairSigIndex.has(pSig)) pairSigIndex.set(pSig, k);
+                    }
+                }
                 for (const m of dayMatches) {
                     if (status === 'live' && !isActivelyLiveMatch(m)) continue;
                     if (status === 'finished' && m.status?.state !== 'post') continue;
@@ -3055,20 +3085,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     // Prefer event id; also tier-qualified pair-key so LiveScore fills gaps Mongo missed without U19/Senior collision
                     const sig = id || `${h}_vs_${a}_${mTier}`;
                     const pairSig = (h && a) ? `${[h, a].sort().join('_vs_')}_${mTier}` : '';
-                    let matchedKey = seenFixturesMap.has(sig) ? sig : null;
-                    if (!matchedKey && pairSig) {
-                        for (const [k, v] of seenFixturesMap) {
-                            const mhRaw = v.match?.home?.name || v.match?.home?.displayName || '';
-                            const maRaw = v.match?.away?.name || v.match?.away?.displayName || '';
-                            const mh = normalizeTeamName(mhRaw);
-                            const ma = normalizeTeamName(maRaw);
-                            const vTier = getMatchTier(mhRaw, maRaw, v.match?.league?.slug || v.match?.league_slug || '');
-                            if (vTier === mTier && [mh, ma].sort().join('_vs_') === [h, a].sort().join('_vs_')) {
-                                matchedKey = k;
-                                break;
-                            }
-                        }
-                    }
+                    let matchedKey = seenFixturesMap.has(sig) ? sig : (id && idSigIndex.has(id) ? idSigIndex.get(id) : (pairSig && pairSigIndex.has(pairSig) ? pairSigIndex.get(pairSig) : null));
                     if (matchedKey) {
                         const existingEntry = seenFixturesMap.get(matchedKey);
                         const cur = existingEntry?.match;
@@ -3120,6 +3137,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         }
                     } else {
                         seenFixturesMap.set(sig, { match: m, score: 12 });
+                        if (id) idSigIndex.set(id, sig);
+                        if (pairSig && !pairSigIndex.has(pairSig)) pairSigIndex.set(pairSig, sig);
                     }
                 }
             } catch (e) {
@@ -3198,7 +3217,12 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             return (m._freshLiveApi ? 18 : 0) + (isCompleted ? 25 : 0) + (isLive ? 20 : 0) + (hasRealCountry ? 2 : 0) + (hLogo ? 3 : 0) + (aLogo ? 3 : 0) + (hasScore ? 4 : 0) + Math.min(clock, 120);
         };
         const softMap = new Map();
-        const softByDateTier = new Map();
+        const softByTokenBucket = new Map();
+        const extractTokenPrefixes = (str) => {
+            const norm = normalizeTeamName(str);
+            const parts = norm.split(/\s+/).filter(p => p.length >= 3);
+            return parts.map(p => p.slice(0, 3));
+        };
         for (const entry of seenFixturesMap.values()) {
             const m = entry.match;
             const k = softKey(m);
@@ -3216,34 +3240,47 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             if (/^\d{8}$/.test(mDay)) mDay = `${mDay.slice(0,4)}-${mDay.slice(4,6)}-${mDay.slice(6,8)}`;
             else if (m.date) { try { mDay = new Date(m.date).toISOString().slice(0, 10); } catch { mDay = ''; } }
             const mTier = getMatchTier(hRaw, aRaw, mSlug);
-            const bucketKey = `${mDay}_${mTier}`;
+            const prefixes = new Set([...extractTokenPrefixes(hRaw), ...extractTokenPrefixes(aRaw)]);
 
-            if (!targetKey && softByDateTier.has(bucketKey)) {
-                for (const candKey of softByDateTier.get(bucketKey)) {
-                    const ex = softMap.get(candKey);
-                    if (!ex) continue;
-                    const exSlug = String(ex.league?.slug || ex.league_slug || '');
-                    const exFam = leagueFamily(exSlug, ex.league?.name || ex.note || '');
-                    const famCompat = mFam === exFam
-                        || /^(m|w):(other|unk|international|$)/.test(mFam)
-                        || /^(m|w):(other|unk|international|$)/.test(exFam)
-                        || mFam.endsWith('.lower') || exFam.endsWith('.lower');
-                    if (!famCompat) continue;
-                    const exH = ex.home?.name || ex.home?.displayName || ex.home?.display_name || '';
-                    const exA = ex.away?.name || ex.away?.displayName || ex.away?.display_name || '';
-                    if ((areTeamNamesMatching(hRaw, exH, mSlug, exSlug) && areTeamNamesMatching(aRaw, exA, mSlug, exSlug)) ||
-                        (areTeamNamesMatching(hRaw, exA, mSlug, exSlug) && areTeamNamesMatching(aRaw, exH, mSlug, exSlug))) {
-                        targetKey = candKey;
-                        break;
+            if (!targetKey && prefixes.size > 0) {
+                const checked = new Set();
+                for (const pfx of prefixes) {
+                    const bucketKey = `${mDay}_${mTier}_${pfx}`;
+                    const cands = softByTokenBucket.get(bucketKey);
+                    if (!cands) continue;
+                    for (const candKey of cands) {
+                        if (checked.has(candKey)) continue;
+                        checked.add(candKey);
+                        if (checked.size > 25) break;
+                        const ex = softMap.get(candKey);
+                        if (!ex) continue;
+                        const exSlug = String(ex.league?.slug || ex.league_slug || '');
+                        const exFam = leagueFamily(exSlug, ex.league?.name || ex.note || '');
+                        const famCompat = mFam === exFam
+                            || /^(m|w):(other|unk|international|$)/.test(mFam)
+                            || /^(m|w):(other|unk|international|$)/.test(exFam)
+                            || mFam.endsWith('.lower') || exFam.endsWith('.lower');
+                        if (!famCompat) continue;
+                        const exH = ex.home?.name || ex.home?.displayName || ex.home?.display_name || '';
+                        const exA = ex.away?.name || ex.away?.displayName || ex.away?.display_name || '';
+                        if ((areTeamNamesMatching(hRaw, exH, mSlug, exSlug) && areTeamNamesMatching(aRaw, exA, mSlug, exSlug)) ||
+                            (areTeamNamesMatching(hRaw, exA, mSlug, exSlug) && areTeamNamesMatching(aRaw, exH, mSlug, exSlug))) {
+                            targetKey = candKey;
+                            break;
+                        }
                     }
+                    if (targetKey || checked.size > 25) break;
                 }
             }
 
             const prev = targetKey ? softMap.get(targetKey) : null;
             if (!prev) {
                 softMap.set(k, m);
-                if (!softByDateTier.has(bucketKey)) softByDateTier.set(bucketKey, []);
-                softByDateTier.get(bucketKey).push(k);
+                for (const pfx of prefixes) {
+                    const bucketKey = `${mDay}_${mTier}_${pfx}`;
+                    if (!softByTokenBucket.has(bucketKey)) softByTokenBucket.set(bucketKey, []);
+                    softByTokenBucket.get(bucketKey).push(k);
+                }
             } else {
                 const winner = softScore(m) >= softScore(prev) ? m : prev;
                 const loser = winner === m ? prev : m;

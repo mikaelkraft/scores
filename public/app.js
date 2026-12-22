@@ -3801,7 +3801,7 @@
                 if (statusParam && statusParam !== 'all') {
                     url += `&status=${encodeURIComponent(statusParam)}`;
                 }
-                const fixturesFetchOpts = { timeoutMs: 12000 };
+                const fixturesFetchOpts = { timeoutMs: 18000 };
 
                 let matches = [];
                 let fixturesFetchFailed = false;
