@@ -203,12 +203,23 @@ const TEAM_SLUG_ALIASES = {
     'wigan': ['wigan-athletic'],
     'plymouth': ['plymouth-argyle'],
     'inter': ['inter-milan', 'internazionale'],
+    'internazionale': ['inter-milan', 'inter'],
+    'inter-milan': ['inter-milan', 'inter'],
     'ac-milan': ['ac-milan', 'milan'],
     'milan': ['ac-milan'],
     'verona': ['hellas-verona'],
     'roma': ['as-roma'],
     'lazio': ['ss-lazio', 'lazio'],
     'napoli': ['ssc-napoli', 'napoli'],
+    'juventus': ['juventus', 'juventus-fc'],
+    'atalanta': ['atalanta', 'atalanta-bc'],
+    'braga': ['sporting-braga', 'sc-braga', 'braga'],
+    'sporting-braga': ['sporting-braga', 'braga'],
+    'sporting': ['sporting-cp', 'sporting-lisbon'],
+    'sporting-cp': ['sporting-cp', 'sporting-lisbon'],
+    'porto': ['fc-porto', 'porto'],
+    'benfica': ['sl-benfica', 'benfica'],
+    'bayern-munich': ['fc-bayern-munchen', 'bayern-munich'],
     'psg': ['paris-saint-germain'],
     'paris-sg': ['paris-saint-germain'],
     'marseille': ['olympique-marseille', 'olympique-de-marseille'],
@@ -714,11 +725,18 @@ async function fetchSportScoreH2H({ homeName, awayName } = {}) {
     const homeVariants = generateTeamSlugVariants(homeName);
     const awayVariants = generateTeamSlugVariants(awayName);
 
-    // 1. Fast parallel check on canonical primary pair (plus verified team slugs if cached)
-    const primaryPairs = [
-        [homeVariants[0], awayVariants[0]],
-        [awayVariants[0], homeVariants[0]]
-    ].filter(([a, b]) => a && b && a !== b);
+    // 1. Fast parallel check on top 2x2 slug variants (plus reverse)
+    const hTop = homeVariants.slice(0, 2);
+    const aTop = awayVariants.slice(0, 2);
+    const primaryPairSet = new Map();
+    for (const hv of hTop) {
+        for (const av of aTop) {
+            if (!hv || !av || hv === av) continue;
+            primaryPairSet.set(`${hv}::${av}`, [hv, av]);
+            primaryPairSet.set(`${av}::${hv}`, [av, hv]);
+        }
+    }
+    const primaryPairs = Array.from(primaryPairSet.values()).slice(0, 6);
 
     const primaryResults = await Promise.all(
         primaryPairs.map(([t1, t2]) => {

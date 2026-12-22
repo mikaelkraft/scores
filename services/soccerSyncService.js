@@ -4314,6 +4314,9 @@ async function findExistingMatch({ eventId, homeName, awayName, matchDate, score
  * Resolves the primary ESPN event ID for a given match document, searching
  * cross-provider matches on the same date window if the current record originated from LiveScore.
  */
+const espnScoreboardLookupCache = new Map();
+const espnResolvedEventIdCache = new Map();
+
 async function resolveMatchEspnId(match, rawEventId = '') {
     if (!match) return null;
     if (match.source?.espn_id && /^\d+$/.test(String(match.source.espn_id))) {
@@ -4331,6 +4334,10 @@ async function resolveMatchEspnId(match, rawEventId = '') {
     if (!isLiveScoreOrigin && /^\d{6,}$/.test(currentEventId)) {
         return currentEventId;
     }
+    if (currentEventId && espnResolvedEventIdCache.has(currentEventId)) {
+        const hit = espnResolvedEventIdCache.get(currentEventId);
+        if (hit && Date.now() < hit.expiresAt) return hit.espnId;
+    }
     // Cross-provider lookup: find canonical ESPN match on same date with matching teams & compatible tier
     if (match.date) {
         const hName = match.home?.name || match.home?.display_name || '';
@@ -4344,16 +4351,52 @@ async function resolveMatchEspnId(match, rawEventId = '') {
                 date: { $gte: minDate, $lte: maxDate },
                 'source.provider': { $ne: 'livescore' },
                 'source.event_id': { $regex: /^\d{6,}$/ }
-            }).lean();
+            }).lean().catch(() => []);
             for (const cand of candidates) {
                 const candH = cand.home?.name || cand.home?.display_name || '';
                 const candA = cand.away?.name || cand.away?.display_name || '';
                 if (areTeamNamesMatching(candH, hName, cand.league_slug, match.league_slug) &&
                     areTeamNamesMatching(candA, aName, cand.league_slug, match.league_slug)) {
                     const resolvedId = String(cand.source?.event_id);
+                    if (currentEventId) espnResolvedEventIdCache.set(currentEventId, { espnId: resolvedId, expiresAt: Date.now() + 30 * 60 * 1000 });
                     SoccerMatch.updateOne({ _id: match._id }, { $set: { 'source.espn_id': resolvedId } }).catch(() => {});
                     return resolvedId;
                 }
+            }
+
+            // Live ESPN scoreboard fallback when MongoDB doesn't have the ESPN counterpart yet
+            const leagueSlug = String(match.league_slug || '').toLowerCase();
+            if ((process.env.NODE_ENV !== 'test' || match._allowEspnApiLookup) && leagueSlug !== 'nga.1') {
+                try {
+                    const d = new Date(mTime);
+                    const yyyymmdd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+                    const boardSlug = leagueSlug || 'all';
+                    const sbKey = `${boardSlug}:${yyyymmdd}`;
+                    let sbEvents = null;
+                    const cachedSb = espnScoreboardLookupCache.get(sbKey);
+                    if (cachedSb && Date.now() < cachedSb.expiresAt) {
+                        sbEvents = cachedSb.events;
+                    } else {
+                        const sbUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(boardSlug)}/scoreboard?dates=${yyyymmdd}`;
+                        const sbData = await fetchJson(sbUrl, { timeoutMs: 2600, raceProxy: true }).catch(() => null);
+                        sbEvents = Array.isArray(sbData?.events) ? sbData.events : [];
+                        if (espnScoreboardLookupCache.size >= 100) {
+                            espnScoreboardLookupCache.delete(espnScoreboardLookupCache.keys().next().value);
+                        }
+                        espnScoreboardLookupCache.set(sbKey, { events: sbEvents, expiresAt: Date.now() + 3 * 60 * 1000 });
+                    }
+                    for (const ev of sbEvents) {
+                        const comps = ev?.competitions?.[0]?.competitors || [];
+                        const eh = comps.find(c => c.homeAway === 'home')?.team?.displayName || comps[0]?.team?.displayName || '';
+                        const ea = comps.find(c => c.homeAway === 'away')?.team?.displayName || comps[1]?.team?.displayName || '';
+                        if (eh && ea && areTeamNamesMatching(eh, hName, leagueSlug, leagueSlug) && areTeamNamesMatching(ea, aName, leagueSlug, leagueSlug)) {
+                            const resolvedId = String(ev.id);
+                            if (currentEventId) espnResolvedEventIdCache.set(currentEventId, { espnId: resolvedId, expiresAt: Date.now() + 30 * 60 * 1000 });
+                            if (match._id) SoccerMatch.updateOne({ _id: match._id }, { $set: { 'source.espn_id': resolvedId } }).catch(() => {});
+                            return resolvedId;
+                        }
+                    }
+                } catch (_) {}
             }
         }
     }

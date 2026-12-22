@@ -34,16 +34,43 @@ function cleanQueryTeam(name = '') {
         .replace(/\s+/g, '_');
 }
 
+const TSDB_TEAM_ALIASES = {
+    'internazionale': 'Inter',
+    'inter milan': 'Inter',
+    'sporting braga': 'Braga',
+    'sc braga': 'Braga',
+    'athletic club': 'Athletic Bilbao',
+    'atletico de madrid': 'Atletico Madrid',
+    'man utd': 'Manchester United',
+    'manchester utd': 'Manchester United',
+    'man city': 'Manchester City',
+    'psg': 'Paris SG',
+    'paris saint-germain': 'Paris SG',
+    'bayern munchen': 'Bayern Munich',
+    'bayern munich': 'Bayern Munich'
+};
+
 async function fetchTheSportsDbH2H(homeName, awayName) {
+    const hKey = String(homeName || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const aKey = String(awayName || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const hAlt = TSDB_TEAM_ALIASES[hKey] || null;
+    const aAlt = TSDB_TEAM_ALIASES[aKey] || null;
+
     const hQ = cleanQueryTeam(homeName);
     const aQ = cleanQueryTeam(awayName);
     if (!hQ || !aQ) return { matches: [], canonicalHome: null, canonicalAway: null };
 
-    const urls = [
+    const urlSet = new Set([
         `${THESPORTSDB_BASE}/searchevents.php?e=${encodeURIComponent(`${hQ}_vs_${aQ}`)}`,
         `${THESPORTSDB_BASE}/searchevents.php?e=${encodeURIComponent(`${aQ}_vs_${hQ}`)}`
-    ];
-    const results = await Promise.all(urls.map((u) => fetchJson(u, 4500)));
+    ]);
+    if (hAlt || aAlt) {
+        const hAltQ = cleanQueryTeam(hAlt || homeName);
+        const aAltQ = cleanQueryTeam(aAlt || awayName);
+        urlSet.add(`${THESPORTSDB_BASE}/searchevents.php?e=${encodeURIComponent(`${hAltQ}_vs_${aAltQ}`)}`);
+        urlSet.add(`${THESPORTSDB_BASE}/searchevents.php?e=${encodeURIComponent(`${aAltQ}_vs_${hAltQ}`)}`);
+    }
+    const results = await Promise.all(Array.from(urlSet).map((u) => fetchJson(u, 4500)));
 
     const seen = new Set();
     const matches = [];

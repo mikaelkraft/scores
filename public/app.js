@@ -5077,7 +5077,8 @@
         if (forceRefresh) {
             predQuery += (predQuery ? '&' : '?') + 'refresh=1';
         }
-        const base = `/get/soccer/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`;
+        const rawBase = `/get/soccer/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`;
+        const base = forceRefresh ? `${rawBase}?refresh=1` : rawBase;
 
         // Kick off predictions-context in parallel WITHOUT blocking timeline/stats/lineups rendering
         const predUrl = `/api/v1/football/predictions-context/${encodeURIComponent(eventId)}${predQuery}`;
@@ -5140,7 +5141,7 @@
         const hasEmbeddedEvents = Boolean(plays.length || summary.keyEvents?.length || summary.header?.competitions?.[0]?.details?.length);
         const compStateFast = summary.header?.competitions?.[0]?.status?.type?.state || summary.header?.competitions?.[0]?.status?.state;
         const playsPromise = (!hasEmbeddedEvents && (compStateFast === 'in' || compStateFast === 'post'))
-            ? fetchJson(`${base}/plays?important=true&limit=300`, { timeoutMs: 7000 }).catch(() => null)
+            ? fetchJson(`${rawBase}/plays?important=true&limit=300${forceRefresh ? '&refresh=1' : ''}`, { timeoutMs: 7000 }).catch(() => null)
             : Promise.resolve(null);
 
         reconcileClientSummaryWithBoard(summary, plays, matchContext, eventId);

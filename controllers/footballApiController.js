@@ -6849,7 +6849,8 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
     if (!requireFeature(req, res, 'matchSummary', 'Match details')) return;
     try {
         const eventId = String(req.params.eventId).trim();
-        const cached = getCachedMatchDetails(eventId);
+        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true' || req.query.nocache === '1';
+        const cached = !forceRefresh ? getCachedMatchDetails(eventId) : null;
         if (cached) {
             const shaped = enforceMatchDetailPlan(cached.data, req, res);
             if (!shaped) return;
