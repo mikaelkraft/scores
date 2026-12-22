@@ -5055,7 +5055,7 @@
         </div>`;
     }
 
-    async function loadMatchDetails(eventId, silent, leagueSlug = '', matchContext = null) {
+    async function loadMatchDetails(eventId, silent, leagueSlug = '', matchContext = null, forceRefresh = false) {
         const slug = leagueSlug || state.league?.slug || 'all';
         if (!state.league && state.leagues.length) {
             const found = state.leagues.find(item => item.slug === slug);
@@ -5073,7 +5073,10 @@
 
         const hName = matchContext?.home?.displayName || matchContext?.home?.name || '';
         const aName = matchContext?.away?.displayName || matchContext?.away?.name || '';
-        const predQuery = (hName && aName) ? `?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&league=${encodeURIComponent(slug)}` : '';
+        let predQuery = (hName && aName) ? `?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&league=${encodeURIComponent(slug)}` : '';
+        if (forceRefresh) {
+            predQuery += (predQuery ? '&' : '?') + 'refresh=1';
+        }
         const base = `/get/soccer/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`;
 
         // Kick off predictions-context in parallel WITHOUT blocking timeline/stats/lineups rendering
@@ -5112,7 +5115,7 @@
         }
         window.__norraRetryMatch = () => {
             matchDetailsClientCache.delete(String(eventId));
-            loadMatchDetails(eventId, false, leagueSlug, matchContext);
+            loadMatchDetails(eventId, false, leagueSlug, matchContext, true);
         };
         if (!summary) {
             const errMsg = summaryError?.message || 'Match telemetry timed out. Tap below to reload live stats and events.';

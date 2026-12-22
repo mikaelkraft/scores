@@ -4234,8 +4234,9 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
     if (!requireFeature(req, res, 'predictions', 'Predictions context')) return;
     try {
         const eventId = String(req.params.eventId).trim();
+        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true' || req.query.nocache === '1';
         const cacheKey = `${eventId}::${String(req.query.home || '').toLowerCase()}::${String(req.query.away || '').toLowerCase()}`;
-        const cachedPred = predictionsContextCache.get(cacheKey);
+        const cachedPred = !forceRefresh ? predictionsContextCache.get(cacheKey) : null;
         if (cachedPred && Date.now() < cachedPred.expiresAt) {
             res.set('Cache-Control', `public, max-age=${cachedPred.ttlSec}`);
             return res.json(cachedPred.payload);
@@ -4653,18 +4654,19 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             new Promise(r => setTimeout(() => r(null), ms))
         ]);
 
+        const predH2hBudgetMs = forceRefresh ? 7500 : 5000;
         const [espnRes, lsH2hRes, ssData] = await Promise.all([
             queryEspnId ? withPredBudget(
-                proxyManager.fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, { timeoutMs: 3400, raceProxy: true }),
-                3600
+                proxyManager.fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, { timeoutMs: forceRefresh ? 5000 : 3800, raceProxy: true }),
+                forceRefresh ? 5200 : 4000
             ) : Promise.resolve(null),
             lsH2hId ? withPredBudget(
-                proxyManager.fetchJson(`https://prod-public-api.livescore.com/v1/api/app/h2h/soccer/${encodeURIComponent(lsH2hId)}`, { timeoutMs: 3400, raceProxy: true }),
-                3600
+                proxyManager.fetchJson(`https://prod-public-api.livescore.com/v1/api/app/h2h/soccer/${encodeURIComponent(lsH2hId)}`, { timeoutMs: forceRefresh ? 5000 : 3800, raceProxy: true }),
+                forceRefresh ? 5200 : 4000
             ) : Promise.resolve(null),
             (h2hMap.size < 8 && curHName && curAName) ? withPredBudget(
-                fetchAggregatedH2H({ homeName: curHName, awayName: curAName }),
-                3200
+                fetchAggregatedH2H({ homeName: curHName, awayName: curAName, forceRefresh }),
+                predH2hBudgetMs
             ) : Promise.resolve(null)
         ]);
         espnSummary = espnRes;
@@ -5579,11 +5581,13 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             norraAiPredictionHints
         };
 
-        const ttlSec = match.status?.state === 'in' ? 20 : (totalLifetimeMeetings > 0 ? 600 : 30);
-        if (predictionsContextCache.size >= 500) {
-            predictionsContextCache.delete(predictionsContextCache.keys().next().value);
+        const ttlSec = match.status?.state === 'in' ? 20 : (totalLifetimeMeetings > 0 ? 600 : 5);
+        if (totalLifetimeMeetings > 0) {
+            if (predictionsContextCache.size >= 500) {
+                predictionsContextCache.delete(predictionsContextCache.keys().next().value);
+            }
+            predictionsContextCache.set(cacheKey, { payload: responsePayload, expiresAt: Date.now() + ttlSec * 1000, ttlSec });
         }
-        predictionsContextCache.set(cacheKey, { payload: responsePayload, expiresAt: Date.now() + ttlSec * 1000, ttlSec });
         finishPred({ payload: responsePayload, ttlSec });
 
         res.set('Cache-Control', `public, max-age=${ttlSec}`);
@@ -6026,8 +6030,9 @@ router.get('/h2h/:team1Id/:team2Id', optionalApiKeyAuth, async (req, res) => {
         const { team1Id, team2Id } = req.params;
         const t1Name = String(req.query.team1 || req.query.home || '').trim();
         const t2Name = String(req.query.team2 || req.query.away || '').trim();
+        const forceRefreshH2h = req.query.refresh === '1' || req.query.refresh === 'true' || req.query.nocache === '1';
         const h2hCacheKey = `${String(team1Id).toLowerCase()}::${String(team2Id).toLowerCase()}::${t1Name.toLowerCase()}::${t2Name.toLowerCase()}`;
-        const cachedH2h = h2hRouteCache.get(h2hCacheKey);
+        const cachedH2h = !forceRefreshH2h ? h2hRouteCache.get(h2hCacheKey) : null;
         if (cachedH2h && Date.now() < cachedH2h.expiresAt) {
             res.set('Cache-Control', 'public, max-age=600');
             return res.json(cachedH2h.payload);
@@ -6160,11 +6165,13 @@ router.get('/h2h/:team1Id/:team2Id', optionalApiKeyAuth, async (req, res) => {
             averageGoals: count > 0 ? Number((totalGoals / count).toFixed(2)) : 0,
             matches: results
         };
-        const h2hTtlSec = count > 0 ? 600 : 60;
-        if (h2hRouteCache.size >= 500) {
-            h2hRouteCache.delete(h2hRouteCache.keys().next().value);
+        const h2hTtlSec = count > 0 ? 600 : 5;
+        if (count > 0) {
+            if (h2hRouteCache.size >= 500) {
+                h2hRouteCache.delete(h2hRouteCache.keys().next().value);
+            }
+            h2hRouteCache.set(h2hCacheKey, { payload: h2hPayload, expiresAt: Date.now() + h2hTtlSec * 1000 });
         }
-        h2hRouteCache.set(h2hCacheKey, { payload: h2hPayload, expiresAt: Date.now() + h2hTtlSec * 1000 });
         finishH2h(h2hPayload);
         res.set('Cache-Control', `public, max-age=${h2hTtlSec}`);
         return res.json(h2hPayload);

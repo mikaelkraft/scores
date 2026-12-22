@@ -20,7 +20,8 @@ const EMPTY_CACHE_TTL_MS = 60 * 1000;
 function fetchJson(url, timeoutMs = 5000) {
     return proxyManager.fetchJson(url, {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
-        timeoutMs
+        timeoutMs,
+        raceProxy: true
     }).catch(() => null);
 }
 
@@ -99,10 +100,10 @@ async function fetchTheSportsDbH2H(homeName, awayName) {
 /**
  * Fetch best available H2H history by delegating across SportScore + TheSportsDB.
  */
-async function fetchAggregatedH2H({ homeName, awayName } = {}) {
+async function fetchAggregatedH2H({ homeName, awayName, forceRefresh = false } = {}) {
     if (!homeName || !awayName) return null;
     const cacheKey = [normalizeKey(homeName), normalizeKey(awayName)].sort().join('::');
-    if (aggregatedH2hCache.has(cacheKey)) {
+    if (!forceRefresh && aggregatedH2hCache.has(cacheKey)) {
         const cached = aggregatedH2hCache.get(cacheKey);
         const ttl = cached.data?.matches?.length ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
         if (Date.now() - cached.ts < ttl) return cached.data;
@@ -146,10 +147,12 @@ async function fetchAggregatedH2H({ homeName, awayName } = {}) {
         sources: Array.from(new Set(matches.map((m) => m.source || 'sportscore')))
     } : null;
 
-    if (aggregatedH2hCache.size >= 400) {
-        aggregatedH2hCache.delete(aggregatedH2hCache.keys().next().value);
+    if (result) {
+        if (aggregatedH2hCache.size >= 400) {
+            aggregatedH2hCache.delete(aggregatedH2hCache.keys().next().value);
+        }
+        aggregatedH2hCache.set(cacheKey, { ts: Date.now(), data: result });
     }
-    aggregatedH2hCache.set(cacheKey, { ts: Date.now(), data: result });
     return result;
 }
 
