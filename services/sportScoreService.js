@@ -403,7 +403,7 @@ function isSportScoreOrientationCompatible(ssMatch, homeName, awayName) {
  */
 const matchDetailInFlight = new Map();
 
-async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate } = {}) {
+async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate, liveRefresh = false } = {}) {
     const dateBucket = matchDate
         ? (() => {
             const ts = matchDate instanceof Date ? matchDate.getTime() : Date.parse(String(matchDate));
@@ -415,7 +415,9 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate 
         : `${normalizeKey(homeName)}::${normalizeKey(awayName)}::${dateBucket}`;
     if (cacheKey && matchDetailCache.has(cacheKey)) {
         const entry = matchDetailCache.get(cacheKey);
-        if (Date.now() - entry.ts < 5 * 60 * 1000) return entry.data;
+        const isLiveEntry = entry.data && /^(live|inprogress|in_progress|1st|2nd|ht)/i.test(String(entry.data.status || entry.data.status_text || ''));
+        const ttlMs = (liveRefresh || isLiveEntry) ? 20 * 1000 : 5 * 60 * 1000;
+        if (Date.now() - entry.ts < ttlMs) return entry.data;
     }
     if (cacheKey && matchDetailInFlight.has(cacheKey)) {
         return matchDetailInFlight.get(cacheKey);
@@ -452,8 +454,8 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate 
             if (verifiedH && verifiedA) {
                 candidates.push(`${verifiedH}-vs-${verifiedA}`);
             }
-            const hVars = generateTeamSlugVariants(homeName).slice(0, 3);
-            const aVars = generateTeamSlugVariants(awayName).slice(0, 3);
+            const hVars = generateTeamSlugVariants(homeName).slice(0, 4);
+            const aVars = generateTeamSlugVariants(awayName).slice(0, 4);
             for (const hv of hVars) {
                 for (const av of aVars) {
                     candidates.push(`${hv}-vs-${av}`);
@@ -461,8 +463,8 @@ async function fetchSportScoreMatchDetail({ homeName, awayName, slug, matchDate 
             }
         }
 
-        // Single fast parallel probe of top 6 candidates with crisp 2400ms timeout (eliminates 15s multi-batch stalls)
-        const uniqueCandidates = Array.from(new Set(candidates.filter(Boolean))).slice(0, 6);
+        // Single fast parallel probe of top 8 candidates with crisp 2400ms timeout (eliminates 15s multi-batch stalls)
+        const uniqueCandidates = Array.from(new Set(candidates.filter(Boolean))).slice(0, 8);
         const results = await Promise.all(
             uniqueCandidates.map((s) => fetchJson(`${BASE}/api/widget/match/?sport=football&slug=${encodeURIComponent(s)}`, 2400).catch(() => null))
         );
@@ -668,16 +670,16 @@ function generateTeamSlugVariants(name = '') {
         variants.add(stripped);
     }
 
-    // Try prepending "fc-" and appending "-fc" / "-sc" (common for NPFL, African & European clubs on SportScore)
+    // Try appending "-fc" / "-sc" first (handles SC <-> FC mismatches like Cavalier SC -> cavalier-fc), then prepending "fc-"
+    if (stripped && !stripped.endsWith('-fc') && !stripped.endsWith('-sc')) {
+        variants.add(`${stripped}-fc`);
+        variants.add(`${stripped}-sc`);
+    }
     if (!clean.startsWith('fc-')) {
         variants.add(`fc-${clean}`);
         if (stripped && stripped !== clean) {
             variants.add(`fc-${stripped}`);
         }
-    }
-    if (stripped && !stripped.endsWith('-fc') && !stripped.endsWith('-sc')) {
-        variants.add(`${stripped}-fc`);
-        variants.add(`${stripped}-sc`);
     }
 
     // Common German / European naming variants

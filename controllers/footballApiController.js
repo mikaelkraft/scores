@@ -1397,13 +1397,154 @@ async function fetchFreshWorldwideLiveMatches() {
 
 
     // CRITICAL: day board / fixtures often know about in-play UCL etc. before LiveScore's /live endpoint does
+    let boardMatchesForProbe = [];
     try {
         const board = dailyBoardCache.getReadyBoard(parseDateParam('today'), { status: 'all' })
             || dailyBoardCache.getReadyBoard(dailyBoardCache.getWatDateKey(), { status: 'all' });
         const boardMatches = board?.matches || [];
+        boardMatchesForProbe = boardMatches;
         for (const m of boardMatches) {
             if (isActivelyLiveMatch(m)) {
                 candidateMatches.push(m);
+            }
+        }
+    } catch (_) {}
+
+    // Supplemental live/FT recovery via SportScore for in-window matches (e.g. Jamaica Premier League, Friendlies)
+    // that LiveScore /live/soccer/0 & ESPN omit or leave stuck as NS/pre after kickoff.
+    try {
+        const pool = [...boardMatchesForProbe, ...(Array.isArray(espnTopBoards) ? espnTopBoards : [])];
+        if (pool.length > 0 && typeof fetchSportScoreMatchDetail === 'function') {
+            const knownIds = new Set();
+            for (const x of [...candidateMatches, ...finishedMatches]) {
+                const xid = String(x?.id || x?.source?.event_id || x?.source?.livescore_id || x?.source?.espn_id || '').trim();
+                if (xid) knownIds.add(xid);
+            }
+            const nowMs = Date.now();
+            const stalePre = [];
+            const seenProbe = new Set();
+            for (const m of pool) {
+                if (!m) continue;
+                const st = String(m.status?.state || '').toLowerCase();
+                if (st && st !== 'pre') continue;
+                if (m.status?.completed || m.status?.isLive || m.status?.suspended) continue;
+                const mId = String(m.id || m.source?.event_id || m.source?.livescore_id || m.source?.espn_id || '').trim();
+                if (mId && knownIds.has(mId)) continue;
+                const koMs = m.date ? new Date(m.date).getTime() : NaN;
+                if (!Number.isFinite(koMs)) continue;
+                const elapsedMs = nowMs - koMs;
+                // Only probe matches that kicked off 0..240 minutes ago
+                if (elapsedMs < 0 || elapsedMs > 240 * 60 * 1000) continue;
+                const hName = m.home?.displayName || m.home?.name || '';
+                const aName = m.away?.displayName || m.away?.name || '';
+                if (!hName || !aName) continue;
+                const probeKey = `${normalizeTeamName(hName)}_vs_${normalizeTeamName(aName)}`;
+                if (!probeKey || seenProbe.has(probeKey)) continue;
+                const lastProbe = global.__ssLiveProbeCooldown?.get(probeKey);
+                if (lastProbe && (nowMs - lastProbe.ts < lastProbe.ttl)) continue;
+                seenProbe.add(probeKey);
+                stalePre.push({ m, hName, aName, koMs, probeKey });
+                if (stalePre.length >= 10) break;
+            }
+            if (stalePre.length > 0) {
+                if (!global.__ssLiveProbeCooldown) global.__ssLiveProbeCooldown = new Map();
+                await Promise.race([
+                    Promise.all(stalePre.map(async ({ m, hName, aName, koMs, probeKey }) => {
+                        try {
+                            const ss = await fetchSportScoreMatchDetail({
+                                homeName: hName,
+                                awayName: aName,
+                                matchDate: m.date,
+                                liveRefresh: true
+                            });
+                            if (!ss) {
+                                global.__ssLiveProbeCooldown.set(probeKey, { ts: Date.now(), ttl: 90 * 1000 });
+                                return;
+                            }
+                            const ssStatus = String(ss.status || '').toLowerCase();
+                            const ssText = String(ss.status_text || '').trim();
+                            const hs = ss.home_score != null && ss.home_score !== '' ? parseInt(ss.home_score, 10) : null;
+                            const as = ss.away_score != null && ss.away_score !== '' ? parseInt(ss.away_score, 10) : null;
+                            if (/live|inprogress|in_progress|halftime|\bht\b|1st|2nd|extra|pen/i.test(`${ssStatus} ${ssText}`)) {
+                                global.__ssLiveProbeCooldown.set(probeKey, { ts: Date.now(), ttl: 25 * 1000 });
+                                let clockStr = 'Live';
+                                if (/half\s*time|\bht\b/i.test(ssText)) {
+                                    clockStr = 'HT';
+                                } else if (ss.minute != null && String(ss.minute).trim() !== '') {
+                                    const minVal = String(ss.minute).trim();
+                                    clockStr = minVal.includes("'") ? minVal : `${minVal}'`;
+                                } else if (/2nd\s*half/i.test(ssText)) {
+                                    const est = Math.max(46, Math.min(90, Math.floor((Date.now() - koMs) / 60000) - 15));
+                                    clockStr = `${est}'`;
+                                } else if (/1st\s*half/i.test(ssText)) {
+                                    const est = Math.max(1, Math.min(45, Math.floor((Date.now() - koMs) / 60000)));
+                                    clockStr = `${est}'`;
+                                }
+                                candidateMatches.push({
+                                    ...m,
+                                    status: {
+                                        ...(m.status || {}),
+                                        state: 'in',
+                                        name: 'STATUS_IN_PROGRESS',
+                                        description: ssText || 'In Progress',
+                                        clock: clockStr,
+                                        detail: clockStr,
+                                        completed: false,
+                                        isLive: true
+                                    },
+                                    home: {
+                                        ...(m.home || {}),
+                                        score: Number.isFinite(hs) ? hs : (m.home?.score ?? 0),
+                                        logo: m.home?.logo || ss.home_logo || '',
+                                        winner: false
+                                    },
+                                    away: {
+                                        ...(m.away || {}),
+                                        score: Number.isFinite(as) ? as : (m.away?.score ?? 0),
+                                        logo: m.away?.logo || ss.away_logo || '',
+                                        winner: false
+                                    },
+                                    _freshLiveApi: true
+                                });
+                            } else if (/finish|ended|\bft\b|\baet\b|\bap\b/i.test(`${ssStatus} ${ssText}`)) {
+                                global.__ssLiveProbeCooldown.set(probeKey, { ts: Date.now(), ttl: 10 * 60 * 1000 });
+                                const safeH = Number.isFinite(hs) ? hs : 0;
+                                const safeA = Number.isFinite(as) ? as : 0;
+                                const ftMatch = {
+                                    ...m,
+                                    status: {
+                                        ...(m.status || {}),
+                                        state: 'post',
+                                        name: 'STATUS_FINAL',
+                                        description: 'Full Time',
+                                        clock: 'FT',
+                                        detail: 'FT',
+                                        completed: true,
+                                        isLive: false
+                                    },
+                                    home: {
+                                        ...(m.home || {}),
+                                        score: safeH,
+                                        logo: m.home?.logo || ss.home_logo || '',
+                                        winner: safeH > safeA
+                                    },
+                                    away: {
+                                        ...(m.away || {}),
+                                        score: safeA,
+                                        logo: m.away?.logo || ss.away_logo || '',
+                                        winner: safeA > safeH
+                                    },
+                                    _authoritative: true
+                                };
+                                finishedMatches.push(ftMatch);
+                                recordRecentFinishedMatch(ftMatch);
+                            } else {
+                                global.__ssLiveProbeCooldown.set(probeKey, { ts: Date.now(), ttl: 60 * 1000 });
+                            }
+                        } catch (_) {}
+                    })),
+                    new Promise(r => setTimeout(r, 2800))
+                ]);
             }
         }
     } catch (_) {}
@@ -1751,7 +1892,8 @@ const ESPN_BOARD_LEAGUES = [
     'uefa.champions', 'uefa.europa', 'uefa.europa.conf',
     'eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1',
     'ned.1', 'por.1', 'tur.1', 'bel.1', 'nga.1',
-    'bra.1', 'arg.1', 'mex.1', 'usa.1', 'ksa.1'
+    'bra.1', 'arg.1', 'mex.1', 'usa.1', 'ksa.1',
+    'club.friendly', 'fifa.friendly'
 ];
 
 async function fetchEspnDayBoardExtras(dateKey = null) {
