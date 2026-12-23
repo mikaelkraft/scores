@@ -145,6 +145,7 @@ const TARGET_LEAGUES = [
     { slug: 'ven.1', name: 'Venezuelan Primera División', abbreviation: 'Liga FUTVE', country: 'Venezuela', kind: 'club', sort_order: 82 },
     { slug: 'uru.1', name: 'Liga AUF Uruguaya', abbreviation: 'Primera Uruguay', country: 'Uruguay', kind: 'club', sort_order: 83 },
     { slug: 'crc.1', name: 'Costa Rican Primera División', abbreviation: 'Primera Costa Rica', country: 'Costa Rica', kind: 'club', sort_order: 84 },
+    { slug: 'crc.w.1', name: 'Costa Rica Liga Femenina (Women)', abbreviation: 'Liga Fem CRC', country: 'Costa Rica', kind: 'club', sort_order: 84 },
     { slug: 'hon.1', name: 'Honduran Liga Nacional', abbreviation: 'Liga Betcris', country: 'Honduras', kind: 'club', sort_order: 85 },
     { slug: 'gua.1', name: 'Guatemalan Liga Nacional', abbreviation: 'Liga Mayor', country: 'Guatemala', kind: 'club', sort_order: 86 },
     { slug: 'slv.1', name: 'Primera División de El Salvador', abbreviation: 'Primera El Sal', country: 'El Salvador', kind: 'club', sort_order: 87, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/slv.1.png' },
@@ -260,7 +261,7 @@ const TARGET_LEAGUES = [
     { slug: 'sco.4', name: 'Scottish League Two', abbreviation: 'League Two', country: 'Scotland', kind: 'club', sort_order: 180 },
     { slug: 'sco.cup', name: 'Scottish Cup', abbreviation: 'Scottish Cup', country: 'Scotland', kind: 'cup', sort_order: 181 },
     { slug: 'jpn.2', name: 'J2 League', abbreviation: 'J2 League', country: 'Japan', kind: 'club', sort_order: 182 },
-    { slug: 'jpn.cup', name: "Emperor's Cup", abbreviation: "Emperor's Cup", country: 'Japan', kind: 'cup', sort_order: 183 },
+    { slug: 'jpn.cup', name: "Japanese Emperor's Cup", abbreviation: "Emperor's Cup", country: 'Japan', kind: 'cup', sort_order: 183 },
     { slug: 'jpn.league_cup', name: 'J.League Cup', abbreviation: 'Levain Cup', country: 'Japan', kind: 'cup', sort_order: 184 },
     { slug: 'gre.2', name: 'Super League 2 Greece', abbreviation: 'Super League 2', country: 'Greece', kind: 'club', sort_order: 185 },
     { slug: 'gre.cup', name: 'Greek Cup', abbreviation: 'Greek Cup', country: 'Greece', kind: 'cup', sort_order: 186 },
@@ -2020,6 +2021,13 @@ const TEAM_NAME_ALIASES = {
     'fc bayern': 'bayern',
     'bayern munchen': 'bayern',
     'borussia dortmund': 'dortmund',
+    'inverness ct': 'inverness',
+    'invernessct': 'inverness',
+    'inverness caledonian thistle': 'inverness',
+    'invernesscaledonianthistle': 'inverness',
+    'inverness caledonian': 'inverness',
+    'invernesscaledonian': 'inverness',
+    'inverness': 'inverness',
     'kasimpasa': 'kasimpasa',
     'kasımpaşa': 'kasimpasa',
     'kasımpasa': 'kasimpasa',
@@ -2711,6 +2719,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
                     text.includes('d1 arkema') || text.includes('première ligue') || text.includes('premiere ligue') || /\bliga\s*f\b/i.test(text) || text.includes('.w.') ||
                     text.includes('fem.') || text.includes('(w)') || text.includes(' w ');
     if (isWomen) {
+        if (country.includes('costa rica') || text.includes('crc.w')) return 'crc.w.1';
         // USA Women
         if (text.includes('nwsl') || text.includes('usa.w.1') || (text.includes('national women') && (text.includes('soccer') || text.includes('league'))) || ((text.includes('united states') || text.includes('usa')) && !text.includes('wsl'))) return 'usa.w.1';
         if (text.includes('usl super league') || text.includes('usl w') || text.includes('usa.w.usl')) return 'usa.w.usl';
@@ -2954,7 +2963,10 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     }
 
     // --- CENTRAL AMERICAN LEAGUES ---
-    if (country.includes('costa rica') || scd.includes('crc.')) return 'crc.1';
+    if (country.includes('costa rica') || scd.includes('crc.')) {
+        if (/\b(?:women|woman|femenin[ao]|femenil)\b|crc\.w/i.test(text)) return 'crc.w.1';
+        return 'crc.1';
+    }
     if (country.includes('honduras') || scd.includes('hon.')) return 'hon.1';
     if (country.includes('el salvador') || scd.includes('slv.') || text.includes('el salvador') || text.includes('salvadoran') || text.includes('primera division de el salvador') || (text.includes('apertura') && (text.includes('metapan') || text.includes('platense')))) return 'slv.1';
 

@@ -3399,7 +3399,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     m.league_slug = 'jpn.cup';
                     if (m.league) {
                         m.league.slug = 'jpn.cup';
-                        m.league.name = "Emperor's Cup";
+                        m.league.name = "Japanese Emperor's Cup";
                         m.league.country = 'Japan';
                     }
                 } else if (/\bknvb\s*beker\b|netherlands.*beker/i.test(lgNameRaw) || slug === 'ned.cup' || slug.startsWith('ned.knvb')) {

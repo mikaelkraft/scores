@@ -1272,6 +1272,7 @@
             .replace(/\bstade\s+de\s+reims\b|\breims\b/g, 'reims')
             .replace(/\bolympique\s+lyonnais\b|\bol\s+lyonnes\b|\blyon\b/g, 'lyon')
             .replace(/\bhamarkameratene\b|\bham[-\s]?kam\b/g, 'hamkam')
+            .replace(/\binverness\s+caledonian\s+thistle\b|\binverness\s+c\.?t\.?\b|\binverness\b/g, 'inverness')
             .replace(/\b(?:as\s+far(?:\s+rabat)?|far\s+rabat)\b/g, 'farrabat')
             .replace(/\b(?:fc\s+)?fleury(?:\s+91)?\b/g, 'fleury91')
             .replace(/\baustria\s+vienn?a\b|\baustria\s+wien\b/g, 'austriawien')
@@ -2681,8 +2682,14 @@
         }
         if (slug === 'jpn.cup' || /\bemperor'?s\s+cup\b/i.test(name || '')) {
             slug = 'jpn.cup';
-            name = "Emperor's Cup";
+            const stageM = String(name || '').match(/:\s*(.+)$/);
+            name = stageM ? `Japanese Emperor's Cup: ${stageM[1].trim()}` : "Japanese Emperor's Cup";
             country = 'Japan';
+        }
+        if (slug === 'crc.w.1' || (/costa\s*rica/i.test(country || name || '') && /\b(?:women|woman|femenin[ao]|femenil)\b/i.test(name || ''))) {
+            slug = 'crc.w.1';
+            name = 'Costa Rica Liga Femenina (Women)';
+            country = 'Costa Rica';
         }
 
         // Canonical display names: collapse dual provider labels into one section title
