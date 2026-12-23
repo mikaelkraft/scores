@@ -2337,8 +2337,8 @@
             }
         }
 
-        // 1e. Correct foreign/Moldovan or Turkish 1. Lig / 2. Lig matches mistakenly labeled as Turkish Süper Lig ('tur.1') or 'tur.lower'
-        if (slug === 'tur.1' || slug === 'tur.lower') {
+        // 1e. Correct foreign/Moldovan or Turkish Cup / 1. Lig / 2. Lig / 3. Lig matches mistakenly labeled as Turkish Süper Lig ('tur.1') or 'tur.lower'
+        if (slug === 'tur.1' || slug === 'tur.lower' || slug === 'tur.cup' || slug === 'tur.2' || slug === 'tur.3' || slug === 'tur.4') {
             const hNameTur = ev?.home?.name || ev?.home?.displayName || '';
             const aNameTur = ev?.away?.name || ev?.away?.displayName || '';
             const evText = `${ev?.name || ''} ${hNameTur} ${aNameTur} ${name || ''} ${country || ''}`.toLowerCase();
@@ -2346,6 +2346,11 @@
                 slug = 'mda.1';
                 name = 'Moldovan Super Liga';
                 country = 'Moldova';
+            } else if (slug === 'tur.cup' || /\b(?:turkiye\s+cup|t[uü]rkiye\s+cup|turkish\s+cup|t[uü]rkiye\s+kupas[iı]|ziraat)\b/i.test(evText) || (/turk|t[uü]rkiye/i.test(evText) && /\bcup\b|\bkupas[iı]\b/i.test(String(name || '').toLowerCase()))) {
+                slug = 'tur.cup';
+                const stageM = String(name || '').match(/:\s*(.+)$/);
+                name = stageM ? `Turkish Cup (Türkiye Kupası): ${stageM[1].trim()}` : 'Turkish Cup (Türkiye Kupası)';
+                country = 'Turkey';
             } else if (evText.includes('2nd lig') || evText.includes('2. lig') || evText.includes('2.lig') || evText.includes('tff 2') || evText.includes('white group') || evText.includes('red group') || evText.includes('aksaray') || clientMatchesTurkishTier(hNameTur, CLIENT_TURKISH_THIRD_TIER) || clientMatchesTurkishTier(aNameTur, CLIENT_TURKISH_THIRD_TIER)) {
                 slug = 'tur.3';
                 name = 'Turkish 2. Lig';
@@ -2354,7 +2359,7 @@
                 slug = 'tur.2';
                 name = 'Turkish 1. Lig';
                 country = 'Turkey';
-            } else if (evText.includes('3rd lig') || evText.includes('3. lig') || evText.includes('3.lig')) {
+            } else if (evText.includes('3rd lig') || evText.includes('3. lig') || evText.includes('3.lig') || slug === 'tur.4') {
                 slug = 'tur.4';
                 name = 'Turkish 3. Lig';
                 country = 'Turkey';

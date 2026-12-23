@@ -626,6 +626,11 @@ const LOWER_LEAGUE_DISPLAY_NAMES = {
     'aut.lower': 'Austrian Lower Divisions',
     'pol.lower': 'Polish Lower Divisions',
     'tur.lower': 'Turkish Lower Divisions',
+    'tur.2': 'Turkish 1. Lig',
+    'tur.3': 'Turkish 2. Lig',
+    'tur.4': 'Turkish 3. Lig',
+    'tur.cup': 'Turkish Cup (Türkiye Kupası)',
+    'tur.super_cup': 'Turkish Super Cup',
     'rou.lower': 'Romanian Lower Divisions',
     'den.lower': 'Danish Lower Divisions',
     'swe.lower': 'Swedish Lower Divisions',
@@ -3380,6 +3385,14 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.slug = 'gre.u19';
                         m.league.name = 'Greek Super League U19';
                         m.league.country = 'Greece';
+                    }
+                } else if (slug === 'tur.cup' || (/turk|türkiye|turkiye/i.test(`${m.league?.country || ''} ${lgNameRaw}`) && /\b(?:cup|kupas[iı]|ziraat)\b/i.test(lgNameRaw))) {
+                    slug = 'tur.cup';
+                    m.league_slug = 'tur.cup';
+                    if (m.league) {
+                        m.league.slug = 'tur.cup';
+                        m.league.name = 'Turkish Cup (Türkiye Kupası)';
+                        m.league.country = 'Turkey';
                     }
                 } else if (slug === 'jpn.cup' || /\bemperor'?s\s+cup\b/i.test(lgNameRaw)) {
                     slug = 'jpn.cup';

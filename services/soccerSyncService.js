@@ -227,6 +227,9 @@ const TARGET_LEAGUES = [
     { slug: 'kvx.1', name: 'Kosovar Superliga', abbreviation: 'Superliga Kosovo', country: 'Kosovo', kind: 'club', sort_order: 150, logo: 'https://flagcdn.com/w80/xk.png' },
     { slug: 'tur.2', name: 'Turkish 1. Lig', abbreviation: '1. Lig', country: 'Turkey', kind: 'club', sort_order: 151, logo: 'https://flagcdn.com/w80/tr.png' },
     { slug: 'tur.3', name: 'Turkish 2. Lig', abbreviation: '2. Lig', country: 'Turkey', kind: 'club', sort_order: 152, logo: 'https://flagcdn.com/w80/tr.png' },
+    { slug: 'tur.4', name: 'Turkish 3. Lig', abbreviation: '3. Lig', country: 'Turkey', kind: 'club', sort_order: 152, logo: 'https://flagcdn.com/w80/tr.png' },
+    { slug: 'tur.cup', name: 'Turkish Cup (Türkiye Kupası)', abbreviation: 'Türkiye Kupası', country: 'Turkey', kind: 'cup', sort_order: 152, logo: 'https://flagcdn.com/w80/tr.png' },
+    { slug: 'tur.super_cup', name: 'Turkish Super Cup', abbreviation: 'Süper Kupa', country: 'Turkey', kind: 'cup', sort_order: 152, logo: 'https://flagcdn.com/w80/tr.png' },
     { slug: 'aut.2', name: 'Austrian 2. Liga', abbreviation: '2. Liga', country: 'Austria', kind: 'club', sort_order: 153, logo: 'https://flagcdn.com/w80/at.png' },
     { slug: 'bih.2', name: 'Bosnian Prva Liga', abbreviation: 'Prva Liga', country: 'Bosnia and Herzegovina', kind: 'club', sort_order: 154, logo: 'https://flagcdn.com/w80/ba.png' },
     { slug: 'intl.u21', name: 'Under-21 International Friendlies', abbreviation: 'U21 Friendlies', country: 'International', kind: 'international', sort_order: 155, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/friendly.png' },
@@ -3017,8 +3020,9 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('iran') || text.includes('irn.1') || text.includes('persepolis') || text.includes('esteghlal')) return 'irn.1';
     if (country.includes('israel') || text.includes('isr.1')) return 'isr.1';
     const isTurkey = country.includes('turkey') || country.includes('turkish') || country.includes('türkiye') || country.includes('turkiye') || scd.includes('tur.');
-    if (isTurkey || (isNeutralCountry && (/\b(?:s[uü]per\s+lig|t[uü]rkiye\s+kupas[iı]|trendyol\s*1|tff\s*[123])\b/i.test(text) || text.includes('galatasaray') || text.includes('fenerbahce') || text.includes('besiktas')))) {
-        if (text.includes('turkiye kupasi') || text.includes('türkiye kupası') || text.includes('tur.cup') || text.includes('ziraat')) return 'tur.cup';
+    if (isTurkey || (isNeutralCountry && (/\b(?:s[uü]per\s+lig|t[uü]rkiye\s+kupas[iı]|turkiye\s+cup|ziraat|trendyol\s*1|tff\s*[123])\b/i.test(text) || text.includes('galatasaray') || text.includes('fenerbahce') || text.includes('besiktas')))) {
+        if (text.includes('super cup') || text.includes('süper kupa') || text.includes('super kupa') || scd.includes('tur.super_cup')) return 'tur.super_cup';
+        if (text.includes('turkiye kupasi') || text.includes('türkiye kupası') || text.includes('turkiye cup') || text.includes('türkiye cup') || text.includes('turkish cup') || text.includes('tur.cup') || text.includes('ziraat') || /\bcup\b|\bkupas[iı]\b/i.test(text)) return 'tur.cup';
         if (/(?:3rd|3\.)\s*lig/i.test(text) || text.includes('3.lig') || text.includes('3. lig') || text.includes('tff 3') || text.includes('tur.4') || /\bgrup\s*[1-4]\b/i.test(text)) return 'tur.4';
         if (/(?:2nd|2\.)\s*lig/i.test(text) || text.includes('2.lig') || text.includes('2. lig') || text.includes('tff 2') || text.includes('tur.3') || text.includes('beyaz') || text.includes('kirmizi') || text.includes('kırmızı') || text.includes('white group') || text.includes('red group')) return 'tur.3';
         if (/(?:1st|1\.)\s*lig/i.test(text) || text.includes('1.lig') || text.includes('1. lig') || text.includes('trendyol 1') || text.includes('tff 1') || text.includes('first league') || text.includes('second division') || text.includes('tur.2')) return 'tur.2';

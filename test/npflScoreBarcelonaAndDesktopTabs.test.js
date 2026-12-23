@@ -1354,6 +1354,10 @@ test('areTeamNamesMatching honors applyTeamAlias across HSV Hoek/OL Lyonnes/Aust
     assert.equal(syncSvc.resolveLeagueSlug("Emperor's Cup", 'Japan', 'emperors-cup'), 'jpn.cup');
     assert.equal(syncSvc.resolveLeagueSlug('Super League U19', 'Greece', 'gre.u19'), 'gre.u19');
     assert.equal(syncSvc.resolveLeagueSlug('Cup Final Stage', 'Greece', 'cup-final-stage'), 'gre.cup');
+    assert.equal(syncSvc.resolveLeagueSlug('Turkiye Cup: Qualification', 'Turkiye', 'turkiye-cup-qualification'), 'tur.cup');
+    assert.equal(syncSvc.resolveLeagueSlug('Trendyol 1. Lig', 'Turkey', 'tur.2'), 'tur.2');
+    assert.equal(syncSvc.resolveLeagueSlug('TFF 2. Lig', 'Turkey', 'tur.3'), 'tur.3');
+    assert.equal(syncSvc.resolveLeagueSlug('TFF 3. Lig', 'Turkey', 'tur.4'), 'tur.4');
     assert.ok(syncSvc.LIVESCORE_STAGE_TABLE_MAP['qat.1'] && syncSvc.LIVESCORE_STAGE_TABLE_MAP['bhr.1'] && syncSvc.LIVESCORE_STAGE_TABLE_MAP['omn.1']);
 
     // 2. footballApiController routes fast upstream game & ESPN summary fetches through proxyManager
