@@ -2430,6 +2430,7 @@ router.get('/live/stream', optionalApiKeyAuth, async (req, res) => {
 });
 
 const fixturesResponseCache = new Map();
+const fixturesInFlight = new Map();
 const FIXTURES_CACHE_MAX_SIZE = 100;
 
 /**
@@ -2578,6 +2579,25 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         return res.json(cached.body);
     }
 
+    if (fixturesInFlight.has(cacheKey)) {
+        try {
+            const sharedPayload = await fixturesInFlight.get(cacheKey);
+            if (sharedPayload) return res.json(sharedPayload);
+        } catch (_) {}
+    }
+
+    let _resolveFixturesInFlight = null;
+    const inFlightPromise = new Promise(resolve => { _resolveFixturesInFlight = resolve; });
+    fixturesInFlight.set(cacheKey, inFlightPromise);
+    const finishFixturesInFlight = (payload) => {
+        fixturesInFlight.delete(cacheKey);
+        if (_resolveFixturesInFlight) {
+            _resolveFixturesInFlight(payload);
+            _resolveFixturesInFlight = null;
+        }
+    };
+    res.once('close', () => finishFixturesInFlight(null));
+
     try {
         const { date, from, to, league, status = 'all', team } = req.query;
         const page = parseNumber(req.query.page, 1, 1000);
@@ -2704,13 +2724,13 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
 
         const dbPromise = Promise.race([
             Promise.all([
-                SoccerMatch.countDocuments(filter).maxTimeMS(4500).catch(() => 0),
+                SoccerMatch.countDocuments(filter).maxTimeMS(2500).catch(() => 0),
                 needsPriorityMerge
                     ? SoccerMatch.find({ ...filter, league_slug: { $in: PRIORITY_GUARANTEED_LEAGUES } })
                         .select(slimMatchSelect)
                         .sort({ date: 1 })
                         .limit(800)
-                        .maxTimeMS(5000)
+                        .maxTimeMS(3000)
                         .lean()
                         .catch(() => [])
                     : Promise.resolve([]),
@@ -2719,25 +2739,29 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     .sort({ date: 1 })
                     .skip((page - 1) * limit)
                     .limit(limit)
-                    .maxTimeMS(6500)
+                    .maxTimeMS(3200)
                     .lean()
                     .catch(() => []),
-                SoccerLeague.find({ active: true }).select('slug name abbreviation country logo').maxTimeMS(2500).lean().catch(() => [])
+                SoccerLeague.find({ active: true }).select('slug name abbreviation country logo').maxTimeMS(2000).lean().catch(() => [])
             ]),
-            new Promise(r => setTimeout(() => r([0, [], [], []]), 7500))
+            new Promise(r => setTimeout(() => r([0, [], [], []]), 3800))
         ]);
 
         const lsDayPromise = shouldMergeLiveScoreDay
-            ? withBoardBudget(fetchLiveScoreDayMatches(targetDayKey), 5500)
+            ? withBoardBudget(fetchLiveScoreDayMatches(targetDayKey), 4200)
             : Promise.resolve([]);
-        const espnExtrasPromise = shouldMergeLiveScoreDay
-            ? withBoardBudget(fetchEspnDayBoardExtras(targetDayKey), 4500)
+        const espnExtrasPromise = (shouldMergeLiveScoreDay && (!league || league === 'all'))
+            ? withBoardBudget(fetchEspnDayBoardExtras(targetDayKey), 3800)
+            : Promise.resolve([]);
+        const freshLivePromise = (isQueryingToday && (status === 'all' || status === 'live'))
+            ? Promise.race([getFormattedLiveMatches(null, false).catch(() => []), new Promise(r => setTimeout(() => r([]), 3800))])
             : Promise.resolve([]);
 
-        let [[totalCount, priorityMatches, generalMatches, storedLeagues], lsDayMatchesPrefetched, espnExtrasPrefetched] = await Promise.all([
+        let [[totalCount, priorityMatches, generalMatches, storedLeagues], lsDayMatchesPrefetched, espnExtrasPrefetched, freshLivePrefetched] = await Promise.all([
             dbPromise,
             lsDayPromise,
-            espnExtrasPromise
+            espnExtrasPromise,
+            freshLivePromise
         ]);
 
         // Merge guaranteed top-flight matches first so busy Saturdays never truncate EPL/LaLiga/SerieA/Bundesliga/NPFL
@@ -3151,7 +3175,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             }
             if (isQueryingToday && (status === 'all' || status === 'live')) {
                 try {
-                    const freshLive = await getFormattedLiveMatches(null, false);
+                    const freshLive = freshLivePrefetched;
                     const liveList = Array.isArray(freshLive) ? freshLive : (freshLive?.matches || []);
                     for (const m of liveList) {
                         if (!isActivelyLiveMatch(m)) continue;
@@ -3724,9 +3748,11 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             dailyBoardCache.setReadyBoard(dailyBoardDateKey, dedupedMatches);
         }
 
+        finishFixturesInFlight(responsePayload);
         return res.json(responsePayload);
     } catch (err) {
         console.error('Error fetching fixtures:', err.message);
+        finishFixturesInFlight(null);
         if (cached && cached.body) {
             return res.json(cached.body);
         }

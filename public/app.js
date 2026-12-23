@@ -406,6 +406,9 @@
         }
 
         // When navigating dates, reset status filter from 'live' to 'all' so scheduled/finished fixtures are shown
+        if (elements['fixture-status'] && elements['fixture-status'].value !== 'all') {
+            elements['fixture-status'].value = 'all';
+        }
         if (state.currentStatus === 'live' || state.selectedLeagueSlug === 'live') {
             state.currentStatus = 'all';
             const statusPills = document.querySelectorAll('.fs-status-pill');
@@ -422,6 +425,7 @@
             }
         }
 
+        ++fixturesFetchSeq;
         if (state.selectedLeagueSlug === 'all') {
             inFlightAllFixturesPromise = null;
             loadAllLeagueFixtures();
@@ -3891,7 +3895,7 @@
                             return [];
                         }
                     };
-                    if (initialLive && Array.isArray(initialLive) && initialLive.length > 0) {
+                    if (initialLive && Array.isArray(initialLive) && initialLive.length > 0 && !background) {
                         const fixturesMatches = await loadToday();
                         matches = deduplicateMatchesList([...initialLive, ...fixturesMatches]);
                         state.liveMatchCount = initialLive.length;
@@ -3900,14 +3904,17 @@
                         // Soft retries: empty board during cold start / rebuild
                         if (!matches.length && !background) {
                             for (const delay of [800, 1800]) {
-                                if (thisReqId !== fixturesFetchSeq) return;
+                                if (thisReqId !== fixturesFetchSeq || state.selectedLeagueSlug !== 'all') return;
                                 await new Promise(r => setTimeout(r, delay));
                                 matches = await loadToday();
                                 if (matches.length) break;
                             }
                         }
-                        // Last-resort fallback to fast /live feed so users never see a false "no games today" during a cold board rebuild
-                        if (!matches.length && fixturesFetchFailed) {
+                        if (initialLive && Array.isArray(initialLive) && initialLive.length > 0 && matches.length > 0) {
+                            matches = deduplicateMatchesList([...initialLive, ...matches]);
+                        }
+                        // Last-resort fallback to fast /live feed ONLY when fixtures failed AND not a background refresh
+                        if (!matches.length && fixturesFetchFailed && !background) {
                             try {
                                 const liveFallback = await fetchJson('/api/v1/football/live', { timeoutMs: 8000 });
                                 const liveRows = liveFallback?.live || liveFallback?.matches || [];
@@ -4009,6 +4016,8 @@
                 }
 
                 if (thisReqId !== fixturesFetchSeq) return;
+                if (!favoritesOnly && state.selectedLeagueSlug !== 'all') return;
+                state.lastFullFixturesSync = Date.now();
                 renderAllLeaguesGrouped([...groupsMap.values()], { background });
             } catch (error) {
                 if (thisReqId === fixturesFetchSeq) {
@@ -4477,6 +4486,8 @@
 
         state.selectedLeagueSlug = slug;
         state.league = league;
+        ++fixturesFetchSeq;
+        inFlightAllFixturesPromise = null;
         renderQuickLeaguePills(slug);
         renderDesktopSidebar(slug);
         renderMobileDrawer(slug);
@@ -4506,17 +4517,20 @@
             page: String(page),
             status: elements['fixture-status'] ? elements['fixture-status'].value : 'all'
         });
-        if (elements['date-from'] && elements['date-from'].value) {
-            params.set('from', elements['date-from'].value.replaceAll('-', ''));
+        const fromVal = (elements['date-from'] && elements['date-from'].value) || state.selectedDateStr || '';
+        const toVal = (elements['date-to'] && elements['date-to'].value) || state.selectedDateStr || '';
+        if (fromVal) {
+            params.set('from', fromVal.replaceAll('-', ''));
         }
-        if (elements['date-to'] && elements['date-to'].value) {
-            params.set('to', elements['date-to'].value.replaceAll('-', ''));
+        if (toVal) {
+            params.set('to', toVal.replaceAll('-', ''));
         }
         return params;
     }
 
     async function loadFixtures({ append = false, background = false } = {}) {
         if (!state.league) return;
+        const thisReqId = ++fixturesFetchSeq;
         if (!background) {
             setLoading('fixtures', true);
             if (!append) {
@@ -4527,20 +4541,37 @@
         }
         try {
             const page = append ? state.fixturePage + 1 : 1;
-            const data = await fetchJson(`/get/soccer/${encodeURIComponent(state.league.slug)}/fixtures?${fixtureQuery(page)}`);
+            const targetSlug = state.league.slug;
+            const data = await fetchJson(`/get/soccer/${encodeURIComponent(targetSlug)}/fixtures?${fixtureQuery(page)}`);
+            if (thisReqId !== fixturesFetchSeq || !state.league || state.league.slug !== targetSlug) return;
+            let loadedEvents = data.events || [];
+            // If MongoDB had 0 fixtures for a specific future/past date, query on-demand LiveScore/ESPN board for that league+date
+            if (!append && !loadedEvents.length && state.selectedDateStr) {
+                try {
+                    const ymd = state.selectedDateStr.replaceAll('-', '');
+                    const onDemand = await fetchJson(`/api/v1/football/fixtures?date=${encodeURIComponent(ymd)}&league=${encodeURIComponent(targetSlug)}&limit=100`);
+                    if (thisReqId !== fixturesFetchSeq || !state.league || state.league.slug !== targetSlug) return;
+                    const odMatches = onDemand?.matches || onDemand?.fixtures || [];
+                    if (odMatches.length) loadedEvents = odMatches;
+                } catch (_) {}
+            }
             state.fixturePage = data.pageIndex || page;
             state.fixturePageCount = data.pageCount || 1;
             state.fixtures = append
-                ? [...state.fixtures, ...(data.events || [])]
-                : (data.events || []);
-            if (elements['fixture-count']) elements['fixture-count'].textContent = formatNumber(data.count);
+                ? [...state.fixtures, ...loadedEvents]
+                : loadedEvents;
+            if (elements['fixture-count']) elements['fixture-count'].textContent = formatNumber(data.count || state.fixtures.length);
             warmCrestsFromMatches(state.fixtures || fixtures);
             renderFixtures(state.fixtures);
         } catch (error) {
-            if (elements['fixtures-empty']) elements['fixtures-empty'].hidden = false;
-            showToast(`Unable to load fixtures: ${error.message}`);
+            if (thisReqId === fixturesFetchSeq) {
+                if (elements['fixtures-empty']) elements['fixtures-empty'].hidden = false;
+                showToast(`Unable to load fixtures: ${error.message}`);
+            }
         } finally {
-            setLoading('fixtures', false);
+            if (thisReqId === fixturesFetchSeq) {
+                setLoading('fixtures', false);
+            }
         }
     }
 
@@ -4549,11 +4580,14 @@
             const data = await fetchJson(`/get/soccer/${encodeURIComponent(league.slug)}/fixtures?status=scheduled&limit=1`);
             const upcoming = (data.events || [])[0];
             if (upcoming && upcoming.date && elements['fixtures-empty'] && !elements['fixtures-empty'].hidden) {
-                const upcomingDate = new Date(upcoming.date);
+                const rawIso = String(upcoming.date).slice(0, 10);
+                const upcomingDate = /^\d{4}-\d{2}-\d{2}$/.test(rawIso)
+                    ? new Date(`${rawIso}T12:00:00Z`)
+                    : new Date(upcoming.date);
                 if (!isNaN(upcomingDate.getTime())) {
                     const fullDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-                    const formatted = `${fullDayNames[upcomingDate.getDay()]}, ${monthNames[upcomingDate.getMonth()]} ${upcomingDate.getDate()}`;
+                    const formatted = `${fullDayNames[upcomingDate.getUTCDay()]}, ${monthNames[upcomingDate.getUTCMonth()]} ${upcomingDate.getUTCDate()}`;
 
                     const jumpContainer = document.createElement('div');
                     jumpContainer.className = 'fs-upcoming-jump-box';
@@ -4573,7 +4607,9 @@
 
                         const jumpBtn = document.getElementById('btn-jump-next-matchday');
                         if (jumpBtn) {
-                            jumpBtn.addEventListener('click', () => {
+                            jumpBtn.addEventListener('click', (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
                                 setMatchdayDate(upcomingDate);
                             });
                         }
@@ -8326,7 +8362,7 @@
 
                     if (state.selectedLeagueSlug === 'live' || state.currentStatus === 'live') {
                         loadLiveMatches({ background: true, initialLive: liveMatches });
-                    } else if (state.selectedLeagueSlug === 'all') {
+                    } else if (state.selectedLeagueSlug === 'all' && !inFlightAllFixturesPromise && state.lastFullFixturesSync > 0) {
                         loadAllLeagueFixtures({ background: true, initialLive: liveMatches });
                     } else if (state.league) {
                         loadFixtures({ background: true });
@@ -8350,8 +8386,10 @@
             }
         });
 
-        // Immediate check
-        syncLiveScores({ force: true });
+        // Defer first live sync by 4s so initial boot All-Fixtures load isn't raced by live-only polling
+        window.setTimeout(() => {
+            if (!state._bootFixturesPending) syncLiveScores({ force: true });
+        }, 4000);
     }
 
     let audioCtx = null;
@@ -9262,9 +9300,12 @@
         let bootFixturesPromise = null;
         if (shouldBootAllFixtures) {
             state._bootFixturesStarted = true;
+            state._bootFixturesPending = true;
             bootFixturesPromise = selectAllLeagues().catch(e => {
                 console.warn('[boot] selectAllLeagues', e);
                 return loadAllLeagueFixtures().catch(() => {});
+            }).finally(() => {
+                state._bootFixturesPending = false;
             });
         }
 
