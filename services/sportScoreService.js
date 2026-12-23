@@ -543,17 +543,28 @@ async function fetchSportScoreTeamRecentMatches(teamName) {
     const cachedVerified = verifiedTeamSlugCache.get(key)?.slug;
     const rawVariants = generateTeamSlugVariants(teamName).slice(0, 6);
     const variants = Array.from(new Set([cachedVerified, ...rawVariants].filter(Boolean)));
-    for (const slug of variants) {
-        const data = await fetchJson(`${BASE}/api/widget/team/?sport=football&slug=${encodeURIComponent(slug)}`, 5000);
-        if (data?.matches && Array.isArray(data.matches) && data.matches.length > 0) {
+    const nowCutoffMs = Date.now() + 5 * 60 * 1000;
+    for (let i = 0; i < variants.length; i += 3) {
+        const batch = variants.slice(i, i + 3);
+        const batchResults = await Promise.all(
+            batch.map(slug => fetchJson(`${BASE}/api/widget/team/?sport=football&slug=${encodeURIComponent(slug)}`, 4500).then(data => ({ slug, data })).catch(() => null))
+        );
+        const hit = batchResults.find(r => r?.data?.matches && Array.isArray(r.data.matches) && r.data.matches.length > 0);
+        if (hit) {
+            const { slug, data } = hit;
             verifiedTeamSlugCache.set(key, { ts: Date.now(), slug });
             indexLogosFromMatches(data.matches);
             const finished = data.matches
-                .filter((m) => m && (m.status === 'finished' || /finished|ended|ft|full.?time|aet|ap/i.test(String(m.status_text || m.status || ''))) && m.home_score != null && m.away_score != null)
+                .filter((m) => {
+                    if (!m || !(m.status === 'finished' || /finished|ended|ft|full.?time|aet|ap/i.test(String(m.status_text || m.status || ''))) || m.home_score == null || m.away_score == null) return false;
+                    if (!m.time) return false;
+                    const ts = Date.parse(m.time);
+                    return Number.isFinite(ts) && ts <= nowCutoffMs;
+                })
                 .map((m) => ({
                     _id: m.url || `ss_${slug}_${m.time}`,
                     source: { provider: 'sportscore', event_id: m.url || `ss_${slug}_${m.time}` },
-                    date: m.time ? new Date(m.time) : new Date(),
+                    date: new Date(m.time),
                     note: m.competition || 'League',
                     league_slug: 'sportscore.form',
                     status: { state: 'post', completed: true, clock: 'FT', detail: 'FT' },

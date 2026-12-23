@@ -6260,7 +6260,10 @@
             const seenDays = new Set();
             const deduped = [];
             const NATIONAL_OPP = /^(mali|senegal|nigeria|ghana|egypt|morocco|tunisia|algeria|cameroon|kenya|uganda|germany|france|spain|italy|england|portugal|brazil|argentina|mexico|usa|japan|qatar|turkey|turkiye|scotland|wales|sweden|norway|denmark|poland|croatia|serbia|ukraine|russia|china|australia)$/i;
+            const nowCutoffMs = Date.now() + 5 * 60 * 1000;
             for (const m of recentMatches) {
+                const mTs = m.date ? Date.parse(m.date) : NaN;
+                if (Number.isFinite(mTs) && mTs > nowCutoffMs) continue;
                 const day = m.date ? String(m.date).slice(0, 10) : '';
                 const oppRaw = String(m.opponent || '').trim();
                 if (NATIONAL_OPP.test(oppRaw) || NATIONAL_OPP.test(cleanTeamNameForDedup(oppRaw))) continue;
@@ -6272,6 +6275,7 @@
                 if (day) seenDays.add(day);
                 deduped.push(m);
             }
+            deduped.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
             return `<div style="display:flex; flex-direction:column; gap:6px;">` +
                 deduped.slice(0, 5).map(m => {
                     const resColor = m.result === 'W' ? '#10b981' : m.result === 'D' ? '#9ca3af' : '#ef4444';

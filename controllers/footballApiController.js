@@ -4727,7 +4727,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             new Promise(r => setTimeout(() => r(null), ms))
         ]);
 
-        const predH2hBudgetMs = forceRefresh ? 7500 : 5000;
+        const predH2hBudgetMs = forceRefresh ? 8000 : 6800;
         const [espnRes, lsH2hRes, ssData] = await Promise.all([
             queryEspnId ? withPredBudget(
                 proxyManager.fetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(queryEspnId)}`, { timeoutMs: forceRefresh ? 5000 : 3800, raceProxy: true }),
@@ -5239,7 +5239,10 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     const oppIsYouth = /\b(u[-_]?\s*(?:15|16|17|18|19|20|21|23)|youth|academy|reserves?|primavera)\b/i.test(oppName);
                     if (!isTargetYouth && oppIsYouth) continue;
 
-                    const day = ev.gameDate ? String(ev.gameDate).slice(0, 10) : (ev.date ? String(ev.date).slice(0, 10) : '');
+                    const rawEvDate = ev.gameDate || ev.date || '';
+                    const evTs = rawEvDate ? Date.parse(rawEvDate) : NaN;
+                    if (Number.isFinite(evTs) && evTs > Date.now() + 5 * 60 * 1000) continue;
+                    const day = rawEvDate ? String(rawEvDate).slice(0, 10) : '';
                     const key = `${day}_${normOpp}`;
                     if (key && seen.has(key)) continue;
                     if (day && seenDays.has(day)) continue;
@@ -5262,7 +5265,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     score: ev.score,
                     result: ev.gameResult || 'D',
                     competition: ev.leagueName || ev.competitionName || ''
-                }));
+                })).sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
                 if (formattedL5.length > 0) {
                     homeAnalytics = recomputeAnalyticsFromFormattedRecent(formattedL5, homeAnalytics);
                 }
@@ -5279,7 +5282,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     score: ev.score,
                     result: ev.gameResult || 'D',
                     competition: ev.leagueName || ev.competitionName || ''
-                }));
+                })).sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
                 if (formattedL5.length > 0) {
                     awayAnalytics = recomputeAnalyticsFromFormattedRecent(formattedL5, awayAnalytics);
                 }
@@ -5655,7 +5658,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
         };
 
         const ttlSec = match.status?.state === 'in' ? 20 : (totalLifetimeMeetings > 0 ? 600 : 5);
-        if (totalLifetimeMeetings > 0) {
+        if (totalLifetimeMeetings > 1 || (totalLifetimeMeetings === 1 && ssData)) {
             if (predictionsContextCache.size >= 500) {
                 predictionsContextCache.delete(predictionsContextCache.keys().next().value);
             }
@@ -6956,7 +6959,10 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
         }).lean();
 
         if (!match) {
-            // Check ESPN and LiveScore live match details in parallel instead of sequentially
+            const boardMatch = dailyBoardCache.findMatchInBoards(eventId);
+            const bHName = boardMatch?.home?.displayName || boardMatch?.home?.name || '';
+            const bAName = boardMatch?.away?.displayName || boardMatch?.away?.name || '';
+            // Check ESPN, LiveScore, and SportScore live match details in parallel instead of sequentially
             const tryEspn = /^\d{5,}$/.test(eventId)
                 ? proxyManager.fetchJson(
                     `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(eventId)}`,
@@ -6968,14 +6974,20 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                     const { fetchLiveScoreMatchDetails } = require('../services/soccerSyncService');
                     return await Promise.race([
                         fetchLiveScoreMatchDetails(eventId).catch(() => null),
-                        new Promise(r => setTimeout(() => r(null), 4000))
+                        new Promise(r => setTimeout(() => r(null), 4200))
                     ]);
                 } catch {
                     return null;
                 }
             })();
+            const trySs = (bHName && bAName)
+                ? Promise.race([
+                    fetchSportScoreMatchDetail({ homeName: bHName, awayName: bAName, matchDate: boardMatch?.date }).catch(() => null),
+                    new Promise(r => setTimeout(() => r(null), 3500))
+                ])
+                : Promise.resolve(null);
 
-            const [liveEspnData, lsData] = await Promise.all([tryEspn, tryLs]);
+            const [liveEspnData, lsData, ssBoardMatch] = await Promise.all([tryEspn, tryLs, trySs]);
 
             if (liveEspnData && liveEspnData.header) {
                 const comp = liveEspnData.header?.competitions?.[0] || {};
@@ -7015,11 +7027,20 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                 return { data, ttl };
             }
 
-            if (lsData && (lsData.boxscore || lsData.keyEvents?.length || lsData.rosters?.length)) {
-                const boardMatch = dailyBoardCache.findMatchInBoards(eventId);
-                const fbStatus = lsData.status || boardMatch?.status || { state: 'post', completed: true, isLive: false, clock: 'FT', detail: 'FT' };
+            if (lsData || ssBoardMatch) {
+                const safeLs = lsData || {};
+                const fbStatus = safeLs.status || boardMatch?.status || { state: 'post', completed: true, isLive: false, clock: 'FT', detail: 'FT' };
                 const fbState = fbStatus.completed ? 'post' : (fbStatus.isLive || fbStatus.state === 'in' ? 'in' : (fbStatus.state || 'post'));
                 const fbDetail = fbStatus.detail || fbStatus.clock || (fbState === 'post' ? 'FT' : (fbState === 'in' ? 'Live' : 'Scheduled'));
+                const mergedBoxTeams = (safeLs.boxscore?.teams?.length && safeLs.boxscore.teams.some(t => t.statistics?.length))
+                    ? safeLs.boxscore.teams
+                    : (ssBoardMatch?.boxscore?.teams || safeLs.boxscore?.teams || []);
+                const mergedRosters = (safeLs.rosters?.length)
+                    ? safeLs.rosters
+                    : (ssBoardMatch?.rosters || []);
+                const mergedKeyEvents = (safeLs.keyEvents?.length)
+                    ? safeLs.keyEvents
+                    : (ssBoardMatch?.keyEvents || []);
                 const summary = {
                     id: eventId,
                     header: {
@@ -7027,9 +7048,12 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                             id: eventId,
                             date: boardMatch?.date || undefined,
                             competitors: boardMatch ? [
-                                { homeAway: 'home', score: String(lsData.score?.home ?? boardMatch.home?.score ?? 0), team: boardMatch.home || {} },
-                                { homeAway: 'away', score: String(lsData.score?.away ?? boardMatch.away?.score ?? 0), team: boardMatch.away || {} }
-                            ] : [],
+                                { homeAway: 'home', score: String(safeLs.score?.home ?? boardMatch.home?.score ?? 0), team: boardMatch.home || {} },
+                                { homeAway: 'away', score: String(safeLs.score?.away ?? boardMatch.away?.score ?? 0), team: boardMatch.away || {} }
+                            ] : (ssBoardMatch ? [
+                                { homeAway: 'home', score: String(ssBoardMatch.home_score ?? 0), team: { id: 'home', displayName: ssBoardMatch.home || 'Home', logo: ssBoardMatch.home_logo || '' } },
+                                { homeAway: 'away', score: String(ssBoardMatch.away_score ?? 0), team: { id: 'away', displayName: ssBoardMatch.away || 'Away', logo: ssBoardMatch.away_logo || '' } }
+                            ] : []),
                             status: {
                                 state: fbState,
                                 completed: fbState === 'post',
@@ -7038,17 +7062,17 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                                 detail: fbDetail,
                                 type: { state: fbState, completed: fbState === 'post', shortDetail: fbDetail, description: fbState === 'post' ? 'Full Time' : (fbState === 'in' ? 'In Progress' : 'Scheduled') }
                             },
-                            details: lsData.keyEvents || []
+                            details: mergedKeyEvents
                         }]
                     },
-                    boxscore: lsData.boxscore || { teams: [] },
-                    keyEvents: lsData.keyEvents || [],
-                    rosters: lsData.rosters || [],
-                    gameInfo: lsData.gameInfo || {},
+                    boxscore: { teams: mergedBoxTeams },
+                    keyEvents: mergedKeyEvents,
+                    rosters: mergedRosters,
+                    gameInfo: safeLs.gameInfo || {},
                     status: { state: fbState, completed: fbState === 'post', isLive: fbState === 'in', clock: fbDetail, detail: fbDetail }
                 };
-                dailyBoardCache.reconcileSummaryWithBoardAndEvents(summary, { boardMatch, lsData });
-                const timelinePlays = (lsData.keyEvents || []).map((ke, idx) => ({
+                dailyBoardCache.reconcileSummaryWithBoardAndEvents(summary, { boardMatch, lsData: safeLs });
+                const timelinePlays = (mergedKeyEvents || []).map((ke, idx) => ({
                     id: ke.id || `play-${idx}`,
                     sequence: idx + 1,
                     type: { text: ke.type || 'Play' },
