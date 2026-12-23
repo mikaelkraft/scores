@@ -2646,14 +2646,39 @@
             slug = 'eng.lower';
             name = 'Baller League UK';
         }
-        // "Scotland Scottish Cup" → Scottish Cup
+        // "Scotland Scottish Cup" → Scottish Cup, "SPFL Championship" / "Scotland Championship" → Scottish Championship
         if ((slug === 'scottish.cup' || slug === 'sco.cup' || /scottish\s+cup/i.test(name || '')) && /scotland/i.test(country || name || '')) {
             country = 'Scotland';
             const stageM = String(name || '').match(/:\s*(.+)$/);
             name = stageM ? `Scottish Cup: ${stageM[1].trim()}` : 'Scottish Cup';
             if (!slug || slug === 'other') slug = 'sco.cup';
         }
-        if (slug.startsWith('sco.')) country = country || 'Scotland';
+        if (slug === 'spfl.championship' || slug === 'sco.2' || /\b(?:spfl|scottish|scotland)\s+championship\b/i.test(name || '')) {
+            slug = 'sco.2';
+            name = 'Scottish Championship';
+            country = 'Scotland';
+        }
+        if (slug.startsWith('sco.') || slug.startsWith('spfl.')) country = 'Scotland';
+        if (slug === 'greek.super.league') {
+            slug = 'gre.1';
+            name = 'Super League Greece';
+            country = 'Greece';
+        }
+        if (slug === 'gre.u19' || (/greece/i.test(country || name || '') && /\b(?:u19|u-19|k19|under[\s-]?19)\b/i.test(name || ''))) {
+            slug = 'gre.u19';
+            name = 'Greek Super League U19';
+            country = 'Greece';
+        }
+        if (slug === 'gre.cup' || (/greece/i.test(country || '') && /\bcup\b/i.test(name || ''))) {
+            slug = 'gre.cup';
+            name = 'Greek Cup';
+            country = 'Greece';
+        }
+        if (slug === 'jpn.cup' || /\bemperor'?s\s+cup\b/i.test(name || '')) {
+            slug = 'jpn.cup';
+            name = "Emperor's Cup";
+            country = 'Japan';
+        }
 
         // Canonical display names: collapse dual provider labels into one section title
         {

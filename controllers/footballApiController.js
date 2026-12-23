@@ -395,10 +395,10 @@ function inferMatchCountry(m) {
     if (slug.startsWith('fra.')) return 'France';
     if (slug.startsWith('ned.')) return 'Netherlands';
     if (slug.startsWith('por.')) return 'Portugal';
-    if (slug.startsWith('sco.')) return 'Scotland';
+    if (slug.startsWith('sco.') || slug.startsWith('spfl.')) return 'Scotland';
     if (slug.startsWith('sui.')) return 'Switzerland';
     if (slug.startsWith('bel.')) return 'Belgium';
-    if (slug.startsWith('gre.')) return 'Greece';
+    if (slug.startsWith('gre.') || slug.startsWith('greek.')) return 'Greece';
     if (slug.startsWith('tur.')) return 'Turkey';
     if (slug.startsWith('bra.')) return 'Brazil';
     if (slug.startsWith('arg.')) return 'Argentina';
@@ -3182,6 +3182,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             if (/austrian\s+bundesliga/.test(ln)) s = 'aut.1';
             if (/guatemalan\s+liga\s+nacional|liga\s+nacional\s+de\s+guatemala/.test(ln) || s === 'gua.1') s = 'gua.1';
             if (/israeli\s+premier\s+league|ligat\s+ha'?al/.test(ln) || s === 'isr.1') s = 'isr.1';
+            if (s === 'spfl.championship' || s === 'sco.2' || /\b(?:spfl|scottish|scotland)\s+championship\b/.test(ln)) s = 'sco.2';
+            if (s === 'greek.super.league') s = 'gre.1';
             // Keep gender in family key
             const women = /\.w\./.test(s) || /women|femenil|feminine|premi[eè]re\s+ligue|arkema/.test(`${s} ${ln}`);
             s = s.replace(/\.w\./g, '.').replace(/\.w$/,'');
@@ -3354,6 +3356,38 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.slug = 'slv.1';
                         m.league.name = 'Primera División de El Salvador';
                         m.league.country = 'El Salvador';
+                    }
+                } else if (slug === 'spfl.championship' || slug === 'sco.2' || /\b(?:spfl|scottish|scotland)\s+championship\b/i.test(lgNameRaw)) {
+                    slug = 'sco.2';
+                    m.league_slug = 'sco.2';
+                    if (m.league) {
+                        m.league.slug = 'sco.2';
+                        m.league.name = 'Scottish Championship';
+                        m.league.country = 'Scotland';
+                    }
+                } else if (slug === 'greek.super.league') {
+                    slug = 'gre.1';
+                    m.league_slug = 'gre.1';
+                    if (m.league) {
+                        m.league.slug = 'gre.1';
+                        m.league.name = 'Super League Greece';
+                        m.league.country = 'Greece';
+                    }
+                } else if (slug === 'gre.u19' || (/greece/i.test(m.league?.country || lgNameRaw) && /\b(?:u19|u-19|k19|under[\s-]?19)\b/i.test(lgNameRaw))) {
+                    slug = 'gre.u19';
+                    m.league_slug = 'gre.u19';
+                    if (m.league) {
+                        m.league.slug = 'gre.u19';
+                        m.league.name = 'Greek Super League U19';
+                        m.league.country = 'Greece';
+                    }
+                } else if (slug === 'jpn.cup' || /\bemperor'?s\s+cup\b/i.test(lgNameRaw)) {
+                    slug = 'jpn.cup';
+                    m.league_slug = 'jpn.cup';
+                    if (m.league) {
+                        m.league.slug = 'jpn.cup';
+                        m.league.name = "Emperor's Cup";
+                        m.league.country = 'Japan';
                     }
                 } else if (/\bknvb\s*beker\b|netherlands.*beker/i.test(lgNameRaw) || slug === 'ned.cup' || slug.startsWith('ned.knvb')) {
                     slug = 'ned.cup';

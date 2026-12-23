@@ -251,7 +251,17 @@ const TARGET_LEAGUES = [
     { slug: 'alb.1', name: 'Albanian Kategoria Superiore', abbreviation: 'Superiore', country: 'Albania', kind: 'club', sort_order: 174 },
     { slug: 'mkd.1', name: 'North Macedonian First League', abbreviation: '1. MFL', country: 'North Macedonia', kind: 'club', sort_order: 175 },
     { slug: 'svk.1', name: 'Slovak Niké Liga', abbreviation: 'Niké Liga', country: 'Slovakia', kind: 'club', sort_order: 176 },
-    { slug: 'svn.1', name: 'Slovenian PrvaLiga', abbreviation: 'PrvaLiga', country: 'Slovenia', kind: 'club', sort_order: 177 }
+    { slug: 'svn.1', name: 'Slovenian PrvaLiga', abbreviation: 'PrvaLiga', country: 'Slovenia', kind: 'club', sort_order: 177 },
+    { slug: 'sco.2', name: 'Scottish Championship', abbreviation: 'Championship', country: 'Scotland', kind: 'club', sort_order: 178 },
+    { slug: 'sco.3', name: 'Scottish League One', abbreviation: 'League One', country: 'Scotland', kind: 'club', sort_order: 179 },
+    { slug: 'sco.4', name: 'Scottish League Two', abbreviation: 'League Two', country: 'Scotland', kind: 'club', sort_order: 180 },
+    { slug: 'sco.cup', name: 'Scottish Cup', abbreviation: 'Scottish Cup', country: 'Scotland', kind: 'cup', sort_order: 181 },
+    { slug: 'jpn.2', name: 'J2 League', abbreviation: 'J2 League', country: 'Japan', kind: 'club', sort_order: 182 },
+    { slug: 'jpn.cup', name: "Emperor's Cup", abbreviation: "Emperor's Cup", country: 'Japan', kind: 'cup', sort_order: 183 },
+    { slug: 'jpn.league_cup', name: 'J.League Cup', abbreviation: 'Levain Cup', country: 'Japan', kind: 'cup', sort_order: 184 },
+    { slug: 'gre.2', name: 'Super League 2 Greece', abbreviation: 'Super League 2', country: 'Greece', kind: 'club', sort_order: 185 },
+    { slug: 'gre.cup', name: 'Greek Cup', abbreviation: 'Greek Cup', country: 'Greece', kind: 'cup', sort_order: 186 },
+    { slug: 'gre.u19', name: 'Greek Super League U19', abbreviation: 'Greece U19', country: 'Greece', kind: 'club', sort_order: 187 }
 ];
 
 const LIVESCORE_STAGE_TABLE_MAP = {
@@ -2775,6 +2785,9 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         if (text.includes('primavera') || (text.includes('ita') && text.includes('youth'))) {
             return 'ita.primavera';
         }
+        if (country.includes('greece') || country.includes('greek') || scd.includes('gre.u19')) {
+            return 'gre.u19';
+        }
         if (text.includes('uefa') || text.includes('champions') || text.includes('youth league') || (text.includes('youth') && (text.includes('league') || text.includes('path') || text.includes('u19') || text.includes('u-19')))) {
             return 'uefa.youth';
         }
@@ -3034,10 +3047,11 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     }
 
     // JAPAN (J1 League / J2 League / Emperor's Cup / WE League)
-    const isJapan = country.includes('japan') || country.includes('japanese') || scd.includes('jpn.') || text.includes('j-league') || text.includes('j.league') || text.includes('j1') || text.includes('we league') || text.includes('we-league');
+    const isJapan = country.includes('japan') || country.includes('japanese') || scd.includes('jpn.') || text.includes('j-league') || text.includes('j.league') || text.includes('j1') || text.includes('we league') || text.includes('we-league') || text.includes('emperor') || text.includes('levain');
     if (isJapan) {
         if (text.includes('we league') || text.includes('we-league') || text.includes('women') || text.includes('ladies') || scd.includes('jpn.w')) return 'jpn.w.1';
         if (text.includes('j2') || text.includes('j-league 2') || text.includes('j.league 2') || scd.includes('jpn.2')) return 'jpn.2';
+        if (text.includes('levain') || text.includes('j.league cup') || text.includes('j-league cup') || scd.includes('jpn.league_cup')) return 'jpn.league_cup';
         if (text.includes('cup') || text.includes('emperor') || scd.includes('jpn.cup')) return 'jpn.cup';
         return 'jpn.1';
     }
@@ -3070,9 +3084,16 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         return 'aut.1';
     }
     if (country.includes('switzerland') || country.includes('swiss') || text.includes('sui.1')) return 'sui.1';
-    if (country.includes('greece') || country.includes('greek') || text.includes('gre.1') || text.includes('olympiacos') || text.includes('panathinaikos') || text.includes('paok')) return 'gre.1';
-    if (country.includes('scotland') || country.includes('scottish') || text.includes('sco.1') || text.includes('celtic') || text.includes('rangers')) {
-        if (text.includes('championship') || text.includes('sco.2')) return 'sco.2';
+    if (country.includes('greece') || country.includes('greek') || text.includes('gre.') || text.includes('greek.super') || text.includes('olympiacos') || text.includes('panathinaikos') || text.includes('paok')) {
+        if (/\b(?:u19|u-19|k19|under[\s-]?19)\b/i.test(text) || scd.includes('gre.u19')) return 'gre.u19';
+        if (text.includes('cup') || scd.includes('gre.cup')) return 'gre.cup';
+        if (text.includes('super league 2') || text.includes('gre.2')) return 'gre.2';
+        return 'gre.1';
+    }
+    if (country.includes('scotland') || country.includes('scottish') || text.includes('sco.') || text.includes('spfl') || text.includes('celtic') || text.includes('rangers')) {
+        if (text.includes('championship') || text.includes('sco.2') || text.includes('spfl.championship')) return 'sco.2';
+        if (text.includes('league 1') || text.includes('league one') || text.includes('sco.3')) return 'sco.3';
+        if (text.includes('league 2') || text.includes('league two') || text.includes('sco.4')) return 'sco.4';
         if (text.includes('cup') || text.includes('sco.cup')) return 'sco.cup';
         return 'sco.1';
     }
