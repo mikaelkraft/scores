@@ -1435,7 +1435,7 @@
             .replace(/\bla\s+roche(-sur-yon)?(\s+vf)?\b/g, 'laroche')
             .replace(/\b(us\s+)?(saint[- ]?)?philbert(-de-grand-lieu|\s+de\s+grandlieu|\s+de\s+grand-lieu)?\b/g, 'philbert')
             .replace(/\bis[- ]selongey(\s+football)?\b/g, 'selongey')
-            .replace(/\b(club|clube|csd|deportivo|fc|cf|sc|ac|cd|sd|ceif|afc|fk|sk|sv|ssc|as|rc|ud|rb|calcio|sad|sa|sport|gfc|bk|cf|fco|vf|us|cs|ca|ogc|sco|sm|tfc|hac|so|es|sd|ad|ce|asptt|uc)\b/gi, ' ')
+            .replace(/\b(club|clube|csd|deportivo|fc|cf|sc|ac|cd|sd|ceif|afc|fk|sk|sv|ssc|as|rc|ud|rb|calcio|sad|sa|sport|gfc|bk|cf|fco|vf|us|cs|ca|ogc|sco|sm|tfc|hac|so|es|sd|ad|ce|asptt|uc|ld)\b/gi, ' ')
             .replace(/\b(women|woman|ladies|femenin[oa]?s?|feminines?|femenil|frauen|damen|vrouwen|fem|wfc)\b|\(w\)|\s+w$/gi, ' ')
             .replace(/\b(de\s+)?(junin|resistencia|cordoba|la\s+plata|valledupar|guatemala|sur-yon|de-grand-lieu|grandlieu)\b/gi, '')
             .replace(/[^a-z0-9]/g, '');
@@ -1463,6 +1463,7 @@
         if (s === 'eng.w.cup' || s === 'eng.w.league_cup' || s === 'eng.w.fa') return 'eng.w.cup';
         if (s === 'uefa.wchampions' || s === 'uefa.wcl') return 'uefa.wchampions';
         if (s === 'afr.1') return 'caf.confed';
+        if (s === 'liga.fpd' || s === 'crc.1') return 'crc.1';
         return s;
     }
 
@@ -2220,6 +2221,10 @@
         } else if (lowerName.includes("serie a femminile") || lowerName.includes("femminile")) {
             country = 'Italy';
             if (!slug || slug === 'w.other' || slug === 'other') slug = 'ita.w.1';
+        } else if (lowerSlug === 'liga.fpd' || /\bliga[\s._-]*fpd\b|\bliga\s*promerica\b/i.test(lowerName)) {
+            country = 'Costa Rica';
+            slug = 'crc.1';
+            name = 'Costa Rican Primera División';
         } else if (/\bliga\s*f\b/i.test(lowerName) || (lowerName.includes("primera división femenina") && (!country || country.toLowerCase() === 'spain' || lowerSlug.startsWith('esp.'))) || lowerName.includes("copa de la reina")) {
             country = 'Spain';
             slug = 'esp.w.1';
@@ -2323,7 +2328,7 @@
         // 1d. Correct foreign matches mistakenly labeled as Spanish La Liga ('esp.1' / 'esp.2')
         if (slug === 'esp.1' || slug === 'esp.2') {
             const evText = `${ev?.name || ''} ${ev?.home?.name || ''} ${ev?.away?.name || ''} ${name || ''} ${country || ''}`.toLowerCase();
-            if (evText.includes('liga f') || evText.includes('femenin') || /\b(granada w|espanyol w|barcelona w|real madrid w|atletico madrid w|levante w|sevilla w|athletic club w|valencia w|eibar w|betis w|deportivo abanca|madrid cff)\b/i.test(evText)) {
+            if (/\bliga\s*f\b/i.test(evText) || evText.includes('femenin') || /\b(granada w|espanyol w|barcelona w|real madrid w|atletico madrid w|levante w|sevilla w|athletic club w|valencia w|eibar w|betis w|deportivo abanca|madrid cff)\b/i.test(evText)) {
                 slug = 'esp.w.1';
                 name = 'Liga F';
                 country = 'Spain';

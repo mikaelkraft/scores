@@ -2712,6 +2712,12 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         return scd;
     }
 
+    // Costa Rican Primera División (ESPN uses 'liga.fpd' / 'Liga FPD'; must run before Women's 'liga f' check)
+    if (scd === 'liga.fpd' || /\bliga[\s._-]*fpd\b|\bliga\s*promerica\b/i.test(text)) {
+        if (/\b(?:women|woman|femenin[ao]|femenil)\b|crc\.w/i.test(text)) return 'crc.w.1';
+        return 'crc.1';
+    }
+
     // 2. Women's Football Discriminator FIRST (prevents WSL, Liga F, NWSL matching men's senior leagues)
     const isWomen = text.includes('women') || text.includes('woman') || text.includes('ladies') ||
                     text.includes('femenin') || text.includes('feminine') || text.includes('frauen') || text.includes('damen') ||
@@ -4179,6 +4185,8 @@ function normalizeTeamName(name = '') {
         .replace(/\bcomo\s+1907\b|\bcalcio\s+como\b/g, 'como')
         .replace(/\bsantos\s+laguna\b/g, 'santos')
         .replace(/\bclub\s+sport\s+herediano\b|\bcs\s+herediano\b/g, 'herediano')
+        .replace(/\b(?:ld|liga\s+deportiva)\s+alajuelense\b/g, 'alajuelense')
+        .replace(/\b(?:cs|club\s+sport)\s+cartagines\b/g, 'cartagines')
         .replace(/\binter\s+de\s+san\s+carlos\b|\binter\s+san\s+carlos\b/g, 'intersancarlos')
         .replace(/\bantigua\s+gfc\b|\bantigua\s+guatemala\b/g, 'antigua')
         .replace(/\bcd\s+malacateco\b|\bdeportivo\s+malacateco\b/g, 'malacateco')

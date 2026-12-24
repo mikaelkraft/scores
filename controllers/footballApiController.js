@@ -481,7 +481,7 @@ function inferMatchCountry(m) {
     if (slug.startsWith('ecu.')) return 'Ecuador';
     if (slug.startsWith('ven.')) return 'Venezuela';
     if (slug.startsWith('bol.')) return 'Bolivia';
-    if (slug.startsWith('crc.')) return 'Costa Rica';
+    if (slug.startsWith('crc.') || slug === 'liga.fpd') return 'Costa Rica';
     if (slug.startsWith('hon.')) return 'Honduras';
     if (slug.startsWith('gtm.') || slug.startsWith('gua.')) return 'Guatemala';
     if (slug.startsWith('pan.')) return 'Panama';
@@ -4665,7 +4665,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             ? {
                 $or: [
                     { league_slug: { $regex: /\.w\./i } },
-                    { note: { $regex: /women|femenil|frauen|arkema|liga f|wsl|nwsl/i } },
+                    { note: { $regex: /\b(women|femenil|frauen|arkema|liga\s+f|wsl|nwsl)\b/i } },
                     { name: { $regex: /\b(w|women|woman|ladies|femenil|frauen|\(w\))\b/i } }
                 ]
             }
