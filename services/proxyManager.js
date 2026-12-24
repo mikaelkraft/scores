@@ -216,28 +216,37 @@ class ProxyManager {
     }
 
     async ipcrazeLease({ protocols = ['socks5', 'https', 'http', 'socks4'], anonymity, country, sessionId, timeoutMs = 4500 } = {}) {
+        // Deduplicate concurrent cold-cache /proxies/lease calls so a burst of requests sends only 1 lease call
+        if (this._leaseInFlight) return this._leaseInFlight;
         const body = {
             protocols,
             ...(anonymity ? { anonymity } : {}),
             ...((country || this.ipcrazeCountry) ? { country: country || this.ipcrazeCountry } : {}),
             ...(sessionId ? { session_id: sessionId } : {})
         };
-        const data = await this._ipcrazeRequest('/proxies/lease', { method: 'POST', body, timeoutMs });
-        this.ipcrazeStats.leases += 1;
-        if (data?.proxy_url && /^(https?|socks[45]):\/\//i.test(data.proxy_url)) {
-            const lease = {
-                proxy_id: String(data.proxy_id || data.proxy_url),
-                proxy_url: String(data.proxy_url),
-                protocol: String(data.protocol || '').toLowerCase(),
-                leasedAt: Date.now()
-            };
-            this.leasedProxies = [
-                lease,
-                ...this.leasedProxies.filter(p => p.proxy_id !== lease.proxy_id)
-            ].slice(0, 6);
-            return lease;
-        }
-        return data;
+        this._leaseInFlight = (async () => {
+            try {
+                const data = await this._ipcrazeRequest('/proxies/lease', { method: 'POST', body, timeoutMs });
+                this.ipcrazeStats.leases += 1;
+                if (data?.proxy_url && /^(https?|socks[45]):\/\//i.test(data.proxy_url)) {
+                    const lease = {
+                        proxy_id: String(data.proxy_id || data.proxy_url),
+                        proxy_url: String(data.proxy_url),
+                        protocol: String(data.protocol || '').toLowerCase(),
+                        leasedAt: Date.now()
+                    };
+                    this.leasedProxies = [
+                        lease,
+                        ...this.leasedProxies.filter(p => p.proxy_id !== lease.proxy_id)
+                    ].slice(0, 6);
+                    return lease;
+                }
+                return data;
+            } finally {
+                this._leaseInFlight = null;
+            }
+        })();
+        return this._leaseInFlight;
     }
 
     async ipcrazeEvict(proxyId, reason = 'upstream_blocked') {
@@ -296,7 +305,7 @@ class ProxyManager {
 
     _getCachedIPcrazeLease() {
         const now = Date.now();
-        this.leasedProxies = this.leasedProxies.filter(p => (now - p.leasedAt) < 90 * 1000);
+        this.leasedProxies = this.leasedProxies.filter(p => (now - p.leasedAt) < 300 * 1000);
         if (!this.leasedProxies.length) return null;
         // Rotate leased pool
         const lease = this.leasedProxies.shift();
@@ -304,7 +313,7 @@ class ProxyManager {
         return lease;
     }
 
-    async _fetchJsonViaIPcraze(targetUrl, { headers = {}, timeoutMs = 6000, sessionId, country } = {}) {
+    async _fetchJsonViaIPcraze(targetUrl, { headers = {}, timeoutMs = 6000, sessionId, country, leaseOnly = false } = {}) {
         if (!this.isIPcrazeAvailable()) return null;
 
         const tryRelay = async () => {
@@ -384,19 +393,15 @@ class ProxyManager {
             return null;
         };
 
-        // In 'lease' mode try leased tunnel first then /relay; in 'fallback'/'relay'/'always' modes
-        // use single-call POST /api/v1/relay (with include_body:true + retry_on_status:[403,429,502,503] + max_attempts:4) first!
-        if (this.ipcrazeMode === 'lease') {
-            const viaLease = await tryLeaseTunnel();
-            if (viaLease !== null) return viaLease;
-            return this.isIPcrazeAvailable() ? tryRelay() : null;
-        }
-        if (this.ipcrazeMode === 'relay') {
+        // Unless mode is explicitly 'relay', always prefer /proxies/lease direct tunnel first
+        // so target response bandwidth bypasses the IPcraze Render Free host completely.
+        if (this.ipcrazeMode === 'relay' && !leaseOnly) {
             return tryRelay();
         }
-        const viaRelay = await tryRelay();
-        if (viaRelay !== null) return viaRelay;
-        return this.isIPcrazeAvailable() ? tryLeaseTunnel() : null;
+        const viaLease = await tryLeaseTunnel();
+        if (viaLease !== null) return viaLease;
+        if (leaseOnly) return null;
+        return this.isIPcrazeAvailable() ? tryRelay() : null;
     }
 
     setProxies(proxyList) {
@@ -793,7 +798,8 @@ class ProxyManager {
                 headers,
                 timeoutMs: Math.max(timeoutMs, 4200),
                 sessionId,
-                country
+                country,
+                leaseOnly: true
             }).then((data) => {
                 if (data !== null) return data;
                 throw new Error(`IPcraze returned null for ${targetUrl}`);

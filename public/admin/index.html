@@ -1048,10 +1048,10 @@
                     <div class="form-group">
                         <label>IPCRAZE_MODE</label>
                         <select id="setting-ipcraze-mode">
-                            <option value="fallback">Fallback (Recommended — Direct fast path + Proxy-first anti-bot &amp; auto failover)</option>
-                            <option value="lease">Lease (Always lease HTTP/HTTPS CONNECT tunnel + auto evict)</option>
-                            <option value="relay">Relay (Single-call POST /relay rotating failover)</option>
-                            <option value="always">Always (Lease + Relay failover before direct)</option>
+                            <option value="fallback">Fallback (Recommended — Direct fast path + /proxies/lease tunnel failover, low bandwidth)</option>
+                            <option value="lease">Lease (Always /proxies/lease CONNECT/SOCKS5 tunnel + auto evict, zero relay bandwidth)</option>
+                            <option value="relay">Relay (Single-call POST /relay rotating failover — uses host bandwidth)</option>
+                            <option value="always">Always (/proxies/lease tunnel + /relay failover before direct)</option>
                         </select>
                     </div>
                     <div class="form-group">
