@@ -3048,6 +3048,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     name: humanizeLeagueSlug(leagueSlug, lg.name || (targetLg?.name) || m.note || '', lg.country || targetLg?.country || ''),
                     abbreviation: lg.abbreviation || (targetLg?.abbreviation) || humanizeLeagueSlug(leagueSlug, '', ''),
                     country: (function(){ const inferred = inferMatchCountry({ ...m, league: { ...(m.league||{}), name: lg.name || m.league?.name, slug: lg.slug || m.league_slug }, league_slug: lg.slug || m.league_slug }); const c = (lg.country && lg.country !== 'International') ? lg.country : ((targetLg?.country && targetLg.country !== 'International') ? targetLg.country : inferred); return (c && c !== 'International') ? c : inferred; })(),
+                    gender: getMatchTier(m.home?.name || m.home?.displayName || '', m.away?.name || m.away?.displayName || '', leagueSlug).startsWith('w_') ? 'women' : 'men',
                     logo: lg.logo || (targetLg?.logo) || ''
                 },
                 scoreboardDate: m.scoreboard_date || m.scoreboardDate,
@@ -5757,6 +5758,7 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     slug: match.league_slug,
                     name: leagueDoc?.name || match.note || match.league_slug,
                     country: leagueDoc?.country || 'International',
+                    gender: getMatchTier(match.home?.name || match.home?.display_name || '', match.away?.name || match.away?.display_name || '', match.league_slug).startsWith('w_') ? 'women' : 'men',
                     logo: leagueDoc?.logo || ''
                 },
                 status: match.status?.state || 'pre',

@@ -186,19 +186,36 @@ function formatCurrentSeason(season, league) {
     };
 }
 
+function inferCompetitionGender({ slug = '', name = '', homeName = '', awayName = '', note = '' } = {}) {
+    const s = String(slug || '').trim().toLowerCase();
+    if (/(?:^|\.)w(?:\.|$)|wchampions|^uefa\.wcl$|^usa\.nwsl$/i.test(s)) return 'women';
+    const leagueBlob = `${name || ''} ${note || ''}`;
+    if (/\b(women(?:'s|s)?|woman|ladies|femenin[oa]?|femenil|frauen|fraun|damen|vrouwen|femminile|feminine|féminine|damallsvenskan|toppserien|kvinner|naisten|kansallinen|kobiet|nadeshiko|liga\s*f|premi[eè]re\s+ligue|d1\s+arkema|nwsl|wsl)\b|frauen[-\s]?bundesliga/i.test(leagueBlob)) {
+        return 'women';
+    }
+    const teamBlob = `${homeName || ''} ${awayName || ''}`;
+    if (/\b(women|woman|ladies|femenin[oa]?|femenil|frauen|damen|vrouwen|wfc)\b|\(w\)|\s+w$/i.test(teamBlob)) {
+        return 'women';
+    }
+    return 'men';
+}
+
 function serializeLeague(league) {
     let logo = league.logo;
     if (league.slug !== 'eng.1' && logo && String(logo).includes('/23.png')) {
         logo = null;
     }
+    const country = inferLeagueCountry(league);
+    const name = cleanLeagueName(league.name, league.slug, country);
     return {
         id: league.source?.source_id || league.slug,
         uid: league.source?.source_id ? `s:600~l:${league.source.source_id}` : undefined,
-        name: cleanLeagueName(league.name, league.slug, inferLeagueCountry(league)),
+        name,
         abbreviation: league.abbreviation,
         slug: league.slug,
-        country: inferLeagueCountry(league),
+        country,
         kind: league.kind || 'club',
+        gender: inferCompetitionGender({ slug: league.slug, name }),
         logo,
         season: formatCurrentSeason(league.season, league),
         calendar: league.calendar || [],
