@@ -799,6 +799,7 @@
         'mex.lower': 'Liga Premier de México',
         'irl.1': 'League of Ireland Premier Division',
         'nir.1': 'NIFL Premiership',
+        'nir.2': 'NIFL Championship',
         'usa.w.usl': 'USL Super League'
     };
 
@@ -4050,7 +4051,14 @@
                 if (thisReqId !== fixturesFetchSeq) return;
                 if (!favoritesOnly && state.selectedLeagueSlug !== 'all') return;
                 state.lastFullFixturesSync = Date.now();
-                renderAllLeaguesGrouped([...groupsMap.values()], { background });
+                const groupedValues = [...groupsMap.values()];
+                if (!favoritesOnly) {
+                    state.cachedLeagueGroups = {
+                        dateKey: state.selectedDateStr || '',
+                        groups: groupedValues
+                    };
+                }
+                renderAllLeaguesGrouped(groupedValues, { background });
             } catch (error) {
                 if (thisReqId === fixturesFetchSeq) {
                     if (elements['fixtures-list']) elements['fixtures-list'].innerHTML = '';
@@ -4530,15 +4538,36 @@
         if (elements['dashboard-country']) elements['dashboard-country'].textContent = localCountryName(league.country);
         if (elements['dashboard-title']) elements['dashboard-title'].textContent = league.name;
 
+        // Check if today's already-loaded global board has matches for this league for instant 0ms switch
+        const currentDateKey = state.selectedDateStr || '';
+        const cachedBoard = state.cachedLeagueGroups;
+        const instantEvents = (cachedBoard && cachedBoard.dateKey === currentDateKey && Array.isArray(cachedBoard.groups))
+            ? cachedBoard.groups
+                .filter(g => String(g?.league?.slug || '').toLowerCase() === String(slug || '').toLowerCase())
+                .flatMap(g => g.events || [])
+            : [];
+
+        state.currentStatus = 'all';
+        const leagueToolbar = document.getElementById('league-view-toolbar');
+        if (leagueToolbar) leagueToolbar.style.display = 'flex';
+
+        if (instantEvents.length > 0) {
+            state.fixtures = instantEvents;
+            state.fixturePage = 1;
+            state.fixturePageCount = 1;
+            if (elements['fixture-count']) elements['fixture-count'].textContent = formatNumber(instantEvents.length);
+            setLoading('fixtures', false);
+            warmCrestsFromMatches(instantEvents);
+            renderFixtures(instantEvents);
+            await Promise.allSettled([loadFixtures({ background: true }), loadStandings()]);
+            return;
+        }
+
         // Clear global feed immediately so it does not flash under the league view
         if (elements['fixtures-list']) {
             elements['fixtures-list'].style.minHeight = '';
             elements['fixtures-list'].innerHTML = renderFixturesSkeleton();
         }
-        state.currentStatus = 'all';
-
-        const leagueToolbar = document.getElementById('league-view-toolbar');
-        if (leagueToolbar) leagueToolbar.style.display = 'flex';
 
         await Promise.allSettled([loadFixtures(), loadStandings()]);
     }
@@ -4586,6 +4615,9 @@
                     const odMatches = onDemand?.matches || onDemand?.fixtures || [];
                     if (odMatches.length) loadedEvents = odMatches;
                 } catch (_) {}
+            }
+            if (background && !append && !loadedEvents.length && state.fixtures.length > 0) {
+                return;
             }
             state.fixturePage = data.pageIndex || page;
             state.fixturePageCount = data.pageCount || 1;

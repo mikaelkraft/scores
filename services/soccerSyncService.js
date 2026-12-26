@@ -210,6 +210,7 @@ const TARGET_LEAGUES = [
     { slug: 'arm.1', name: 'Armenian Premier League', abbreviation: 'Armenia PL', country: 'Armenia', kind: 'club', sort_order: 132 },
     { slug: 'bih.1', name: 'Bosnian Premier League', abbreviation: 'Premijer Liga BiH', country: 'Bosnia and Herzegovina', kind: 'club', sort_order: 133 },
     { slug: 'nir.1', name: 'NIFL Premiership', abbreviation: 'NIFL Premiership', country: 'Northern Ireland', kind: 'club', sort_order: 134 },
+    { slug: 'nir.2', name: 'NIFL Championship', abbreviation: 'NIFL Championship', country: 'Northern Ireland', kind: 'club', sort_order: 135 },
     { slug: 'wal.1', name: 'Cymru Premier', abbreviation: 'Cymru Premier', country: 'Wales', kind: 'club', sort_order: 135 },
     { slug: 'irl.1', name: 'League of Ireland Premier Division', abbreviation: 'LOI Premier', country: 'Ireland', kind: 'club', sort_order: 136 },
     { slug: 'hkg.1', name: 'Hong Kong Premier League', abbreviation: 'HKPL', country: 'Hong Kong', kind: 'club', sort_order: 137 },
@@ -1581,7 +1582,7 @@ async function syncAllLeagues() {
 const COUNTRY_SLUG_PREFIX = {
     england: 'eng', spain: 'esp', italy: 'ita', germany: 'ger', france: 'fra',
     netherlands: 'ned', portugal: 'por', belgium: 'bel', turkey: 'tur', 'türkiye': 'tur',
-    austria: 'aut', switzerland: 'sui', scotland: 'sco', wales: 'wal', ireland: 'irl',
+    austria: 'aut', switzerland: 'sui', scotland: 'sco', wales: 'wal', 'northern ireland': 'nir', ireland: 'irl',
     mexico: 'mex', brazil: 'bra', argentina: 'arg', colombia: 'col', chile: 'chi',
     australia: 'aus', japan: 'jpn', 'south korea': 'kor', korea: 'kor', 'republic of korea': 'kor',
     china: 'chn', india: 'ind', indonesia: 'idn', malaysia: 'mys', thailand: 'tha',
@@ -3189,7 +3190,9 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         if (text.includes('prva liga') || text.includes('1. liga') || text.includes('first league') || text.includes('rs') || text.includes('republika srpska') || text.includes('fbih') || text.includes('bih.2')) return 'bih.2';
         return 'bih.1';
     }
-    if (country.includes('northern ireland') || text.includes('nir.1')) return 'nir.1';
+    if (country.includes('northern ireland') || text.includes('nir.1') || text.includes('nir.2') || text.includes('nifl')) {
+        return /\b(championship|nifl\s*2|nir\.2)\b/i.test(text) ? 'nir.2' : 'nir.1';
+    }
     if (country.includes('wales') || text.includes('wal.1')) return 'wal.1';
     if (country.includes('ireland') || text.includes('irl.1')) return 'irl.1';
     if (country.includes('iceland') || text.includes('isl.1') || text.includes('besta deild')) return 'isl.1';
@@ -5077,6 +5080,7 @@ async function syncLiveScoreInPlay() {
                 else if (cLower.includes('malawi')) targetSlug = 'mwi.1';
                 else if (cLower.includes('bosnia')) targetSlug = 'bih.1';
                 else if (cLower.includes('wales')) targetSlug = 'wal.1';
+                else if (cLower.includes('northern ireland')) targetSlug = /championship/i.test(leagueName) ? 'nir.2' : 'nir.1';
                 else if (cLower.includes('ireland')) targetSlug = 'irl.1';
                 else if (cLower.includes('indonesia')) targetSlug = 'idn.1';
                 else if (cLower.includes('cambodia')) targetSlug = 'khm.1';

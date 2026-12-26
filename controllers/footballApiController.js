@@ -647,6 +647,7 @@ const LOWER_LEAGUE_DISPLAY_NAMES = {
     'mex.lower': 'Liga Premier de México',
     'irl.1': 'League of Ireland Premier Division',
     'nir.1': 'NIFL Premiership',
+    'nir.2': 'NIFL Championship',
     'usa.w.usl': 'USL Super League'
 };
 
@@ -3496,6 +3497,7 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     && /\b(fleury\s*91|le\s*havre|montpellier|strasbourg|saint[\s-]?malo|lens|toulouse|paris\s*saint[\s-]?germain|psg|paris\s*fc|lyon|olympique\s*lyonnais|dijon|nantes|guingamp|reims|saint[\s-]?[eé]tienne|lille|marseille)\b/i.test(aName);
                 const isNorthernIrelandPair = /\b(glentoran|portadown|linfield|larne|cliftonville|crusaders|coleraine|ballymena|glenavon|dungannon|carrick\s*rangers|loughgall|bangor)\b/i.test(hName)
                     && /\b(glentoran|portadown|linfield|larne|cliftonville|crusaders|coleraine|ballymena|glenavon|dungannon|carrick\s*rangers|loughgall|bangor)\b/i.test(aName);
+                const isNorthernIrelandChampPair = /\b(ards|annagh\s*united|armagh\s*city|ballinamallard|ballyclare|dundela|hw\s*welders|welders|institute|limavady|loughgall|newington|queen'?s\s*university|warrenpoint)\b/i.test(`${hName} ${aName}`);
 
                 if (/premi[eè]re\s+ligue|d1\s+arkema|division\s+1\s+f[eé]minine/i.test(lgNameRaw)
                     || ((slug === 'w.international' || slug === 'w.other' || /women'?s\s+international/i.test(lgNameRaw)) && isFrenchWomensPair)) {
@@ -3518,6 +3520,14 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                     if (m.league) {
                         m.league.country = 'Portugal';
                         if (!m.league.name || looksLikeRawLeagueSlug(m.league.name)) m.league.name = 'Liga Portugal';
+                    }
+                } else if ((slug === 'irl.2' || slug === 'irl.lower' || slug === 'nir.2' || slug === 'nir.1') && (isNorthernIrelandChampPair || (/\bchampionship\b/i.test(lgNameRaw) && (String(m.league?.country || '').toLowerCase().includes('northern ireland') || isNorthernIrelandPair || isNorthernIrelandChampPair)))) {
+                    slug = 'nir.2';
+                    m.league_slug = 'nir.2';
+                    if (m.league) {
+                        m.league.slug = 'nir.2';
+                        m.league.name = 'NIFL Championship';
+                        m.league.country = 'Northern Ireland';
                     }
                 } else if ((slug === 'irl.1' || slug === 'nir.1' || slug === 'irl.lower') && isNorthernIrelandPair) {
                     slug = 'nir.1';
