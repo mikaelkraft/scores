@@ -272,7 +272,7 @@ function renderLeagueCards(leagues, baseUrl) {
         latvia: 'lv', lithuania: 'lt', estonia: 'ee', luxembourg: 'lu',
         'faroe islands': 'fo', iceland: 'is', andorra: 'ad', 'san marino': 'sm',
         gibraltar: 'gi', 'northern ireland': 'gb-nir', 'hong kong': 'hk', bangladesh: 'bd',
-        taiwan: 'tw', europe: 'eu', international: 'un', world: 'un'
+        taiwan: 'tw', 'chinese taipei': 'tw', cambodia: 'kh', europe: 'eu', international: 'un', world: 'un'
     };
 
     const PRIORITY = ['England', 'Spain', 'Italy', 'Germany', 'France', 'International', 'Europe', 'Nigeria', 'South Africa', 'Saudi Arabia', 'USA', 'Brazil', 'Argentina'];

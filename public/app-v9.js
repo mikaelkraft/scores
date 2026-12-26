@@ -156,6 +156,9 @@
         'fifa.youth': '🌐',
         'club.friendly': '🤝',
         'idn.1': '🇮🇩',
+        'khm.1': '🇰🇭',
+        'bgd.1': '🇧🇩',
+        'twn.1': '🇹🇼',
         'tha.1': '🇹🇭',
         'mys.1': '🇲🇾',
         'sgp.1': '🇸🇬',
@@ -952,6 +955,20 @@
             league.country = 'Saudi Arabia';
             return 'ksa.1';
         }
+        // Unify Indonesian Super League (idn.lower / Super League / Indonesia Super League) under idn.1
+        if ((rawSlug === 'idn.1' || rawSlug === 'idn.lower') && (rawCountry.toLowerCase().includes('indonesia') || /\b(super\s*league|liga\s*1)\b/i.test(blob))) {
+            league.slug = 'idn.1';
+            league.name = 'Indonesian Super League';
+            league.country = 'Indonesia';
+            return 'idn.1';
+        }
+        // Unify Belgian Pro League (belgian.pro.league / bel.lower) under bel.1
+        if (rawSlug === 'belgian.pro.league' || ((rawSlug === 'bel.1' || rawSlug === 'bel.lower') && /\b(belgian\s+pro\s+league|jupiler)\b/i.test(blob))) {
+            league.slug = 'bel.1';
+            league.name = 'Belgian Pro League';
+            league.country = 'Belgium';
+            return 'bel.1';
+        }
 
         if (rawSlug && rawSlug !== 'w.other' && rawSlug !== 'other' && !rawSlug.endsWith('.lower')) {
             return rawSlug;
@@ -1413,6 +1430,14 @@
             .replace(/\bh[aä]cken\b/g, 'hacken')
             .replace(/\bparis\s+(saint[- ]?germain|sg)\b/g, 'psg')
             .replace(/\bmanchester\s+city\b/g, 'mancity')
+            .replace(/\b(?:sporting|royal)\s+(?:de\s+)?charleroi(?:\s+sc)?\b/g, 'charleroi')
+            .replace(/\b(?:kvc\s+)?westerlo\b/g, 'westerlo')
+            .replace(/\b(?:royale\s+)?union\s+(?:saint|st\.?)[-\s]*gilloise\b/g, 'unionstgilloise')
+            .replace(/\b(?:waasland[-\s]?beveren|sk\s+beveren)\b/g, 'beveren')
+            .replace(/\bcercle\s+brugge(?:\s+ksv)?\b/g, 'cerclebrugge')
+            .replace(/\b(?:kv\s+)?kortrijk\b/g, 'kortrijk')
+            .replace(/\bstandard\s+(?:de\s+)?liege\b/g, 'standardliege')
+            .replace(/\bclub\s+brugge(?:\s+kv)?\b/g, 'clubbrugge')
             .replace(/\bbayern(\s+munich|\s+munchen)?\b/g, 'bayern')
             .replace(/borussia\s+m['']?gladbach|borussia\s+m[oö]nchengladbach|m[oö]nchengladbach/g, 'monchengladbach')
             .replace(/deportivo\s+alav[eé]s|\balav[eé]s\b/g, 'alaves')
@@ -1464,6 +1489,8 @@
         if (s === 'uefa.wchampions' || s === 'uefa.wcl') return 'uefa.wchampions';
         if (s === 'afr.1') return 'caf.confed';
         if (s === 'liga.fpd' || s === 'crc.1') return 'crc.1';
+        if (s === 'belgian.pro.league' || s === 'bel.lower') return 'bel.1';
+        if (s === 'idn.lower') return 'idn.1';
         return s;
     }
 
@@ -2555,7 +2582,7 @@
             bwa: 'Botswana', mwi: 'Malawi', jam: 'Jamaica', lby: 'Libya',
             isr: 'Israel', aze: 'Azerbaijan', blr: 'Belarus', arm: 'Armenia',
             bih: 'Bosnia and Herzegovina', nir: 'Northern Ireland', wal: 'Wales',
-            irl: 'Ireland', hkg: 'Hong Kong', bgd: 'Bangladesh', mlt: 'Malta',
+            irl: 'Ireland', hkg: 'Hong Kong', bgd: 'Bangladesh', twn: 'Taiwan', khm: 'Cambodia', mlt: 'Malta',
             kaz: 'Kazakhstan', mda: 'Moldova', mol: 'Moldova', slv: 'El Salvador',
             srb: 'Serbia', cro: 'Croatia', svk: 'Slovakia', svn: 'Slovenia',
             hun: 'Hungary', bgr: 'Bulgaria', rou: 'Romania', geo: 'Georgia',
@@ -2795,7 +2822,7 @@
         latvia: 'lv', lithuania: 'lt', estonia: 'ee', luxembourg: 'lu',
         'faroe islands': 'fo', iceland: 'is', andorra: 'ad', 'san marino': 'sm',
         gibraltar: 'gi', 'northern ireland': 'gb-nir', 'hong kong': 'hk', bangladesh: 'bd',
-        taiwan: 'tw', europe: 'eu', international: 'un', world: 'un'
+        taiwan: 'tw', 'chinese taipei': 'tw', cambodia: 'kh', europe: 'eu', international: 'un', world: 'un'
     };
 
     function getCountryFlagHtml(countryName, size = { width: 18, height: 13 }) {

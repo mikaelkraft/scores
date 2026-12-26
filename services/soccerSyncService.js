@@ -224,6 +224,7 @@ const TARGET_LEAGUES = [
     { slug: 'mli.1', name: 'Mali Première Division', abbreviation: 'Mali L1', country: 'Mali', kind: 'club', sort_order: 146 },
     { slug: 'gin.1', name: 'Guinea Ligue 1', abbreviation: 'Guinea L1', country: 'Guinea', kind: 'club', sort_order: 147 },
     { slug: 'twn.1', name: 'Taiwan Football Premier League', abbreviation: 'Taiwan PL', country: 'Taiwan', kind: 'club', sort_order: 148 },
+    { slug: 'khm.1', name: 'Cambodian Premier League', abbreviation: 'Cambodian PL', country: 'Cambodia', kind: 'club', sort_order: 149 },
     { slug: 'mda.1', name: 'Moldovan Super Liga', abbreviation: 'Super Liga', country: 'Moldova', kind: 'club', sort_order: 149 },
     { slug: 'kvx.1', name: 'Kosovar Superliga', abbreviation: 'Superliga Kosovo', country: 'Kosovo', kind: 'club', sort_order: 150, logo: 'https://flagcdn.com/w80/xk.png' },
     { slug: 'tur.2', name: 'Turkish 1. Lig', abbreviation: '1. Lig', country: 'Turkey', kind: 'club', sort_order: 151, logo: 'https://flagcdn.com/w80/tr.png' },
@@ -294,6 +295,9 @@ const LIVESCORE_STAGE_TABLE_MAP = {
     'hun.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/hungary/nb-i/1',
     'kaz.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/kazakhstan/premier-league/1',
     'geo.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/georgia/erovnuli-liga/1',
+    'bgd.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/bangladesh/premier-league/1',
+    'twn.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/chinese-taipei/premier-league/1',
+    'khm.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/cambodia/premier-league/1',
     // Africa
     'nga.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/nigeria/npfl/1',
     'gha.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/ghana/premier-league/1',
@@ -1589,7 +1593,8 @@ const COUNTRY_SLUG_PREFIX = {
     'united states': 'usa', usa: 'usa', canada: 'can', peru: 'per', ecuador: 'ecu',
     uruguay: 'uru', paraguay: 'par', venezuela: 'ven', bolivia: 'bol',
     'saudi arabia': 'ksa', uae: 'uae', qatar: 'qat', iraq: 'irq', iran: 'irn',
-    vietnam: 'vie', singapore: 'sgp'
+    vietnam: 'vie', singapore: 'sgp',
+    cambodia: 'khm', bangladesh: 'bgd', taiwan: 'twn', 'chinese taipei': 'twn'
 };
 
 /**
@@ -1632,7 +1637,7 @@ function enforceCountryOnSlug(slug, countryName = '', leagueName = '') {
     const actual = slug ? String(slug).split('.')[0] : '';
     if (slug && actual === expected) {
         if (slug.endsWith('.1')) {
-            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|pro league|professional league|roshn|npfl|epl|super lig|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership/i.test(leagueName);
+            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|pro league|professional league|roshn|npfl|epl|super\s*lig|super\s*league|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership/i.test(leagueName);
             if (!isTopFlightKeyword && leagueName && !/division 1|1st division|top division|first division/i.test(leagueName)) {
                 return `${expected}.lower`;
             }
@@ -2586,7 +2591,8 @@ function demoteIfNotTopFlight(slug, homeName, awayName, leagueName = '') {
     }
 
     // Explicit top-flight league title always keeps .1 if present
-    if (/serie a\b|la\s*liga|laliga ea|premier league|\bpl\b|bundesliga|ligue 1|eredivisie|primeira liga/i.test(leagueName || '')) {
+    if (/serie a\b|la\s*liga|laliga ea|premier league|\bpl\b|bundesliga|ligue 1|eredivisie|primeira liga|belgian pro league|jupiler pro league/i.test(leagueName || '')) {
+        if (sLower === 'bel.1' && /belgian pro league|jupiler pro league/i.test(leagueName || '')) return slug;
         // still require at least one known club — otherwise LiveScore mislabeled the stage
         if (hasTopFlightClub(sLower, homeName, awayName)) return slug;
         return slug.replace(/\.1$/, '.lower');
@@ -3078,7 +3084,8 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         return 'jpn.1';
     }
     if (country.includes('australia') || text.includes('aus.1') || text.includes('a-league')) return 'aus.1';
-    if (country.includes('indonesia') || text.includes('idn.1') || text.includes('bri liga 1') || text.includes('liga 1 indonesia') || (country.includes('indonesia') && text.includes('liga 1'))) return 'idn.1';
+    if (country.includes('indonesia') || text.includes('idn.1') || text.includes('bri liga 1') || text.includes('liga 1 indonesia') || (country.includes('indonesia') && (text.includes('liga 1') || text.includes('super league')))) return 'idn.1';
+    if (country.includes('cambodia') || text.includes('khm.1') || text.includes('cambodian premier')) return 'khm.1';
     if (country.includes('thailand') || text.includes('tha.1') || text.includes('thai league')) return 'tha.1';
     if (country.includes('malaysia') || text.includes('mys.1')) return 'mys.1';
     if (country.includes('singapore') || text.includes('sgp.1')) return 'sgp.1';
@@ -3129,7 +3136,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         if (text.includes('taca') || text.includes('taça') || text.includes('cup')) return 'por.cup';
         return 'por.1';
     }
-    if (country.includes('belgium') || country.includes('belgian') || text.includes('bel.1') || text.includes('jupiler') || text.includes('club brugge') || text.includes('anderlecht')) return 'bel.1';
+    if (country.includes('belgium') || country.includes('belgian') || text.includes('bel.1') || text.includes('belgian.pro.league') || text.includes('jupiler') || text.includes('club brugge') || text.includes('anderlecht')) return 'bel.1';
     if (country.includes('denmark') || country.includes('danish') || text.includes('den.1') || text.includes('copenhagen') || text.includes('brondby')) {
         if (text.includes('pokal') || text.includes('cup') || text.includes('dbu')) return 'den.cup';
         return 'den.1';
@@ -4144,7 +4151,7 @@ function normalizeTeamName(name = '') {
         .replace(/\b([a-z])\.([a-z])\.([a-z])\.?/gi, '$1$2$3 ')
         .replace(/\b([a-z])\.([a-z])\.?/gi, '$1$2 ')
         // Normalize St. / Saint
-        .replace(/\bst[.](?=[a-z])/gi, 'saint ')
+        .replace(/\bst[.](?=[a-z-])/gi, 'saint ')
         .replace(/\bst[.]?\s+/gi, 'saint ')
         .replace(/\bst[-]/gi, 'saint-')
         // Scandinavian / Dutch double vowels after accent strip
@@ -4187,6 +4194,14 @@ function normalizeTeamName(name = '') {
         .replace(/\bclub\s+sport\s+herediano\b|\bcs\s+herediano\b/g, 'herediano')
         .replace(/\b(?:ld|liga\s+deportiva)\s+alajuelense\b/g, 'alajuelense')
         .replace(/\b(?:cs|club\s+sport)\s+cartagines\b/g, 'cartagines')
+        .replace(/\b(?:sporting|royal)\s+(?:de\s+)?charleroi(?:\s+sc)?\b/g, 'charleroi')
+        .replace(/\b(?:kvc\s+)?westerlo\b/g, 'westerlo')
+        .replace(/\b(?:royale\s+)?union\s+(?:saint|st\.?)[-\s]*gilloise\b/g, 'unionstgilloise')
+        .replace(/\b(?:waasland[-\s]?beveren|sk\s+beveren)\b/g, 'beveren')
+        .replace(/\bcercle\s+brugge(?:\s+ksv)?\b/g, 'cerclebrugge')
+        .replace(/\b(?:kv\s+)?kortrijk\b/g, 'kortrijk')
+        .replace(/\bstandard\s+(?:de\s+)?liege\b/g, 'standardliege')
+        .replace(/\bclub\s+brugge(?:\s+kv)?\b/g, 'clubbrugge')
         .replace(/\binter\s+de\s+san\s+carlos\b|\binter\s+san\s+carlos\b/g, 'intersancarlos')
         .replace(/\bantigua\s+gfc\b|\bantigua\s+guatemala\b/g, 'antigua')
         .replace(/\bcd\s+malacateco\b|\bdeportivo\s+malacateco\b/g, 'malacateco')
@@ -5064,6 +5079,9 @@ async function syncLiveScoreInPlay() {
                 else if (cLower.includes('wales')) targetSlug = 'wal.1';
                 else if (cLower.includes('ireland')) targetSlug = 'irl.1';
                 else if (cLower.includes('indonesia')) targetSlug = 'idn.1';
+                else if (cLower.includes('cambodia')) targetSlug = 'khm.1';
+                else if (cLower.includes('bangladesh')) targetSlug = 'bgd.1';
+                else if (cLower.includes('taiwan') || cLower.includes('chinese taipei')) targetSlug = 'twn.1';
                 else if (cLower.includes('vietnam')) targetSlug = 'vie.1';
                 else if (cLower.includes('thailand')) targetSlug = 'tha.1';
                 else if (cLower.includes('malaysia')) targetSlug = 'mys.1';

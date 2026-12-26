@@ -505,6 +505,9 @@ function inferMatchCountry(m) {
     if (slug.startsWith('mda.') || slug.startsWith('mol.')) return 'Moldova';
     if (slug.startsWith('hkg.')) return 'Hong Kong';
     if (slug.startsWith('bgd.')) return 'Bangladesh';
+    if (slug.startsWith('twn.')) return 'Taiwan';
+    if (slug.startsWith('khm.')) return 'Cambodia';
+    if (slug === 'belgian.pro.league') return 'Belgium';
     if (slug.startsWith('afc.')) return 'Asia';
     if (slug.startsWith('caf.') || slug.startsWith('afr.')) return 'Africa';
     if (slug.startsWith('gab.')) return 'Gabon';
@@ -607,7 +610,8 @@ const COUNTRY_LABEL_BY_SLUG_PREFIX = {
     ksa: 'Saudi Arabia', sau: 'Saudi Arabia', qat: 'Qatar', uae: 'UAE', irn: 'Iran',
     nga: 'Nigeria', gha: 'Ghana', ken: 'Kenya', tza: 'Tanzania', egy: 'Egypt',
     rsa: 'South Africa', mar: 'Morocco', alg: 'Algeria', tun: 'Tunisia', cmr: 'Cameroon',
-    sen: 'Senegal', zam: 'Zambia', zim: 'Zimbabwe', eth: 'Ethiopia', uga: 'Uganda'
+    sen: 'Senegal', zam: 'Zambia', zim: 'Zimbabwe', eth: 'Ethiopia', uga: 'Uganda',
+    khm: 'Cambodia', bgd: 'Bangladesh', twn: 'Taiwan'
 };
 
 const LOWER_LEAGUE_DISPLAY_NAMES = {
@@ -3356,6 +3360,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             if (/israeli\s+premier\s+league|ligat\s+ha'?al/.test(ln) || s === 'isr.1') s = 'isr.1';
             if (s === 'spfl.championship' || s === 'sco.2' || /\b(?:spfl|scottish|scotland)\s+championship\b/.test(ln)) s = 'sco.2';
             if (s === 'greek.super.league') s = 'gre.1';
+            if (s === 'belgian.pro.league' || s === 'bel.lower' && /belgian\s+pro\s+league|jupiler/i.test(ln)) s = 'bel.1';
+            if (s === 'idn.lower' && /super\s*league|liga\s*1/i.test(ln)) s = 'idn.1';
             // Keep gender in family key
             const women = /\.w\./.test(s) || /women|femenil|feminine|premi[eè]re\s+ligue|arkema/.test(`${s} ${ln}`);
             s = s.replace(/\.w\./g, '.').replace(/\.w$/,'');
@@ -3671,6 +3677,22 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.country = 'Chile';
                     }
                     m.league_slug = 'chi.league_cup';
+                } else if (slug === 'belgian.pro.league' || ((slug === 'bel.1' || slug === 'bel.lower') && /belgian\s+pro\s+league|jupiler/i.test(lgNameLower))) {
+                    slug = 'bel.1';
+                    if (m.league) {
+                        m.league.slug = 'bel.1';
+                        m.league.name = 'Belgian Pro League';
+                        m.league.country = 'Belgium';
+                    }
+                    m.league_slug = 'bel.1';
+                } else if ((slug === 'idn.1' || slug === 'idn.lower') && (lgCountryLower === 'indonesia' || /indonesia|super\s*league|liga\s*1/i.test(lgNameLower))) {
+                    slug = 'idn.1';
+                    if (m.league) {
+                        m.league.slug = 'idn.1';
+                        m.league.name = 'Indonesian Super League';
+                        m.league.country = 'Indonesia';
+                    }
+                    m.league_slug = 'idn.1';
                 }
                 // Demote mis-tagged lower-division clubs off top-flight boards (e.g. Turkish 1. Lig / 2. Lig out of tur.1)
                 const originalSlug = slug;
