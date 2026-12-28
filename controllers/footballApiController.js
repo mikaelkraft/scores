@@ -899,17 +899,16 @@ async function fetchFreshWorldwideLiveMatches() {
         date: { $gte: liveCutoff, $lte: futureCutoff }
     };
 
-    // Parallel fetch from upstream LiveScore worldwide feed, ESPN scoreboard, and MongoDB
+    // Parallel fetch from upstream LiveScore worldwide feed, ESPN scoreboard, SportScore feed, and MongoDB
     const todayUtcKey = parseDateParam('today');
-    const [liveScoreData, espnScoreboard, espnTopBoards, dbLiveMatches, storedLeagues] = await Promise.all([
+    const [liveScoreData, espnScoreboard, espnTopBoards, ssRawMatches, dbLiveMatches, storedLeagues] = await Promise.all([
         fetchUpstreamJsonFast('https://prod-public-api.livescore.com/v1/api/app/live/soccer/0', 3800, { raceProxy: true }),
         fetchUpstreamJsonFast('https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard', 3500, { raceProxy: true }),
         fetchEspnDayBoardExtras(todayUtcKey).catch(() => []),
+        Promise.race([ensureSportScoreCache().catch(() => []), new Promise(r => setTimeout(() => r([]), 3000))]),
         SoccerMatch.find(liveFilter).maxTimeMS(2500).sort({ date: 1 }).lean().catch(() => []),
         SoccerLeague.find({ active: true }).maxTimeMS(2500).lean().catch(() => [])
     ]);
-    // Additive SportScore warm (logos/telemetry) — never blocks or replaces primary feeds
-    try { ensureSportScoreCache().catch(() => {}); } catch (_) {}
 
     const leagueMap = new Map((storedLeagues || []).map(l => [l.slug, l]));
     const candidateMatches = [];
@@ -919,6 +918,16 @@ async function fetchFreshWorldwideLiveMatches() {
             if (m?.status?.state === 'in' || m?.status?.isLive) {
                 candidateMatches.push(m);
             } else if ((m?.status?.state === 'post' || m?.status?.completed) && !/^(postp|canc|aban|susp)/i.test(String(m?.status?.detail || m?.status?.clock || ''))) {
+                finishedMatches.push({ ...m, _authoritative: true });
+            }
+        }
+    }
+    if (Array.isArray(ssRawMatches) && ssRawMatches.length > 0) {
+        const mappedSs = mapSportScoreFeedMatches(ssRawMatches, leagueMap);
+        for (const m of mappedSs) {
+            if (m?.status?.state === 'in' || m?.status?.isLive) {
+                candidateMatches.push(m);
+            } else if ((m?.status?.state === 'post' || m?.status?.completed) && m.home?.score != null && m.away?.score != null) {
                 finishedMatches.push({ ...m, _authoritative: true });
             }
         }
@@ -1920,6 +1929,114 @@ async function fetchEspnDayBoardExtras(dateKey = null) {
     const targetKey = dateKey ? String(dateKey).replace(/[^0-9]/g, '').slice(0, 8) : parseDateParam('today');
     const chunks = await Promise.all(ESPN_BOARD_LEAGUES.map(s => fetchEspnLeagueScoreboard(s, targetKey).catch(() => [])));
     return chunks.flat();
+}
+
+function mapSportScoreFeedMatches(ssRawList = [], leagueMap = new Map()) {
+    if (!Array.isArray(ssRawList) || ssRawList.length === 0) return [];
+    const out = [];
+    for (const m of ssRawList) {
+        try {
+            if (!m || !m.home || !m.away) continue;
+            const countryRaw = String(m.country || 'International').trim();
+            const compName = String(m.competition || 'Football Competition').trim();
+            const compSlug = String(m.competition_slug || '').trim();
+            let slug = resolveLeagueSlug(compName, countryRaw, compSlug);
+            if (!slug || slug === 'usa.ncaa') continue;
+            try { slug = enforceCountryOnSlug(slug, countryRaw, compName) || slug; } catch (_) {}
+            if (!slug || slug === 'usa.ncaa') continue;
+            if (typeof demoteIfNotTopFlight === 'function') {
+                slug = demoteIfNotTopFlight(slug, m.home, m.away, compName) || slug;
+            }
+            const seniorSlug = String(slug || '').toLowerCase();
+            if (isSeniorTopLeagueSlug(seniorSlug) && (isReserveOrBTeamName(m.home) || isReserveOrBTeamName(m.away))) {
+                slug = demoteToJuniorOrLowerTier(slug, m.home, m.away, compName);
+            }
+            const targetLg = TARGET_LEAGUES.find(l => l.slug === slug) || leagueMap.get(slug) || {};
+            const matchDate = m.time ? new Date(m.time) : null;
+            const validDate = matchDate && !isNaN(matchDate.getTime()) ? matchDate : new Date();
+            const sbDate = formatDateKey(validDate);
+
+            const st = String(m.status || '').toLowerCase();
+            const stText = String(m.status_text || '').trim();
+            const isLive = st === 'live' || st === 'inprogress' || st === 'in_progress';
+            const isFinished = st === 'finished' || st === 'ended' || st === 'ft';
+            const isPostponed = /postp|canc|aban|suspend/i.test(`${st} ${stText}`);
+            const state = isLive ? 'in' : ((isFinished || isPostponed) ? 'post' : 'pre');
+            let clock = '';
+            if (isLive) {
+                if (/half\s*time|\bht\b/i.test(stText)) clock = 'HT';
+                else if (m.live_minute != null && String(m.live_minute).trim() !== '') {
+                    const minStr = String(m.live_minute).trim();
+                    clock = minStr.includes("'") ? minStr : `${minStr}'`;
+                } else clock = 'Live';
+            } else if (isPostponed) {
+                clock = 'Postp.';
+            } else if (isFinished) {
+                clock = 'FT';
+            }
+
+            const urlParts = String(m.url || '').split('/').filter(Boolean);
+            const matchIdx = urlParts.indexOf('match');
+            const ssMatchSlug = (matchIdx >= 0 && urlParts[matchIdx + 1]) ? urlParts[matchIdx + 1] : '';
+            const ssId = (matchIdx >= 0 && urlParts[matchIdx + 2]) ? urlParts[matchIdx + 2] : (ssMatchSlug || `${m.home_slug || m.home}-vs-${m.away_slug || m.away}`);
+            const eid = `ss:${ssId}`;
+            const hs = m.home_score != null && m.home_score !== '' ? parseInt(m.home_score, 10) : null;
+            const as = m.away_score != null && m.away_score !== '' ? parseInt(m.away_score, 10) : null;
+            const safeH = Number.isFinite(hs) ? hs : (isLive || isFinished ? 0 : null);
+            const safeA = Number.isFinite(as) ? as : (isLive || isFinished ? 0 : null);
+
+            out.push({
+                id: eid,
+                uid: eid,
+                league_slug: slug,
+                scoreboard_date: sbDate,
+                scoreboardDate: sbDate,
+                league: {
+                    slug,
+                    name: targetLg.name || compName,
+                    abbreviation: targetLg.abbreviation || compName.slice(0, 16),
+                    country: (typeof normalizeCountryName === 'function' ? normalizeCountryName(targetLg.country || countryRaw) : (targetLg.country || countryRaw)),
+                    logo: targetLg.logo || m.competition_logo || ''
+                },
+                date: validDate,
+                name: `${m.home} vs ${m.away}`,
+                status: {
+                    state,
+                    name: isLive ? 'STATUS_IN_PROGRESS' : (isPostponed ? 'STATUS_POSTPONED' : (isFinished ? 'STATUS_FINAL' : 'STATUS_SCHEDULED')),
+                    description: isLive ? (stText || 'In Progress') : (isPostponed ? 'Postponed' : (isFinished ? 'Full Time' : 'Scheduled')),
+                    clock,
+                    detail: clock || (isLive ? 'Live' : (isFinished ? 'FT' : 'Scheduled')),
+                    completed: isFinished || isPostponed,
+                    isLive,
+                    suspended: isPostponed
+                },
+                home: {
+                    name: m.home,
+                    displayName: m.home,
+                    display_name: m.home,
+                    logo: m.home_logo || '',
+                    score: safeH,
+                    winner: isFinished && safeH != null && safeA != null && safeH > safeA
+                },
+                away: {
+                    name: m.away,
+                    displayName: m.away,
+                    display_name: m.away,
+                    logo: m.away_logo || '',
+                    score: safeA,
+                    winner: isFinished && safeH != null && safeA != null && safeA > safeH
+                },
+                source: {
+                    provider: 'sportscore',
+                    event_id: eid,
+                    sportscore_id: String(ssId),
+                    sportscore_slug: ssMatchSlug
+                },
+                _freshLiveApi: isLive
+            });
+        } catch (_) {}
+    }
+    return out;
 }
 
 async function fetchLiveScoreDayMatches(dateKey) {
@@ -2945,14 +3062,18 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         const espnExtrasPromise = (shouldMergeLiveScoreDay && (!league || league === 'all'))
             ? withBoardBudget(fetchEspnDayBoardExtras(targetDayKey), 3800)
             : Promise.resolve([]);
+        const ssExtrasPromise = (isQueryingToday && shouldMergeLiveScoreDay)
+            ? withBoardBudget(ensureSportScoreCache(), 2800)
+            : Promise.resolve([]);
         const freshLivePromise = (isQueryingToday && (status === 'all' || status === 'live'))
             ? Promise.race([getFormattedLiveMatches(null, false).catch(() => []), new Promise(r => setTimeout(() => r([]), 3800))])
             : Promise.resolve([]);
 
-        let [[totalCount, priorityMatches, generalMatches, storedLeagues], lsDayMatchesPrefetched, espnExtrasPrefetched, freshLivePrefetched] = await Promise.all([
+        let [[totalCount, priorityMatches, generalMatches, storedLeagues], lsDayMatchesPrefetched, espnExtrasPrefetched, ssRawExtrasPrefetched, freshLivePrefetched] = await Promise.all([
             dbPromise,
             lsDayPromise,
             espnExtrasPromise,
+            ssExtrasPromise,
             freshLivePromise
         ]);
 
@@ -3277,7 +3398,10 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
         // previously this only ran when the board was empty, which dropped LASK, most NPFL, etc.
         if (shouldMergeLiveScoreDay) {
             try {
-                const dayMatches = [...(Array.isArray(lsDayMatchesPrefetched) ? lsDayMatchesPrefetched : []), ...(Array.isArray(espnExtrasPrefetched) ? espnExtrasPrefetched : [])];
+                const ssDayExtras = (Array.isArray(ssRawExtrasPrefetched) && ssRawExtrasPrefetched.length > 0)
+                    ? mapSportScoreFeedMatches(ssRawExtrasPrefetched, leagueMap).filter(m => doesMatchBelongToDate(m, targetDayKey, { isToday: isQueryingToday }))
+                    : [];
+                const dayMatches = [...(Array.isArray(lsDayMatchesPrefetched) ? lsDayMatchesPrefetched : []), ...(Array.isArray(espnExtrasPrefetched) ? espnExtrasPrefetched : []), ...ssDayExtras];
                 // O(1) index of seenFixturesMap by event ID and tier-qualified team pair (eliminates O(N^2) nested scan)
                 const pairSigIndex = new Map();
                 const idSigIndex = new Map();
@@ -7201,9 +7325,9 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                     return null;
                 }
             })();
-            const trySs = (bHName && bAName)
+            const trySs = (bHName && bAName || boardMatch?.source?.sportscore_slug)
                 ? Promise.race([
-                    fetchSportScoreMatchDetail({ homeName: bHName, awayName: bAName, matchDate: boardMatch?.date }).catch(() => null),
+                    fetchSportScoreMatchDetail({ homeName: bHName, awayName: bAName, slug: boardMatch?.source?.sportscore_slug || undefined, matchDate: boardMatch?.date }).catch(() => null),
                     new Promise(r => setTimeout(() => r(null), 3500))
                 ])
                 : Promise.resolve(null);

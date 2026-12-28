@@ -70,6 +70,7 @@ const TARGET_LEAGUES = [
     { slug: 'sco.1', name: 'Scottish Premiership', abbreviation: 'Premiership', country: 'Scotland', kind: 'club', sort_order: 18, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/45.png' },
     { slug: 'usa.1', name: 'Major League Soccer', abbreviation: 'MLS', country: 'United States', kind: 'club', sort_order: 19, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/19.png' },
     { slug: 'ksa.1', name: 'Saudi Pro League', abbreviation: 'Saudi League', country: 'Saudi Arabia', kind: 'club', sort_order: 20, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/2157.png' },
+    { slug: 'ksa.2', name: 'Saudi First Division (Yelo League)', abbreviation: 'Saudi Div 1', country: 'Saudi Arabia', kind: 'club', sort_order: 21, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/2157.png' },
     { slug: 'bra.1', name: 'Brasileirão Série A', abbreviation: 'Brasileirão', country: 'Brazil', kind: 'club', sort_order: 21, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/85.png' },
     { slug: 'arg.1', name: 'Argentine Primera División', abbreviation: 'Liga Profesional', country: 'Argentina', kind: 'club', sort_order: 22, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/1.png' },
     { slug: 'mex.1', name: 'Liga MX', abbreviation: 'Liga MX', country: 'Mexico', kind: 'club', sort_order: 23, logo: 'https://a.espncdn.com/i/leaguelogos/soccer/500/22.png' },
