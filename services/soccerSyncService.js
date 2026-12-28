@@ -136,6 +136,7 @@ const TARGET_LEAGUES = [
     { slug: 'ken.1', name: 'Kenyan Premier League', abbreviation: 'FKF Premier', country: 'Kenya', kind: 'club', sort_order: 72 },
     { slug: 'gha.1', name: 'Ghana Premier League', abbreviation: 'Ghana Premier', country: 'Ghana', kind: 'club', sort_order: 73 },
     { slug: 'uga.1', name: 'Uganda Premier League', abbreviation: 'Uganda Premier', country: 'Uganda', kind: 'club', sort_order: 74 },
+    { slug: 'uga.cup', name: 'Uganda Cup', abbreviation: 'Uganda Cup', country: 'Uganda', kind: 'cup', sort_order: 75 },
     { slug: 'ind.1', name: 'Indian Super League', abbreviation: 'ISL', country: 'India', kind: 'club', sort_order: 75 },
     { slug: 'ind.2', name: 'Indian I-League', abbreviation: 'I-League', country: 'India', kind: 'club', sort_order: 76 },
     { slug: 'afc.cup', name: 'AFC Champions League Two', abbreviation: 'ACL Two', country: 'International', kind: 'club', sort_order: 77 },
@@ -154,6 +155,7 @@ const TARGET_LEAGUES = [
     { slug: 'vie.1', name: 'Vietnamese V.League 1', abbreviation: 'V.League 1', country: 'Vietnam', kind: 'club', sort_order: 89 },
     { slug: 'irn.1', name: 'Persian Gulf Pro League', abbreviation: 'Pro League', country: 'Iran', kind: 'club', sort_order: 88 },
     { slug: 'uae.1', name: 'UAE President\'s Cup', abbreviation: 'President\'s Cup', country: 'United Arab Emirates', kind: 'cup', sort_order: 89 },
+    { slug: 'uae.u21', name: 'UAE U21 Cup', abbreviation: 'UAE U21 Cup', country: 'United Arab Emirates', kind: 'cup', sort_order: 90 },
     { slug: 'uzb.1', name: 'Uzbekistan Super League', abbreviation: 'Superliga', country: 'Uzbekistan', kind: 'club', sort_order: 90 },
     { slug: 'rou.2', name: 'Romanian Liga II', abbreviation: 'Liga II', country: 'Romania', kind: 'club', sort_order: 91 },
     { slug: 'mne.1', name: 'Montenegrin First League', abbreviation: '1. CFL', country: 'Montenegro', kind: 'club', sort_order: 92 },
@@ -190,10 +192,14 @@ const TARGET_LEAGUES = [
     { slug: 'ukr.1', name: 'Ukrainian Premier League', abbreviation: 'Ukrainian PL', country: 'Ukraine', kind: 'club', sort_order: 111 },
     { slug: 'nzl.1', name: 'New Zealand National League', abbreviation: 'NZ National', country: 'New Zealand', kind: 'club', sort_order: 112 },
     { slug: 'tza.1', name: 'Tanzanian Premier League', abbreviation: 'NBC Premier League', country: 'Tanzania', kind: 'club', sort_order: 113 },
+    { slug: 'tza.cup', name: 'Tanzania Federation Cup', abbreviation: 'FA Cup TZA', country: 'Tanzania', kind: 'cup', sort_order: 113 },
+    { slug: 'egy.w.1', name: "Egyptian Women's Premier League", abbreviation: 'Egypt W', country: 'Egypt', kind: 'club', sort_order: 111 },
     { slug: 'zmb.1', name: 'Zambian Super League', abbreviation: 'Zambia SL', country: 'Zambia', kind: 'club', sort_order: 114 },
     { slug: 'zwe.1', name: 'Zimbabwe Premier Soccer League', abbreviation: 'Zimbabwe PSL', country: 'Zimbabwe', kind: 'club', sort_order: 115 },
     { slug: 'eth.1', name: 'Ethiopian Premier League', abbreviation: 'Ethiopian PL', country: 'Ethiopia', kind: 'club', sort_order: 116 },
+    { slug: 'eth.w.1', name: "Ethiopian Women's League", abbreviation: 'Ethiopia W', country: 'Ethiopia', kind: 'club', sort_order: 116 },
     { slug: 'rwa.1', name: 'Rwanda Premier League', abbreviation: 'Rwanda PL', country: 'Rwanda', kind: 'club', sort_order: 117 },
+    { slug: 'rwa.cup', name: 'Rwanda Peace Cup', abbreviation: 'Peace Cup', country: 'Rwanda', kind: 'cup', sort_order: 117 },
     { slug: 'cod.1', name: 'DR Congo Linafoot', abbreviation: 'Linafoot', country: 'DR Congo', kind: 'club', sort_order: 118 },
     { slug: 'cmr.1', name: 'Cameroon Elite One', abbreviation: 'Elite One', country: 'Cameroon', kind: 'club', sort_order: 119 },
     { slug: 'civ.1', name: 'Ivory Coast Ligue 1', abbreviation: 'Ligue 1 CIV', country: 'Ivory Coast', kind: 'club', sort_order: 120 },
@@ -326,6 +332,8 @@ const LIVESCORE_STAGE_TABLE_MAP = {
     'gha.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/ghana/premier-league/1',
     'ken.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/kenya/premier-league/1',
     'tza.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/tanzania/premier-league/1',
+    'rwa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/rwanda/premier-league/1',
+    'uga.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/uganda/premier-league/1',
     'egy.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/egypt/premier-league/1',
     'rsa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/south-africa/premier-league/1',
     'mar.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/morocco/botola-pro/1',
@@ -1609,6 +1617,7 @@ const COUNTRY_SLUG_PREFIX = {
     australia: 'aus', japan: 'jpn', 'south korea': 'kor', korea: 'kor', 'republic of korea': 'kor',
     china: 'chn', india: 'ind', indonesia: 'idn', malaysia: 'mys', thailand: 'tha',
     nigeria: 'nga', 'south africa': 'rsa', egypt: 'egy', morocco: 'mar', ghana: 'gha',
+    rwanda: 'rwa', tanzania: 'tza', uganda: 'uga', ethiopia: 'eth', kenya: 'ken',
     romania: 'rou', greece: 'gre', poland: 'pol', ukraine: 'ukr', russia: 'rus',
     sweden: 'swe', norway: 'nor', denmark: 'den', finland: 'fin', iceland: 'isl',
     latvia: 'lva', lithuania: 'ltu', estonia: 'est', 'czech republic': 'cze', czechia: 'cze',
@@ -2492,7 +2501,7 @@ const TEAM_COUNTRY_HINTS = [
     // Japan
     [/vissel kobe|cerezo osaka|gamba osaka|kawasaki frontale|yokohama f.?marinos|urawa red|sanfrecce hiroshima|kashima antlers|nagoya grampus|fc tokyo|machida zelvia|albirex niigata|avispa fukuoka|kyoto sanga|shonan bellmare|consadole sapporo|kashiwa reysol|tokyo verdy|jubilo iwata|sagan tosu/i, 'jpn'],
     // El Salvador
-    [/isidro metap[aá]n|platense municipal|alianza fc|fas\b|\b(?:cd\s+)?aguila\b(?!s)|municipal limeno|firpo|once deportivo/i, 'slv'],
+    [/isidro metap[aá]n|platense municipal|alianza fc|\bfas\b|\b(?:cd\s+)?aguila\b(?!s)|municipal limeno|firpo|once deportivo/i, 'slv'],
     // Romania
     [/botosani|otelul|galati|cfr cluj|fcsb|rapid bucuresti|universitatea craiova|sepsi|farul/i, 'rou'],
     // Egypt
@@ -2658,6 +2667,10 @@ function demoteToJuniorOrLowerTier(slug, homeName = '', awayName = '', compName 
         return slug;
     }
 
+    if (slug.startsWith('uae.')) {
+        return isYouth ? 'uae.u21' : slug;
+    }
+
     // International youth match
     if (slug === 'intl.friendly' || slug === 'intl.u21' || text.includes('international') || text.includes('friendlies')) {
         return 'intl.u21';
@@ -2808,6 +2821,11 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         if (text.includes('poland') || text.includes('polish') || text.includes('pol.w')) return 'pol.w.1';
         if (text.includes('nigeria') || text.includes('nwfl') || text.includes('nga.w')) return 'nga.w.1';
         if (text.includes('south africa') || text.includes('rsa.w')) return 'rsa.w.1';
+        if (country.includes('ethiopia') || text.includes('ethiopia') || text.includes('eth.w')) return 'eth.w.1';
+        if (country.includes('egypt') || text.includes('egypt') || text.includes('egy.w')) return 'egy.w.1';
+        if (country.includes('rwanda') || text.includes('rwanda') || text.includes('rwa.w')) return 'rwa.w.1';
+        if (country.includes('tanzania') || text.includes('tanzania') || text.includes('tza.w')) return 'tza.w.1';
+        if (country.includes('uganda') || text.includes('uganda') || text.includes('uga.w')) return 'uga.w.1';
 
         return 'w.international';
     }
@@ -2847,6 +2865,15 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         }
         if ((text.includes('fifa') || text.includes('world cup')) && (text.includes('u17') || text.includes('u-17'))) {
             return 'fifa.u17';
+        }
+        if (country.includes('emirates') || country.includes('uae') || text.includes('uae.u21') || text.includes('uae-u21')) {
+            return 'uae.u21';
+        }
+        if (country.includes('india') || text.includes('india-u21') || text.includes('india u21')) {
+            return 'ind.lower';
+        }
+        if ((text.includes('u21') || text.includes('u-21') || text.includes('u20') || text.includes('u-20')) && (isNeutralCountry || country.includes('international') || text.includes('friendly') || text.includes('friendlies') || text.includes('intl.u21') || /\b(euro|world cup|qualif|arab|gulf|west asia|waff)\b/i.test(text))) {
+            return 'intl.u21';
         }
         if (text.includes('u21') || text.includes('u-21')) {
             return 'intl.u21';
