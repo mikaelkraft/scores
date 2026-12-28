@@ -2537,6 +2537,16 @@ const liveStreamHub = {
  * Sub-second Server-Sent Events (SSE) live score & minute updates stream.
  * Pushes live match score changes and minute clock ticks directly to clients via shared hub.
  */
+const MAX_SSE_PER_IP = 5;
+const sseClientsByIp = new Map();
+
+function getSseClientIp(req) {
+    const raw = String(req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+    return raw.replace(/^\[|\]$/g, '').replace(/:\d+$/, '') || 'unknown';
+}
+
 router.get('/live/stream', optionalApiKeyAuth, async (req, res) => {
     const { league } = req.query;
     if (!enforceLeaguePlan(req, res, league)) return;
@@ -2547,6 +2557,24 @@ router.get('/live/stream', optionalApiKeyAuth, async (req, res) => {
             retryAfter: '10 seconds'
         });
     }
+
+    const clientIp = getSseClientIp(req);
+    const activeForIp = sseClientsByIp.get(clientIp) || 0;
+    if (activeForIp >= MAX_SSE_PER_IP) {
+        return res.status(429).json({
+            error: 'Too many concurrent live stream connections from this IP.',
+            retryAfter: '30 seconds'
+        });
+    }
+    sseClientsByIp.set(clientIp, activeForIp + 1);
+    let ipSlotReleased = false;
+    const releaseIpSlot = () => {
+        if (ipSlotReleased) return;
+        ipSlotReleased = true;
+        const cur = sseClientsByIp.get(clientIp) || 0;
+        if (cur <= 1) sseClientsByIp.delete(clientIp);
+        else sseClientsByIp.set(clientIp, cur - 1);
+    };
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -2568,6 +2596,7 @@ router.get('/live/stream', optionalApiKeyAuth, async (req, res) => {
 
     req.on('close', () => {
         client.isAlive = false;
+        releaseIpSlot();
         liveStreamHub.removeClient(client);
     });
 
@@ -2586,6 +2615,7 @@ router.get('/live/stream', optionalApiKeyAuth, async (req, res) => {
     } catch (err) {
         client.sendEvent('error', { error: err.message });
         client.isAlive = false;
+        releaseIpSlot();
         liveStreamHub.removeClient(client);
         res.end();
     }

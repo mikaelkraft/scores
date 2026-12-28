@@ -70,6 +70,15 @@ app.use(helmet({
 // Compression for faster responses
 app.use(compression());
 
+// Short-circuit common vulnerability/CMS/config scanner probes before rate-limiters or controllers
+const SCANNER_PROBE_RE = /^\/(?:\.env|\.git|\.aws|\.ssh|\.htaccess|\.htpasswd|wp-login\.php|wp-admin|wp-content|xmlrpc\.php|phpmyadmin|pma|cgi-bin|actuator|vendor\/phpunit)/i;
+app.use((req, res, next) => {
+    if (SCANNER_PROBE_RE.test(req.path || '')) {
+        return res.status(404).end();
+    }
+    next();
+});
+
 // Rate limiting - configurable per environment
 const { extractApiKey, isMasterAdminKey } = require('./middleware/apiKeyAuth');
 
@@ -119,6 +128,19 @@ const publicGetLimiter = rateLimit({
     keyGenerator: rateLimitKeyGenerator,
     skip: shouldSkipRateLimit
 });
+const authSensitiveLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    message: {
+        error: 'Too many authentication or checkout attempts. Please try again in 15 minutes.',
+        retryAfter: '15 minutes'
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false },
+    keyGenerator: rateLimitKeyGenerator,
+    skip: (req) => isMasterAdminKey(extractApiKey(req))
+});
 app.use((req, res, next) => {
     if (req.path.startsWith('/get')) {
         return publicGetLimiter(req, res, next);
@@ -126,6 +148,7 @@ app.use((req, res, next) => {
 
     return baseLimiter(req, res, next);
 });
+app.use(['/api/account/login', '/api/account/register', '/api/account/forgot-password', '/api/account/reset-password', '/api/admin/login', '/api/payments'], authSensitiveLimiter);
 
 // Logging
 app.use(morgan(':date[iso] :method :url :status :res[content-length] - :response-time ms', {
@@ -155,6 +178,28 @@ console.log(`🔗 CORS Origin: ${typeof corsOrigins === 'string' ? corsOrigins :
 
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json({ limit: '10kb' }));
+
+// Strip MongoDB/NoSQL operator keys ($gt, $ne, $where, dotted paths) from user input
+function stripNoSqlOperators(val, depth = 0) {
+    if (!val || typeof val !== 'object' || depth > 6) return;
+    if (Array.isArray(val)) {
+        for (const item of val) stripNoSqlOperators(item, depth + 1);
+        return;
+    }
+    for (const key of Object.keys(val)) {
+        if (key.startsWith('$') || key.includes('.')) {
+            delete val[key];
+        } else {
+            stripNoSqlOperators(val[key], depth + 1);
+        }
+    }
+}
+app.use((req, res, next) => {
+    stripNoSqlOperators(req.body);
+    stripNoSqlOperators(req.query);
+    stripNoSqlOperators(req.params);
+    next();
+});
 
 // JSON and health endpoints are useful to clients but should not compete with
 // the human-facing league pages in search results.
@@ -498,6 +543,10 @@ app.use((error, req, res, next) => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server started on port ${PORT}`);
+    // Slowloris / reverse-proxy idle-timeout hardening
+    server.headersTimeout = 15000;
+    server.requestTimeout = 30000;
+    server.keepAliveTimeout = 65000;
 
     // Immediately register MongoDB 'connected' hook so Admin-saved IPcraze & Gateway env settings hydrate at t=0
     try {
