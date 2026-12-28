@@ -549,9 +549,12 @@ async function sendSummary(req, res) {
                 });
             }
             const cachedState = cached.data?.header?.competitions?.[0]?.status?.type?.state;
-            const effectiveTtl = cachedState === 'in' ? 5 : cached.ttl;
-            res.set('Cache-Control', `public, max-age=${effectiveTtl}`);
-            return res.json(cached.data);
+            const boardIsLiveOrPost = Boolean(cachedBoardMatch?.status?.isLive || cachedBoardMatch?.status?.state === 'in' || cachedBoardMatch?.status?.completed || cachedBoardMatch?.status?.state === 'post');
+            if (!(cachedState === 'pre' && boardIsLiveOrPost)) {
+                const effectiveTtl = cachedState === 'in' ? 5 : cached.ttl;
+                res.set('Cache-Control', `public, max-age=${effectiveTtl}`);
+                return res.json(cached.data);
+            }
         }
 
         const isMongoId = /^[0-9a-fA-F]{24}$/.test(req.eventId);

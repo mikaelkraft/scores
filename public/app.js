@@ -1064,8 +1064,9 @@
         const isClockZeroOrSched = /^(0|0'|00|00:00|ns|sched|upcoming)$/i.test(clockHint) || /^\d{1,2}:\d{2}$/.test(clockHint);
         const kickoffMs = event?.date ? new Date(event.date).getTime() : 0;
         const isKickoffFuture = kickoffMs && (kickoffMs - Date.now() > 2 * 60 * 1000);
+        const hasConcreteLiveSignal = Boolean((stateName === 'in' || status.isLive) && !isClockZeroOrSched && clockHint && !/^(scheduled|upcoming|ns)$/i.test(clockHint));
 
-        const looksLive = (stateName === 'in' || status.isLive) && !isClockZeroOrSched && !isKickoffFuture && stateName !== 'post' && !status.completed && !type.completed;
+        const looksLive = (stateName === 'in' || status.isLive) && !isClockZeroOrSched && (!isKickoffFuture || hasConcreteLiveSignal) && stateName !== 'post' && !status.completed && !type.completed;
         if (looksLive) {
             const clock = formatMatchClock(status, type);
             return { state: 'live', label: clock || 'Live', pillClass: 'in-play' };
@@ -5142,7 +5143,14 @@
         const renderedMatch = state.renderedMatchesById?.get(String(eventId));
         const liveMatch = (state.liveMatchesCache || state.liveMatches || []).find(m => String(m.id || m.source?.event_id) === String(eventId));
         const fixtureMatch = (state.fixtures || []).find(m => String(m.id || m.source?.event_id) === String(eventId));
-        const matchObj = liveMatch || renderedMatch || fixtureMatch;
+        let cachedGroupMatch = null;
+        if (!liveMatch && !renderedMatch && !fixtureMatch && Array.isArray(state.cachedLeagueGroups?.groups)) {
+            for (const g of state.cachedLeagueGroups.groups) {
+                const hit = (g.events || []).find(m => String(m.id || m.source?.event_id) === String(eventId));
+                if (hit) { cachedGroupMatch = hit; break; }
+            }
+        }
+        const matchObj = liveMatch || renderedMatch || fixtureMatch || cachedGroupMatch;
 
         // Instant render from client cache if available (only if fresh and not stale pre-match masking an in-play game)
         const cached = matchDetailsClientCache.get(String(eventId));
@@ -5445,7 +5453,9 @@
         const kickoffTs = comp.date ? Date.parse(comp.date) : (matchContext?.date ? Date.parse(matchContext.date) : (ctxComp?.date ? Date.parse(ctxComp.date) : NaN));
         const elapsedMs = Number.isFinite(kickoffTs) ? (Date.now() - kickoffTs) : NaN;
         const isPostpHint = /^(Postp|Canc|Abd|PST|PPD)/i.test(sumDetail) || /^(Postp|Canc|Abd|PST|PPD)/i.test(ctxDetail) || /POSTPONED|CANCELED|CANCELLED/i.test(String(sumStatus.name || sumType.name || ''));
-        const isFutureUnplayed = Number.isFinite(kickoffTs) && kickoffTs > (Date.now() + 5 * 60 * 1000) && !isPostpHint;
+        const ctxIsLiveSignal = !ctxCompleted && Boolean(ctxStatus.isLive || ctxState === 'in');
+        const hasActiveSignal = bestLive || bestCompleted || ctxIsLiveSignal || ctxCompleted || Number(homeComp.score) > 0 || Number(awayComp.score) > 0 || Number(matchContext?.home?.score ?? ctxHomeComp?.score) > 0 || Number(matchContext?.away?.score ?? ctxAwayComp?.score) > 0;
+        const isFutureUnplayed = Number.isFinite(kickoffTs) && kickoffTs > (Date.now() + 5 * 60 * 1000) && !isPostpHint && !hasActiveSignal;
 
         // Hard postponed/cancelled guard: never show a scoreline (e.g. 1-0) or timeline events on a postponed match
         if (isPostpHint) {
@@ -5583,10 +5593,14 @@
             }
         }
 
-        // Advance live clock if home board is ahead (e.g. board at 112' vs stale summary at 90+7')
-        if (!bestCompleted && ctxIsLive && ctxClockRank > effectiveSumClockRank && ctxDetail) {
+        // Advance live clock if home board is ahead OR if summary was stale 'pre' while board is live
+        if (!bestCompleted && ctxIsLive && (!bestLive || (ctxClockRank > effectiveSumClockRank && ctxDetail))) {
             bestLive = true;
-            bestDetail = ctxDetail;
+            if (ctxDetail && !/^(0|0'|00|00:00|ns|sched|upcoming)$/i.test(ctxDetail)) {
+                bestDetail = ctxDetail;
+            } else if (!bestDetail || /^(0|0'|00|00:00|ns|sched|upcoming|scheduled)$/i.test(bestDetail)) {
+                bestDetail = 'Live';
+            }
         }
 
         // VAR overturn / stale summary score guard:

@@ -7487,8 +7487,12 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
         const matchKickoffMs = match.date ? new Date(match.date).getTime() : NaN;
         const isPostpMatchApi = /^(Postp|Canc|Abd|PST|PPD)/i.test(String(match.status?.detail || match.status?.clock || ''))
             || /POSTPONED|CANCELED|CANCELLED|ABANDONED/i.test(String(match.status?.name || ''));
-        const isFutureMatch = Number.isFinite(matchKickoffMs) && (matchKickoffMs - Date.now() > 5 * 60 * 1000);
-        const isPreMatchApi = isPostpMatchApi || isFutureMatch || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive);
+        const boardHintEarly = dailyBoardCache.findMatchInBoards(match) || dailyBoardCache.findMatchInBoards(eventId);
+        const boardHintActive = Boolean(
+            boardHintEarly && (boardHintEarly.status?.isLive || boardHintEarly.status?.state === 'in' || boardHintEarly.status?.completed || boardHintEarly.status?.state === 'post')
+        );
+        const isFutureMatch = !boardHintActive && Number.isFinite(matchKickoffMs) && (matchKickoffMs - Date.now() > 5 * 60 * 1000);
+        const isPreMatchApi = isPostpMatchApi || (!boardHintActive && (isFutureMatch || ((match.status?.state === 'pre' || !match.status?.state) && !match.status?.completed && !match.status?.isLive)));
         const hName = match.home?.display_name || match.home?.name || match.home?.displayName || '';
         const aName = match.away?.display_name || match.away?.name || match.away?.displayName || '';
 
