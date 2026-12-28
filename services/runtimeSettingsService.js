@@ -36,7 +36,11 @@ function applyRuntimeSettings(settingsDoc) {
     // 1. IPcraze Rotating Proxy & Static SCRAPER_PROXIES
     const ps = raw.proxySettings || {};
     const effectiveIpcrazeKey = String(ps.ipcrazeApiKey || '').trim() || String(process.env.IPCRAZE_API_KEY || '').trim();
-    const effectiveIpcrazeBase = String(ps.ipcrazeApiBase || '').trim() || String(process.env.IPCRAZE_API_BASE || 'https://ipcraze.onrender.com/api/v1').trim();
+    const rawStoredBase = String(ps.ipcrazeApiBase || '').trim();
+    const migratedBase = /^https?:\/\/ipcraze\.onrender\.com(?:\/api\/v1)?\/?$/i.test(rawStoredBase)
+        ? 'https://ipcraze.mynorra.xyz/api/v1'
+        : rawStoredBase;
+    const effectiveIpcrazeBase = migratedBase || String(process.env.IPCRAZE_API_BASE || 'https://ipcraze.mynorra.xyz/api/v1').trim();
     const effectiveIpcrazeMode = String(ps.ipcrazeMode || process.env.IPCRAZE_MODE || 'fallback').trim().toLowerCase();
     const effectiveIpcrazeCountry = String(ps.ipcrazeCountry ?? process.env.IPCRAZE_COUNTRY ?? '').trim().toUpperCase();
 
@@ -139,9 +143,13 @@ function sanitizeSettingsForAdmin(settingsDoc) {
     const ps = obj.proxySettings || {};
     const storedIpcrazeKey = String(ps.ipcrazeApiKey || '').trim();
     const envIpcrazeKey = String(process.env.IPCRAZE_API_KEY || '').trim();
+    const rawAdminBase = String(ps.ipcrazeApiBase || '').trim();
+    const migratedAdminBase = /^https?:\/\/ipcraze\.onrender\.com(?:\/api\/v1)?\/?$/i.test(rawAdminBase)
+        ? 'https://ipcraze.mynorra.xyz/api/v1'
+        : rawAdminBase;
     obj.proxySettings = {
         ipcrazeEnabled: ps.ipcrazeUserToggled ? Boolean(ps.ipcrazeEnabled) : Boolean(storedIpcrazeKey || envIpcrazeKey),
-        ipcrazeApiBase: ps.ipcrazeApiBase || process.env.IPCRAZE_API_BASE || 'https://ipcraze.onrender.com/api/v1',
+        ipcrazeApiBase: migratedAdminBase || process.env.IPCRAZE_API_BASE || 'https://ipcraze.mynorra.xyz/api/v1',
         ipcrazeApiKey: '', // Never send raw secret to browser
         ipcrazeApiKeyMasked: maskSecret(storedIpcrazeKey || envIpcrazeKey),
         hasIpcrazeApiKey: Boolean(storedIpcrazeKey || envIpcrazeKey),

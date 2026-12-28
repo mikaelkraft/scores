@@ -267,7 +267,28 @@ const TARGET_LEAGUES = [
     { slug: 'jpn.league_cup', name: 'J.League Cup', abbreviation: 'Levain Cup', country: 'Japan', kind: 'cup', sort_order: 184 },
     { slug: 'gre.2', name: 'Super League 2 Greece', abbreviation: 'Super League 2', country: 'Greece', kind: 'club', sort_order: 185 },
     { slug: 'gre.cup', name: 'Greek Cup', abbreviation: 'Greek Cup', country: 'Greece', kind: 'cup', sort_order: 186 },
-    { slug: 'gre.u19', name: 'Greek Super League U19', abbreviation: 'Greece U19', country: 'Greece', kind: 'club', sort_order: 187 }
+    { slug: 'gre.u19', name: 'Greek Super League U19', abbreviation: 'Greece U19', country: 'Greece', kind: 'club', sort_order: 187 },
+    { slug: 'pol.1', name: 'Polish Ekstraklasa', abbreviation: 'Ekstraklasa', country: 'Poland', kind: 'club', sort_order: 188 },
+    { slug: 'cze.1', name: 'Czech Chance Liga', abbreviation: 'Czech Liga', country: 'Czech Republic', kind: 'club', sort_order: 189 },
+    { slug: 'bul.1', name: 'Bulgarian First League', abbreviation: 'First League', country: 'Bulgaria', kind: 'club', sort_order: 190 },
+    { slug: 'rou.1', name: 'Romanian SuperLiga', abbreviation: 'SuperLiga', country: 'Romania', kind: 'club', sort_order: 191 },
+    { slug: 'cro.1', name: 'Croatian HNL', abbreviation: 'HNL', country: 'Croatia', kind: 'club', sort_order: 192 },
+    { slug: 'lva.1', name: 'Latvian Virslīga', abbreviation: 'Virslīga', country: 'Latvia', kind: 'club', sort_order: 193 },
+    { slug: 'ltu.1', name: 'Lithuanian A Lyga', abbreviation: 'A Lyga', country: 'Lithuania', kind: 'club', sort_order: 194 },
+    { slug: 'est.1', name: 'Estonian Meistriliiga', abbreviation: 'Meistriliiga', country: 'Estonia', kind: 'club', sort_order: 195 },
+    { slug: 'lux.1', name: 'Luxembourg National Division', abbreviation: 'BGL Ligue', country: 'Luxembourg', kind: 'club', sort_order: 196 },
+    { slug: 'fro.1', name: 'Faroe Islands Betri Deildin', abbreviation: 'Betri Deildin', country: 'Faroe Islands', kind: 'club', sort_order: 197 },
+    { slug: 'and.1', name: 'Andorran Primera Divisió', abbreviation: 'Primera Divisió', country: 'Andorra', kind: 'club', sort_order: 198 },
+    { slug: 'smr.1', name: 'San Marino Campionato', abbreviation: 'Campionato', country: 'San Marino', kind: 'club', sort_order: 199 },
+    { slug: 'gib.1', name: 'Gibraltar Football League', abbreviation: 'Gibraltar FL', country: 'Gibraltar', kind: 'club', sort_order: 200 },
+    { slug: 'mmr.1', name: 'Myanmar National League', abbreviation: 'Myanmar NL', country: 'Myanmar', kind: 'club', sort_order: 201 },
+    { slug: 'npl.1', name: 'Nepal Super League', abbreviation: 'Nepal SL', country: 'Nepal', kind: 'club', sort_order: 202 },
+    { slug: 'mdv.1', name: 'Dhivehi Premier League', abbreviation: 'Maldives PL', country: 'Maldives', kind: 'club', sort_order: 203 },
+    { slug: 'pan.1', name: 'Liga Panameña de Fútbol', abbreviation: 'LPF Panama', country: 'Panama', kind: 'club', sort_order: 204 },
+    { slug: 'nic.1', name: 'Nicaraguan Liga Primera', abbreviation: 'Liga Primera', country: 'Nicaragua', kind: 'club', sort_order: 205 },
+    { slug: 'tto.1', name: 'TT Premier Football League', abbreviation: 'TTPFL', country: 'Trinidad and Tobago', kind: 'club', sort_order: 206 },
+    { slug: 'moz.1', name: 'Mozambique Moçambola', abbreviation: 'Moçambola', country: 'Mozambique', kind: 'club', sort_order: 207 },
+    { slug: 'nam.1', name: 'Namibia Premiership', abbreviation: 'Namibia PL', country: 'Namibia', kind: 'club', sort_order: 208 }
 ];
 
 const LIVESCORE_STAGE_TABLE_MAP = {
@@ -5097,7 +5118,17 @@ async function syncLiveScoreInPlay() {
                 else if (cLower.includes('iran')) targetSlug = 'irn.1';
                 else if (cLower.includes('emirates') || cLower.includes('uae')) targetSlug = 'uae.1';
                 else if (cLower.includes('uzbekistan')) targetSlug = 'uzb.1';
-                else if (cLower.includes('romania')) targetSlug = 'rou.2';
+                else if (cLower.includes('romania')) targetSlug = /liga 2|2/i.test(leagueName) ? 'rou.2' : 'rou.1';
+                else if (cLower.includes('poland')) targetSlug = 'pol.1';
+                else if (cLower.includes('czech')) targetSlug = 'cze.1';
+                else if (cLower.includes('bulgaria')) targetSlug = 'bul.1';
+                else if (cLower.includes('croatia')) targetSlug = 'cro.1';
+                else if (cLower.includes('panama')) targetSlug = 'pan.1';
+                else if (cLower.includes('nicaragua')) targetSlug = 'nic.1';
+                else if (cLower.includes('trinidad')) targetSlug = 'tto.1';
+                else if (cLower.includes('mozambique')) targetSlug = 'moz.1';
+                else if (cLower.includes('namibia')) targetSlug = 'nam.1';
+                else if (cLower.includes('myanmar')) targetSlug = 'mmr.1';
                 else if (cLower.includes('montenegro')) targetSlug = 'mne.1';
                 else if (cLower.includes('qatar')) targetSlug = 'qat.1';
                 else if (cLower.includes('iraq')) targetSlug = 'irq.1';

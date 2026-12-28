@@ -507,6 +507,21 @@ function inferMatchCountry(m) {
     if (slug.startsWith('bgd.')) return 'Bangladesh';
     if (slug.startsWith('twn.')) return 'Taiwan';
     if (slug.startsWith('khm.')) return 'Cambodia';
+    if (slug.startsWith('mmr.')) return 'Myanmar';
+    if (slug.startsWith('npl.')) return 'Nepal';
+    if (slug.startsWith('mdv.')) return 'Maldives';
+    if (slug.startsWith('pan.')) return 'Panama';
+    if (slug.startsWith('nic.')) return 'Nicaragua';
+    if (slug.startsWith('tto.')) return 'Trinidad and Tobago';
+    if (slug.startsWith('nam.')) return 'Namibia';
+    if (slug.startsWith('fro.')) return 'Faroe Islands';
+    if (slug.startsWith('and.')) return 'Andorra';
+    if (slug.startsWith('smr.')) return 'San Marino';
+    if (slug.startsWith('pol.')) return 'Poland';
+    if (slug.startsWith('cze.')) return 'Czech Republic';
+    if (slug.startsWith('bul.')) return 'Bulgaria';
+    if (slug.startsWith('rou.')) return 'Romania';
+    if (slug.startsWith('cro.')) return 'Croatia';
     if (slug === 'belgian.pro.league') return 'Belgium';
     if (slug.startsWith('afc.')) return 'Asia';
     if (slug.startsWith('caf.') || slug.startsWith('afr.')) return 'Africa';
@@ -7167,13 +7182,37 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
 
             if (liveEspnData && liveEspnData.header) {
                 const comp = liveEspnData.header?.competitions?.[0] || {};
+                const ssBox = ssBoardMatch ? statisticsToBoxscore(ssBoardMatch) : null;
+                const ssRosters = ssBoardMatch?.lineups ? lineupsToRosters(ssBoardMatch) : [];
+                const ssPlays = ssBoardMatch ? incidentsToTimelinePlays(ssBoardMatch) : [];
+                const safeLs = lsData || {};
+
+                const espnBoxCount = (liveEspnData.boxscore?.teams || []).reduce((n, t) => n + (t.statistics?.length || 0), 0);
+                const lsBoxCount = (safeLs.boxscore?.teams || []).reduce((n, t) => n + (t.statistics?.length || 0), 0);
+                const ssBoxCount = (ssBox?.teams || []).reduce((n, t) => n + (t.statistics?.length || 0), 0);
+                const bestBoxscore = espnBoxCount >= lsBoxCount && espnBoxCount >= ssBoxCount
+                    ? (liveEspnData.boxscore || { teams: [] })
+                    : (ssBoxCount >= lsBoxCount && ssBox ? ssBox : (safeLs.boxscore || { teams: [] }));
+
+                const espnRosters = liveEspnData.rosters || [];
+                const lsRosters = safeLs.rosters || [];
+                const bestRosters = espnRosters.length >= lsRosters.length && espnRosters.length >= ssRosters.length
+                    ? espnRosters
+                    : (ssRosters.length >= lsRosters.length ? ssRosters : lsRosters);
+
+                const espnEvents = liveEspnData.keyEvents || [];
+                const lsEvents = safeLs.keyEvents || [];
+                const bestKeyEvents = espnEvents.length >= lsEvents.length && espnEvents.length >= ssPlays.length
+                    ? espnEvents
+                    : (ssPlays.length >= lsEvents.length ? ssPlays : lsEvents);
+
                 const summary = {
                     id: eventId,
                     header: liveEspnData.header,
-                    boxscore: liveEspnData.boxscore || { teams: [] },
-                    keyEvents: liveEspnData.keyEvents || [],
-                    rosters: liveEspnData.rosters || [],
-                    gameInfo: liveEspnData.gameInfo || {},
+                    boxscore: bestBoxscore,
+                    keyEvents: bestKeyEvents,
+                    rosters: bestRosters,
+                    gameInfo: liveEspnData.gameInfo || safeLs.gameInfo || {},
                     seasonseries: liveEspnData.seasonseries || [],
                     lastFiveGames: liveEspnData.lastFiveGames || [],
                     predictor: liveEspnData.predictor,
@@ -7184,18 +7223,18 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                 const timelinePlays = (summary.keyEvents || []).map((ke, idx) => ({
                     id: ke.id || `play-${idx}`,
                     sequence: idx + 1,
-                    type: ke.type || { text: 'Play' },
+                    type: typeof ke.type === 'object' ? ke.type : { text: ke.type || 'Play' },
                     text: ke.text || '',
                     clock: typeof ke.clock === 'string' ? { displayValue: ke.clock, value: ke.clockValue || 0 } : (ke.clock || { displayValue: '', value: 0 }),
                     scoringPlay: Boolean(ke.scoringPlay),
                     team: ke.team || null,
-                    participants: (ke.athletesInvolved || []).map(a => ({ athlete: a }))
+                    participants: ke.participants || (ke.athletesInvolved || []).map(a => ({ athlete: a }))
                 }));
 
                 const telemetrySummary = buildTelemetrySummary({
                     summary,
                     timelinePlays,
-                    provider: 'espn'
+                    provider: espnEvents.length ? 'espn' : (ssPlays.length ? 'sportscore' : 'livescore')
                 });
                 const ttl = comp.status?.type?.state === 'post' ? 300 : 15;
                 const data = { status: 'success', match: summary, summary, timeline: timelinePlays, telemetrySummary };
@@ -7205,18 +7244,23 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
 
             if (lsData || ssBoardMatch) {
                 const safeLs = lsData || {};
+                const ssBox = ssBoardMatch ? statisticsToBoxscore(ssBoardMatch) : null;
+                const ssRosters = ssBoardMatch?.lineups ? lineupsToRosters(ssBoardMatch) : [];
+                const ssPlays = ssBoardMatch ? incidentsToTimelinePlays(ssBoardMatch) : [];
                 const fbStatus = safeLs.status || boardMatch?.status || { state: 'post', completed: true, isLive: false, clock: 'FT', detail: 'FT' };
                 const fbState = fbStatus.completed ? 'post' : (fbStatus.isLive || fbStatus.state === 'in' ? 'in' : (fbStatus.state || 'post'));
                 const fbDetail = fbStatus.detail || fbStatus.clock || (fbState === 'post' ? 'FT' : (fbState === 'in' ? 'Live' : 'Scheduled'));
-                const mergedBoxTeams = (safeLs.boxscore?.teams?.length && safeLs.boxscore.teams.some(t => t.statistics?.length))
+                const lsBoxCount = (safeLs.boxscore?.teams || []).reduce((n, t) => n + (t.statistics?.length || 0), 0);
+                const ssBoxCount = (ssBox?.teams || []).reduce((n, t) => n + (t.statistics?.length || 0), 0);
+                const mergedBoxTeams = (lsBoxCount >= ssBoxCount && safeLs.boxscore?.teams?.length)
                     ? safeLs.boxscore.teams
-                    : (ssBoardMatch?.boxscore?.teams || safeLs.boxscore?.teams || []);
-                const mergedRosters = (safeLs.rosters?.length)
+                    : (ssBox?.teams || safeLs.boxscore?.teams || []);
+                const mergedRosters = ((safeLs.rosters?.length || 0) >= ssRosters.length && safeLs.rosters?.length)
                     ? safeLs.rosters
-                    : (ssBoardMatch?.rosters || []);
-                const mergedKeyEvents = (safeLs.keyEvents?.length)
+                    : (ssRosters.length ? ssRosters : (safeLs.rosters || []));
+                const mergedKeyEvents = ((safeLs.keyEvents?.length || 0) >= ssPlays.length && safeLs.keyEvents?.length)
                     ? safeLs.keyEvents
-                    : (ssBoardMatch?.keyEvents || []);
+                    : (ssPlays.length ? ssPlays : (safeLs.keyEvents || []));
                 const summary = {
                     id: eventId,
                     header: {
@@ -7251,12 +7295,12 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
                 const timelinePlays = (mergedKeyEvents || []).map((ke, idx) => ({
                     id: ke.id || `play-${idx}`,
                     sequence: idx + 1,
-                    type: { text: ke.type || 'Play' },
+                    type: typeof ke.type === 'object' ? ke.type : { text: ke.type || 'Play' },
                     text: ke.text || '',
-                    clock: { displayValue: `${ke.clock || 0}'`, value: ke.clock || 0 },
+                    clock: typeof ke.clock === 'object' ? ke.clock : { displayValue: `${ke.clock || 0}'`, value: ke.clock || 0 },
                     scoringPlay: Boolean(ke.scoringPlay),
                     team: ke.team || null,
-                    participants: (ke.athletesInvolved || []).map(a => ({ athlete: a }))
+                    participants: ke.participants || (ke.athletesInvolved || []).map(a => ({ athlete: a }))
                 }));
                 const telemetrySummary = buildTelemetrySummary({
                     summary,
@@ -7456,13 +7500,15 @@ router.get('/matches/:eventId', optionalApiKeyAuth, async (req, res) => {
             if ((!match.away?.logo || /placeholder|unknown/i.test(String(match.away.logo))) && ssMatch.away_logo) {
                 match.away.logo = ssMatch.away_logo;
             }
-            if (timelinePlays.length === 0) {
-                const ssPlays = incidentsToTimelinePlays(ssMatch);
-                if (ssPlays.length) timelinePlays = ssPlays;
+            const ssPlays = incidentsToTimelinePlays(ssMatch);
+            if (ssPlays.length > timelinePlays.length) {
+                timelinePlays = ssPlays;
             }
-            if ((!summary.rosters || summary.rosters.length === 0) && ssMatch.lineups) {
+            if (ssMatch.lineups) {
                 const ssRosters = lineupsToRosters(ssMatch);
-                if (ssRosters.length) summary.rosters = ssRosters;
+                if (ssRosters.length && (!summary.rosters || summary.rosters.length === 0 || (ssRosters.reduce((n, r) => n + (r.roster?.length || 0), 0) > summary.rosters.reduce((n, r) => n + (r.roster?.length || 0), 0)))) {
+                    summary.rosters = ssRosters;
+                }
             }
             const ssBox = statisticsToBoxscore(ssMatch);
             if (ssBox?.teams?.length) {

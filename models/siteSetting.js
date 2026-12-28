@@ -111,7 +111,7 @@ const SiteSettingSchema = new mongoose.Schema({
     proxySettings: {
         ipcrazeEnabled: { type: Boolean, default: false },
         ipcrazeUserToggled: { type: Boolean, default: false },
-        ipcrazeApiBase: { type: String, default: 'https://ipcraze.onrender.com/api/v1' },
+        ipcrazeApiBase: { type: String, default: 'https://ipcraze.mynorra.xyz/api/v1' },
         ipcrazeApiKey: { type: String, default: '' },
         ipcrazeMode: { type: String, enum: ['fallback', 'lease', 'always', 'relay'], default: 'fallback' },
         ipcrazeCountry: { type: String, default: '' },

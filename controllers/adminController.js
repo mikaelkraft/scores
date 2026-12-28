@@ -187,7 +187,7 @@ router.post('/api/admin/test-ipcraze', requireAdmin, async (req, res) => {
     try {
         const existing = await SiteSetting.findOne({ key: 'global' }).lean().catch(() => null);
         const apiBase = String(
-            req.body?.ipcrazeApiBase || existing?.proxySettings?.ipcrazeApiBase || process.env.IPCRAZE_API_BASE || 'https://ipcraze.onrender.com/api/v1'
+            req.body?.ipcrazeApiBase || existing?.proxySettings?.ipcrazeApiBase || process.env.IPCRAZE_API_BASE || 'https://ipcraze.mynorra.xyz/api/v1'
         ).trim().replace(/\/+$/, '');
         const rawKeyInput = String(req.body?.ipcrazeApiKey || '').trim();
         const apiKey = (!isMaskedPlaceholder(rawKeyInput) ? rawKeyInput : '')

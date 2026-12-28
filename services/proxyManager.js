@@ -40,7 +40,7 @@ class ProxyManager {
             this.setProxies(list);
         }
         this.configureIPcraze({
-            apiBase: process.env.IPCRAZE_API_BASE || (process.env.IPCRAZE_API_KEY ? 'https://ipcraze.onrender.com/api/v1' : ''),
+            apiBase: process.env.IPCRAZE_API_BASE || (process.env.IPCRAZE_API_KEY ? 'https://ipcraze.mynorra.xyz/api/v1' : ''),
             apiKey: process.env.IPCRAZE_API_KEY || '',
             mode: process.env.IPCRAZE_MODE || 'fallback',
             country: process.env.IPCRAZE_COUNTRY || ''
@@ -49,13 +49,13 @@ class ProxyManager {
 
     configureIPcraze({ apiBase = '', apiKey = '', mode = 'fallback', country = '' } = {}) {
         let cleanBase = String(apiBase || '').trim().replace(/\/+$/, '');
-        // Auto-append /api/v1 if operator enters bare origin like https://ipcraze.onrender.com
+        // Auto-append /api/v1 if operator enters bare origin like https://ipcraze.mynorra.xyz
         if (cleanBase && !/\/api\/v\d+$/i.test(cleanBase)) {
             cleanBase = `${cleanBase}/api/v1`;
         }
         const cleanKey = String(apiKey || '').trim();
         // Accept all valid IPcraze key prefixes (ipa_*, ipc_*, or master PROXY_POOL_API_KEY)
-        this.ipcrazeApiBase = cleanBase || (cleanKey ? 'https://ipcraze.onrender.com/api/v1' : '');
+        this.ipcrazeApiBase = cleanBase || (cleanKey ? 'https://ipcraze.mynorra.xyz/api/v1' : '');
         this.ipcrazeApiKey = cleanKey;
         const normalizedMode = String(mode || 'fallback').trim().toLowerCase();
         this.ipcrazeMode = ['fallback', 'lease', 'always', 'relay'].includes(normalizedMode) ? normalizedMode : 'fallback';

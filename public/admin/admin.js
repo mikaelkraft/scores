@@ -260,7 +260,7 @@ async function loadSettings() {
         // IPcraze Proxy Control Plane
         const proxyCfg = globalSettings.proxySettings || {};
         if (document.getElementById('setting-ipcraze-enabled')) document.getElementById('setting-ipcraze-enabled').checked = Boolean(proxyCfg.ipcrazeEnabled);
-        if (document.getElementById('setting-ipcraze-base')) document.getElementById('setting-ipcraze-base').value = proxyCfg.ipcrazeApiBase || 'https://ipcraze.onrender.com/api/v1';
+        if (document.getElementById('setting-ipcraze-base')) document.getElementById('setting-ipcraze-base').value = proxyCfg.ipcrazeApiBase || 'https://ipcraze.mynorra.xyz/api/v1';
         if (document.getElementById('setting-ipcraze-key')) {
             document.getElementById('setting-ipcraze-key').value = '';
             document.getElementById('setting-ipcraze-key').placeholder = proxyCfg.hasIpcrazeApiKey
@@ -811,7 +811,7 @@ async function testPaymentGateways(btnEl) {
 async function saveProxySettings(btnEl) {
     const proxySettings = {
         ipcrazeEnabled: Boolean(document.getElementById('setting-ipcraze-enabled')?.checked),
-        ipcrazeApiBase: (document.getElementById('setting-ipcraze-base')?.value || 'https://ipcraze.onrender.com/api/v1').trim(),
+        ipcrazeApiBase: (document.getElementById('setting-ipcraze-base')?.value || 'https://ipcraze.mynorra.xyz/api/v1').trim(),
         ipcrazeMode: document.getElementById('setting-ipcraze-mode')?.value || 'fallback',
         ipcrazeCountry: (document.getElementById('setting-ipcraze-country')?.value || '').trim().toUpperCase(),
         scraperProxies: (document.getElementById('setting-scraper-proxies')?.value || '').trim()
