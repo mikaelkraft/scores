@@ -977,6 +977,13 @@
             league.country = 'Chile';
             return 'chi.cup';
         }
+        // Unify Australian A-League Women (aus.lower / Australia W-League) under aus.w.1
+        if ((rawSlug === 'aus.w.1' || rawSlug === 'aus.lower') && /\b(w-?league|a-league women)\b/i.test(blob)) {
+            league.slug = 'aus.w.1';
+            league.name = 'A-League Women';
+            league.country = 'Australia';
+            return 'aus.w.1';
+        }
         // Unify Saudi Pro League variants (ksa.1, sau.1, ksa.lower, Roshn Saudi League, Saudi Professional League) under one header
         const isSaudi = rawSlug.startsWith('ksa.') || rawSlug.startsWith('sau.') || rawCountry.toLowerCase().includes('saudi') || /\b(saudi|roshn)\b/i.test(blob);
         const isSaudiNonTop = /\b(cup|king|super\s*cup|yelo|first\s+division|1st\s+division|division\s*1|second\s+division|2nd\s+division|women|u-?2[0-3]|u-?1[5-9]|youth)\b/i.test(blob) || /\.(2|3|4|cup|super_cup|w\.)/i.test(rawSlug);
@@ -1469,6 +1476,7 @@
             .replace(/\b(?:kv\s+)?kortrijk\b/g, 'kortrijk')
             .replace(/\bstandard\s+(?:de\s+)?liege\b/g, 'standardliege')
             .replace(/\bclub\s+brugge(?:\s+kv)?\b/g, 'clubbrugge')
+            .replace(/\b(?:ws|western\s+sydney)\s+wanderers(?:\s+fc)?\b/g, 'westernsydneywanderers')
             .replace(/\bbayern(\s+munich|\s+munchen)?\b/g, 'bayern')
             .replace(/borussia\s+m['']?gladbach|borussia\s+m[oö]nchengladbach|m[oö]nchengladbach/g, 'monchengladbach')
             .replace(/deportivo\s+alav[eé]s|\balav[eé]s\b/g, 'alaves')
@@ -1522,6 +1530,7 @@
         if (s === 'liga.fpd' || s === 'crc.1') return 'crc.1';
         if (s === 'belgian.pro.league' || s === 'bel.lower') return 'bel.1';
         if (s === 'idn.lower') return 'idn.1';
+        if (s === 'tri.1') return 'tto.1';
         return s;
     }
 

@@ -1617,7 +1617,7 @@ const COUNTRY_SLUG_PREFIX = {
     australia: 'aus', japan: 'jpn', 'south korea': 'kor', korea: 'kor', 'republic of korea': 'kor',
     china: 'chn', india: 'ind', indonesia: 'idn', malaysia: 'mys', thailand: 'tha',
     nigeria: 'nga', 'south africa': 'rsa', egypt: 'egy', morocco: 'mar', ghana: 'gha',
-    rwanda: 'rwa', tanzania: 'tza', uganda: 'uga', ethiopia: 'eth', kenya: 'ken',
+    rwanda: 'rwa', tanzania: 'tza', uganda: 'uga', ethiopia: 'eth', kenya: 'ken', malawi: 'mwi',
     romania: 'rou', greece: 'gre', poland: 'pol', ukraine: 'ukr', russia: 'rus',
     sweden: 'swe', norway: 'nor', denmark: 'den', finland: 'fin', iceland: 'isl',
     latvia: 'lva', lithuania: 'ltu', estonia: 'est', 'czech republic': 'cze', czechia: 'cze',
@@ -1643,7 +1643,7 @@ function enforceCountryOnSlug(slug, countryName = '', leagueName = '') {
     if (!expected) return slug || null;
 
     const blob = `${slug || ''} ${leagueName || ''} ${countryName || ''}`.toLowerCase();
-    const isWomen = /\.w\.|women|woman|ladies|femen|frau|damen|vrouwen|wsl|fem\./i.test(blob);
+    const isWomen = /\.w\.|women|woman|ladies|femen|frau|damen|vrouwen|wsl|fem\.|w-?league/i.test(blob);
     if (isWomen) {
         if (slug && slug.startsWith(`${expected}.w.`)) return slug;
         if (/championship|wsl\s*2|division 2|league 2/i.test(leagueName)) return `${expected}.w.2`;
@@ -3050,6 +3050,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('zimbab') || text.includes('zwe.1')) return 'zwe.1';
     if (country.includes('ethiop') || text.includes('eth.1')) return 'eth.1';
     if (country.includes('rwand') || text.includes('rwa.1')) return 'rwa.1';
+    if (country.includes('trinidad') || text.includes('tto.1') || text.includes('tri.1')) return 'tto.1';
     if (country.includes('congo') || text.includes('cod.1') || text.includes('linafoot') || text.includes('tp mazembe')) return 'cod.1';
     if (country.includes('cameroon') || text.includes('cmr.1') || text.includes('elite one')) return 'cmr.1';
     if (country.includes('ivory coast') || country.includes('côte') || country.includes('cote') || text.includes('civ.1') || text.includes('asec mimosas')) return 'civ.1';
@@ -4254,6 +4255,7 @@ function normalizeTeamName(name = '') {
         .replace(/\b(?:kv\s+)?kortrijk\b/g, 'kortrijk')
         .replace(/\bstandard\s+(?:de\s+)?liege\b/g, 'standardliege')
         .replace(/\bclub\s+brugge(?:\s+kv)?\b/g, 'clubbrugge')
+        .replace(/\b(?:ws|western\s+sydney)\s+wanderers(?:\s+fc)?\b/g, 'westernsydneywanderers')
         .replace(/\binter\s+de\s+san\s+carlos\b|\binter\s+san\s+carlos\b/g, 'intersancarlos')
         .replace(/\bantigua\s+gfc\b|\bantigua\s+guatemala\b/g, 'antigua')
         .replace(/\bcd\s+malacateco\b|\bdeportivo\s+malacateco\b/g, 'malacateco')

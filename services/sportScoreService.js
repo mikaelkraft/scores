@@ -50,6 +50,11 @@ function indexLogosFromMatches(matches = []) {
     }
 }
 
+const EAST_AFRICA_ANCHOR_SLUGS = [
+    'vipers-sc', 'kcca-fc', 'sc-villa', 'ura-fc', 'express-fc', 'kitara-fc', 'bul-fc', 'maroons-fc',
+    'apr-fc', 'rayon-sports', 'young-africans', 'simba-sc', 'azam-fc'
+];
+
 /**
  * Refresh live/recent football matches from SportScore (additive cache).
  */
@@ -57,14 +62,32 @@ async function refreshSportScoreMatches(limit = 50) {
     if (cache.inFlight) return cache.inFlight;
     cache.inFlight = (async () => {
         try {
-            const data = await fetchJson(`${BASE}/api/widget/matches/?sport=football&limit=${Math.min(50, Math.max(1, limit))}`, 7000);
-            const matches = Array.isArray(data?.matches) ? data.matches : [];
-            if (matches.length) {
-                cache.matches = matches;
-                cache.timestamp = Date.now();
-                indexLogosFromMatches(matches);
+            const [data, ...teamPayloads] = await Promise.all([
+                fetchJson(`${BASE}/api/widget/matches/?sport=football&limit=${Math.min(50, Math.max(1, limit))}`, 7000),
+                ...EAST_AFRICA_ANCHOR_SLUGS.map(s => fetchJson(`${BASE}/api/widget/team/?sport=football&slug=${encodeURIComponent(s)}`, 3500).catch(() => null))
+            ]);
+            const baseMatches = Array.isArray(data?.matches) ? data.matches : [];
+            const nowMs = Date.now();
+            const seenKeys = new Set(baseMatches.map(m => String(m.url || `${m.home}::${m.away}::${m.time}`)));
+            const merged = [...baseMatches];
+            for (const tp of teamPayloads) {
+                for (const tm of (Array.isArray(tp?.matches) ? tp.matches : [])) {
+                    const ts = tm?.time ? Date.parse(String(tm.time)) : NaN;
+                    const isLive = /^(live|inprogress|in_progress)/i.test(String(tm?.status || ''));
+                    if (!isLive && (!Number.isFinite(ts) || Math.abs(nowMs - ts) > 18 * 3600 * 1000)) continue;
+                    const k = String(tm.url || `${tm.home}::${tm.away}::${tm.time}`);
+                    if (!seenKeys.has(k)) {
+                        seenKeys.add(k);
+                        merged.push(tm);
+                    }
+                }
             }
-            return matches;
+            if (merged.length) {
+                cache.matches = merged;
+                cache.timestamp = Date.now();
+                indexLogosFromMatches(merged);
+            }
+            return merged;
         } finally {
             cache.inFlight = null;
         }
