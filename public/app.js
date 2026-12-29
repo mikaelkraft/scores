@@ -8450,9 +8450,25 @@
                         const prev = state.lastScoreMap.get(mid);
                         if (curH > prev.h || curA > prev.a) {
                             playGoalSound();
-                            const scoringTeam = (curH > prev.h) ? (m.home?.displayName || m.home?.name || 'Home') : (m.away?.displayName || m.away?.name || 'Away');
+                            const scoringSide = (curH > prev.h) ? 'home' : 'away';
+                            const scoringTeam = scoringSide === 'home'
+                                ? (m.home?.displayName || m.home?.name || 'Home')
+                                : (m.away?.displayName || m.away?.name || 'Away');
                             const toastText = `⚽ GOAL! ${scoringTeam} (${curH} - ${curA})`;
                             showToast(toastText);
+                            showGoalFlashPopup({
+                                eventId: mid,
+                                leagueSlug: m.league?.slug || m.league_slug || '',
+                                leagueName: m.league?.name || m.note || 'Live Match',
+                                clock: m.status?.clock || m.status?.detail || 'Live',
+                                homeName: m.home?.displayName || m.home?.name || 'Home',
+                                awayName: m.away?.displayName || m.away?.name || 'Away',
+                                homeLogo: m.home?.logo || '',
+                                awayLogo: m.away?.logo || '',
+                                homeScore: curH,
+                                awayScore: curA,
+                                scoringSide
+                            });
                             sendBrowserNotification(toastText, `${m.name || 'Live match'} on NorraScore`, m.home?.logo || '/assets/icons/icon-192.png');
                         }
                     }
@@ -8511,6 +8527,61 @@
         window.setTimeout(() => {
             if (!state._bootFixturesPending) syncLiveScores({ force: true });
         }, 4000);
+    }
+
+    const _recentGoalFlashes = new Map();
+    function showGoalFlashPopup(info) {
+        if (!state.goalAlertsEnabled || !info || !info.eventId) return;
+        const dedupKey = `${info.eventId}:${info.homeScore}:${info.awayScore}`;
+        const prevTs = _recentGoalFlashes.get(dedupKey);
+        if (prevTs && Date.now() - prevTs < 60000) return;
+        _recentGoalFlashes.set(dedupKey, Date.now());
+        if (_recentGoalFlashes.size > 100) _recentGoalFlashes.clear();
+
+        const existing = document.getElementById('goal-flash-popup');
+        if (existing) existing.remove();
+
+        const popup = document.createElement('div');
+        popup.id = 'goal-flash-popup';
+        popup.className = 'goal-flash-popup';
+        popup.setAttribute('role', 'alert');
+        popup.innerHTML = `
+            <div class="goal-flash-head">
+                <span class="goal-flash-badge">⚽ GOAL · ${escapeHtml(info.clock || 'Live')}</span>
+                <span class="goal-flash-meta">${escapeHtml(info.leagueName || 'Live Match')}</span>
+                <button type="button" class="goal-flash-close" aria-label="Dismiss">&times;</button>
+            </div>
+            <div class="goal-flash-body">
+                <div class="goal-flash-team ${info.scoringSide === 'home' ? 'is-scorer' : ''}">
+                    ${info.homeLogo ? `<img src="${escapeHtml(info.homeLogo)}" alt="" onerror="this.style.display='none'">` : ''}
+                    <span>${escapeHtml(info.homeName)}</span>
+                </div>
+                <div class="goal-flash-score">${escapeHtml(info.homeScore)} - ${escapeHtml(info.awayScore)}</div>
+                <div class="goal-flash-team ${info.scoringSide === 'away' ? 'is-scorer' : ''}" style="justify-content:flex-end;">
+                    <span style="text-align:right;">${escapeHtml(info.awayName)}</span>
+                    ${info.awayLogo ? `<img src="${escapeHtml(info.awayLogo)}" alt="" onerror="this.style.display='none'">` : ''}
+                </div>
+            </div>
+            <div class="goal-flash-hint">Tap to open match stats &amp; timeline &rarr;</div>
+        `;
+        const dismiss = () => {
+            popup.classList.add('is-hiding');
+            setTimeout(() => popup.remove(), 220);
+        };
+        popup.querySelector('.goal-flash-close')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            dismiss();
+        });
+        popup.addEventListener('click', () => {
+            dismiss();
+            if (typeof openMatchModal === 'function') {
+                openMatchModal(info.eventId, info.leagueSlug || '');
+            }
+        });
+        document.body.appendChild(popup);
+        setTimeout(() => {
+            if (popup.isConnected) dismiss();
+        }, 8500);
     }
 
     let audioCtx = null;
@@ -8823,6 +8894,20 @@
                 setTimeout(() => matchRow.classList.remove('goal-scored-highlight'), 4000);
                 const toastText = `⚽ GOAL! ${homeName} ${newHomeScore} - ${newAwayScore} ${awayName}`;
                 showToast(toastText);
+                const sseScoringSide = (prevHomeScore !== null && Number(newHomeScore) > Number(prevHomeScore)) ? 'home' : ((prevAwayScore !== null && Number(newAwayScore) > Number(prevAwayScore)) ? 'away' : '');
+                showGoalFlashPopup({
+                    eventId: matchId,
+                    leagueSlug: update.league?.slug || update.league_slug || '',
+                    leagueName: update.league?.name || 'Live Match',
+                    clock: update.clock || update.status?.displayClock || 'Live',
+                    homeName,
+                    awayName,
+                    homeLogo: homeLogo || '',
+                    awayLogo: matchRow.querySelector('.away .team-crest, .away img')?.src || '',
+                    homeScore: newHomeScore,
+                    awayScore: newAwayScore,
+                    scoringSide: sseScoringSide
+                });
                 sendBrowserNotification(toastText, `${update.clock || update.status?.displayClock || 'Live'} on NorraScore`, homeLogo || '/assets/icons/icon-192.png');
             }
         }

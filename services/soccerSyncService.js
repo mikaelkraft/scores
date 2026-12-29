@@ -204,6 +204,7 @@ const TARGET_LEAGUES = [
     { slug: 'cmr.1', name: 'Cameroon Elite One', abbreviation: 'Elite One', country: 'Cameroon', kind: 'club', sort_order: 119 },
     { slug: 'civ.1', name: 'Ivory Coast Ligue 1', abbreviation: 'Ligue 1 CIV', country: 'Ivory Coast', kind: 'club', sort_order: 120 },
     { slug: 'dza.1', name: 'Algerian Ligue 1', abbreviation: 'Ligue 1 Algeria', country: 'Algeria', kind: 'club', sort_order: 121 },
+    { slug: 'dza.w.1', name: "Algerian Women's League", abbreviation: 'Algeria W', country: 'Algeria', kind: 'club', sort_order: 121 },
     { slug: 'tun.1', name: 'Tunisian Ligue Professionnelle 1', abbreviation: 'Ligue 1 Tunisia', country: 'Tunisia', kind: 'club', sort_order: 122 },
     { slug: 'sdn.1', name: 'Sudan Premier League', abbreviation: 'Sudan PL', country: 'Sudan', kind: 'club', sort_order: 123 },
     { slug: 'ago.1', name: 'Angola Girabola', abbreviation: 'Girabola', country: 'Angola', kind: 'club', sort_order: 124 },
@@ -289,6 +290,7 @@ const TARGET_LEAGUES = [
     { slug: 'smr.1', name: 'San Marino Campionato', abbreviation: 'Campionato', country: 'San Marino', kind: 'club', sort_order: 199 },
     { slug: 'gib.1', name: 'Gibraltar Football League', abbreviation: 'Gibraltar FL', country: 'Gibraltar', kind: 'club', sort_order: 200 },
     { slug: 'mmr.1', name: 'Myanmar National League', abbreviation: 'Myanmar NL', country: 'Myanmar', kind: 'club', sort_order: 201 },
+    { slug: 'mmr.w.1', name: "Myanmar Women's League", abbreviation: 'Myanmar W', country: 'Myanmar', kind: 'club', sort_order: 201 },
     { slug: 'npl.1', name: 'Nepal Super League', abbreviation: 'Nepal SL', country: 'Nepal', kind: 'club', sort_order: 202 },
     { slug: 'mdv.1', name: 'Dhivehi Premier League', abbreviation: 'Maldives PL', country: 'Maldives', kind: 'club', sort_order: 203 },
     { slug: 'pan.1', name: 'Liga Panameña de Fútbol', abbreviation: 'LPF Panama', country: 'Panama', kind: 'club', sort_order: 204 },
@@ -1618,6 +1620,7 @@ const COUNTRY_SLUG_PREFIX = {
     china: 'chn', india: 'ind', indonesia: 'idn', malaysia: 'mys', thailand: 'tha',
     nigeria: 'nga', 'south africa': 'rsa', egypt: 'egy', morocco: 'mar', ghana: 'gha',
     rwanda: 'rwa', tanzania: 'tza', uganda: 'uga', ethiopia: 'eth', kenya: 'ken', malawi: 'mwi',
+    algeria: 'dza', tunisia: 'tun', myanmar: 'mmr',
     romania: 'rou', greece: 'gre', poland: 'pol', ukraine: 'ukr', russia: 'rus',
     sweden: 'swe', norway: 'nor', denmark: 'den', finland: 'fin', iceland: 'isl',
     latvia: 'lva', lithuania: 'ltu', estonia: 'est', 'czech republic': 'cze', czechia: 'cze',
@@ -2826,6 +2829,19 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
         if (country.includes('rwanda') || text.includes('rwanda') || text.includes('rwa.w')) return 'rwa.w.1';
         if (country.includes('tanzania') || text.includes('tanzania') || text.includes('tza.w')) return 'tza.w.1';
         if (country.includes('uganda') || text.includes('uganda') || text.includes('uga.w')) return 'uga.w.1';
+        if (country.includes('algeria') || text.includes('algeria') || text.includes('dza.w')) return 'dza.w.1';
+        if (country.includes('myanmar') || text.includes('myanmar') || text.includes('mml-w') || text.includes('mmr.w')) return 'mmr.w.1';
+        if (country.includes('malawi') || text.includes('malawi') || text.includes('mpre-lw') || text.includes('mwi.w')) return 'mwi.w.1';
+        if (country.includes('india') || text.includes('ind.w')) return 'ind.w.1';
+        if (country.includes('tunisia') || text.includes('tun.w')) return 'tun.w.1';
+        if (country.includes('morocco') || text.includes('mar.w')) return 'mar.w.1';
+        if (country.includes('kenya') || text.includes('ken.w')) return 'ken.w.1';
+        if (country.includes('ghana') || text.includes('gha.w')) return 'gha.w.1';
+        if (!isNeutralCountry && country) {
+            for (const [cKey, cPref] of Object.entries(COUNTRY_SLUG_PREFIX)) {
+                if (country === cKey || country.includes(cKey)) return `${cPref}.w.1`;
+            }
+        }
 
         return 'w.international';
     }
