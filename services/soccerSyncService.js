@@ -115,6 +115,7 @@ const TARGET_LEAGUES = [
     { slug: 'caf.nations', name: 'Africa Cup of Nations', abbreviation: 'AFCON', country: 'International', kind: 'international', sort_order: 54 },
     { slug: 'rsa.1', name: 'South African Premiership', abbreviation: 'PSL', country: 'South Africa', kind: 'club', sort_order: 55 },
     { slug: 'egy.1', name: 'Egyptian Premier League', abbreviation: 'Egyptian PL', country: 'Egypt', kind: 'club', sort_order: 56 },
+    { slug: 'egy.2', name: 'Egyptian Division 2', abbreviation: 'Egypt Div 2', country: 'Egypt', kind: 'club', sort_order: 57 },
     { slug: 'mar.1', name: 'Moroccan Botola Pro', abbreviation: 'Botola Pro', country: 'Morocco', kind: 'club', sort_order: 57 },
     { slug: 'nga.1', name: 'Nigeria Premier Football League', abbreviation: 'NPFL', country: 'Nigeria', kind: 'club', sort_order: 58, logo: 'https://flagcdn.com/w80/ng.png' },
     { slug: 'eng.3', name: 'EFL League One', abbreviation: 'League One', country: 'England', kind: 'club', sort_order: 59 },
@@ -1657,7 +1658,7 @@ function enforceCountryOnSlug(slug, countryName = '', leagueName = '') {
     const isFifth = /tercera|5th|tier 5|oberliga|national 3/i.test(blob);
     const isFourth = /segunda federaci|2ª federaci|2ª rfef|segunda rfef|segunda b|regionalliga|serie d|national 2|league two|eng\.4/i.test(blob);
     const isThird = /primera federaci|1ª federaci|1ª rfef|primera rfef|3\.?\s*liga|serie c|lega pro|national 1|\bnational\b|league one|eng\.3/i.test(blob);
-    const isSecond = /segunda divisi|laliga\s*2|hypermotion|2\.?\s*bundesliga|serie b|ligue 2|championship|eng\.2|liga 2/i.test(blob);
+    const isSecond = /segunda divisi|laliga\s*2|hypermotion|2\.?\s*bundesliga|serie b|ligue 2|championship|eng\.2|liga 2|2\.?\s*division|division\s*2|second\s*division/i.test(blob);
 
     let tier = '1';
     if (isFifth) tier = '5';
@@ -3052,8 +3053,9 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('tanzan') || text.includes('tza.1') || text.includes('nbc premier') || text.includes('ligi kuu') || text.includes('mbeya') || text.includes('singida') || text.includes('simba') || text.includes('yanga') || text.includes('azam')) return 'tza.1';
     if (country.includes('nigeria') || text.includes('npfl') || text.includes('nga.1') || /\b(rivers united|enugu rangers|enyimba|bendel insurance|ranchers bees|plateau united|sporting lagos|kwara united|shooting stars|remo stars|kano pillars|nasarawa united|abia warriors|katsina united|bayelsa united|akwa united|sunshine stars|heartland|niger tornadoes|el-kanemi|ikorodu city|warri wolves|lobi stars)\b/i.test(text)) return 'nga.1';
     if (country.includes('south africa') || text.includes('psl') || text.includes('betway premiership') || text.includes('rsa.1') || text.includes('mamelodi sundowns') || text.includes('kaizer chiefs') || text.includes('orlando pirates')) return 'rsa.1';
-    if (country.includes('egypt') || text.includes('egy.1') || text.includes('al ahly') || text.includes('zamalek')) {
+    if (country.includes('egypt') || text.includes('egy.1') || text.includes('egy.2') || text.includes('al ahly') || text.includes('zamalek')) {
         if (text.includes('cup') || text.includes('league cup')) return 'egy.cup';
+        if (text.includes('egy.2') || /\b(2\.?\s*division|division\s*2|second\s*division)\b/i.test(text)) return 'egy.2';
         return 'egy.1';
     }
     if (country.includes('kenya') || text.includes('fkf') || text.includes('ken.1')) return 'ken.1';
@@ -4272,6 +4274,9 @@ function normalizeTeamName(name = '') {
         .replace(/\bstandard\s+(?:de\s+)?liege\b/g, 'standardliege')
         .replace(/\bclub\s+brugge(?:\s+kv)?\b/g, 'clubbrugge')
         .replace(/\b(?:ws|western\s+sydney)\s+wanderers(?:\s+fc)?\b/g, 'westernsydneywanderers')
+        .replace(/\b(?:itesalat|telecom\s+egypt|we\s+sc)\b/g, 'telecomegypt')
+        .replace(/\b(?:el|al)\s+entag\s+(?:el|al)\s+harby\b/g, 'elentagelharby')
+        .replace(/\bxinjiang(?:\s+xuelian|\s+tianshan)?\b/g, 'xinjiang')
         .replace(/\binter\s+de\s+san\s+carlos\b|\binter\s+san\s+carlos\b/g, 'intersancarlos')
         .replace(/\bantigua\s+gfc\b|\bantigua\s+guatemala\b/g, 'antigua')
         .replace(/\bcd\s+malacateco\b|\bdeportivo\s+malacateco\b/g, 'malacateco')

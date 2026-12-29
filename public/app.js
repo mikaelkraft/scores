@@ -186,6 +186,7 @@
         'sgp.1': '🇸🇬',
         'ken.1': '🇰🇪',
         'gha.1': '🇬🇭',
+        'egy.2': '🇪🇬',
         'uga.1': '🇺🇬',
         'uga.cup': '🇺🇬',
         'tza.1': '🇹🇿',
@@ -977,6 +978,13 @@
             league.country = 'Chile';
             return 'chi.cup';
         }
+        // Unify Egyptian Division 2 (2. Division A / Egyptian Division 2) under egy.2
+        if ((rawSlug === 'egy.2' || rawSlug === 'egy.lower') && /\b(2\.?\s*division|division\s*2|second\s*division)\b/i.test(blob)) {
+            league.slug = 'egy.2';
+            league.name = 'Egyptian Division 2';
+            league.country = 'Egypt';
+            return 'egy.2';
+        }
         // Unify Australian A-League Women (aus.lower / Australia W-League) under aus.w.1
         if ((rawSlug === 'aus.w.1' || rawSlug === 'aus.lower') && /\b(w-?league|a-league women)\b/i.test(blob)) {
             league.slug = 'aus.w.1';
@@ -1478,6 +1486,9 @@
             .replace(/\bstandard\s+(?:de\s+)?liege\b/g, 'standardliege')
             .replace(/\bclub\s+brugge(?:\s+kv)?\b/g, 'clubbrugge')
             .replace(/\b(?:ws|western\s+sydney)\s+wanderers(?:\s+fc)?\b/g, 'westernsydneywanderers')
+            .replace(/\b(?:itesalat|telecom\s+egypt|we\s+sc)\b/g, 'telecomegypt')
+            .replace(/\b(?:el|al)\s+entag\s+(?:el|al)\s+harby\b/g, 'elentagelharby')
+            .replace(/\bxinjiang(?:\s+xuelian|\s+tianshan)?\b/g, 'xinjiang')
             .replace(/\bbayern(\s+munich|\s+munchen)?\b/g, 'bayern')
             .replace(/borussia\s+m['']?gladbach|borussia\s+m[oö]nchengladbach|m[oö]nchengladbach/g, 'monchengladbach')
             .replace(/deportivo\s+alav[eé]s|\balav[eé]s\b/g, 'alaves')
@@ -1532,6 +1543,8 @@
         if (s === 'belgian.pro.league' || s === 'bel.lower') return 'bel.1';
         if (s === 'idn.lower') return 'idn.1';
         if (s === 'tri.1') return 'tto.1';
+        if (s === 'egy.lower') return 'egy.2';
+        if (s === 'club.friendly' || s === 'intl.friendly' || s === 'intl.u21') return 'friendly';
         return s;
     }
 

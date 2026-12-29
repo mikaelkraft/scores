@@ -3530,6 +3530,8 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
             if (/israeli\s+premier\s+league|ligat\s+ha'?al/.test(ln) || s === 'isr.1') s = 'isr.1';
             if (s === 'spfl.championship' || s === 'sco.2' || /\b(?:spfl|scottish|scotland)\s+championship\b/.test(ln)) s = 'sco.2';
             if (s === 'greek.super.league') s = 'gre.1';
+            if (s === 'egy.lower' && /\b(2\.?\s*division|division\s*2|second\s*division)\b/.test(ln)) s = 'egy.2';
+            if (s === 'club.friendly' || s === 'intl.friendly' || s === 'intl.u21') s = 'friendly';
             if (s === 'belgian.pro.league' || s === 'bel.lower' && /belgian\s+pro\s+league|jupiler/i.test(ln)) s = 'bel.1';
             if (s === 'idn.lower' && /super\s*league|liga\s*1/i.test(ln)) s = 'idn.1';
             // Keep gender in family key
@@ -3864,6 +3866,14 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.country = 'Belgium';
                     }
                     m.league_slug = 'bel.1';
+                } else if ((slug === 'egy.2' || slug === 'egy.lower') && (lgCountryLower === 'egypt' || /\b(2\.?\s*division|division\s*2|second\s*division)\b/i.test(lgNameLower))) {
+                    slug = 'egy.2';
+                    if (m.league) {
+                        m.league.slug = 'egy.2';
+                        m.league.name = 'Egyptian Division 2';
+                        m.league.country = 'Egypt';
+                    }
+                    m.league_slug = 'egy.2';
                 } else if ((slug === 'idn.1' || slug === 'idn.lower') && (lgCountryLower === 'indonesia' || /indonesia|super\s*league|liga\s*1/i.test(lgNameLower))) {
                     slug = 'idn.1';
                     if (m.league) {
