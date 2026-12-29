@@ -8581,7 +8581,7 @@
         document.body.appendChild(popup);
         setTimeout(() => {
             if (popup.isConnected) dismiss();
-        }, 8500);
+        }, 4000);
     }
 
     let audioCtx = null;
