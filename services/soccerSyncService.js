@@ -233,6 +233,7 @@ const TARGET_LEAGUES = [
     { slug: 'sen.1', name: 'Senegal Ligue 1', abbreviation: 'Senegal L1', country: 'Senegal', kind: 'club', sort_order: 145 },
     { slug: 'mli.1', name: 'Mali Première Division', abbreviation: 'Mali L1', country: 'Mali', kind: 'club', sort_order: 146 },
     { slug: 'gin.1', name: 'Guinea Ligue 1', abbreviation: 'Guinea L1', country: 'Guinea', kind: 'club', sort_order: 147 },
+    { slug: 'sle.1', name: 'Sierra Leone Premier League', abbreviation: 'Sierra Leone PL', country: 'Sierra Leone', kind: 'club', sort_order: 147, logo: 'https://flagcdn.com/w80/sl.png' },
     { slug: 'twn.1', name: 'Taiwan Football Premier League', abbreviation: 'Taiwan PL', country: 'Taiwan', kind: 'club', sort_order: 148 },
     { slug: 'khm.1', name: 'Cambodian Premier League', abbreviation: 'Cambodian PL', country: 'Cambodia', kind: 'club', sort_order: 149 },
     { slug: 'mda.1', name: 'Moldovan Super Liga', abbreviation: 'Super Liga', country: 'Moldova', kind: 'club', sort_order: 149 },
@@ -337,6 +338,7 @@ const LIVESCORE_STAGE_TABLE_MAP = {
     'tza.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/tanzania/premier-league/1',
     'rwa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/rwanda/premier-league/1',
     'uga.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/uganda/premier-league/1',
+    'sle.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/sierra-leone/premier-league/1',
     'egy.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/egypt/premier-league/1',
     'rsa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/south-africa/premier-league/1',
     'mar.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/morocco/botola-pro/1',
@@ -2746,6 +2748,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     const country = countryRaw.toLowerCase();
     const league = leagueRaw.toLowerCase();
     const scd = uidRaw.toLowerCase();
+    const isNeutralCountry = !country || country === 'international' || country === 'world' || country === 'europe' || country === 'global' || /^(?:matchday|week|round|jornada|spieltag|giornata|journ[eé]e|group|stage|\d+(?:st|nd|rd|th)?\s*leg|semifinal|quarterfinal|final)\b/i.test(country);
 
     // 1. Explicitly reject NCAA non-soccer and college basketball events
     if (text.includes('ncaam') || text.includes('ncaa') || text.includes('college basketball') || text.includes('mens college') || text.includes('wnba') || text.includes('nba')) {
@@ -2935,7 +2938,6 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (text.includes('fifa world cup') || text.includes('fifa.world')) return 'fifa.world';
 
     // 4b. Friendlies (Must run before domestic leagues so matches like "Friendly: Vietnam vs Chinese Taipei" resolve to intl.friendly)
-    const isNeutralCountry = !country || country === 'international' || country === 'world' || country === 'europe' || country === 'global' || /^(?:matchday|week|round|jornada|spieltag|giornata|journ[eé]e|group|stage|\d+(?:st|nd|rd|th)?\s*leg|semifinal|quarterfinal|final)\b/i.test(country);
     if (text.includes('international friendly') || ((text.includes('friendly') || scd.includes('friendly')) && !text.includes('club') && (country.includes('international') || text.includes('fifa') || isNeutralCountry))) {
         return 'intl.friendly';
     }
@@ -3082,6 +3084,7 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('senegal') || text.includes('sen.1')) return 'sen.1';
     if (country.includes('mali') || text.includes('mli.1')) return 'mli.1';
     if (country.includes('guinea') || text.includes('gin.1')) return 'gin.1';
+    if (country.includes('sierra leone') || text.includes('sle.1') || text.includes('sierra leone premier')) return 'sle.1';
     if (country.includes('togo') || text.includes('tgo.1')) return 'tgo.1';
     if (country.includes('gabon') || text.includes('gab.1')) return 'gab.1';
     if (country.includes('mauritania') || text.includes('mrt.1')) return 'mrt.1';
@@ -3367,7 +3370,10 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     // 12. Clean Universal Fallback: derive from altGameNote or compDesc so NO live matches are ever dropped
     const cleanTitle = (altGameNote || compDesc || '').split(',')[0].trim();
     if (cleanTitle) {
+        // Reject unmapped opaque upstream competition hashes (e.g. "Competition 9dn1m1gh")
+        if (/^(?:competition|league|tournament|stage)[\s._-]+[a-z0-9]{6,}$/i.test(cleanTitle)) return null;
         const slugified = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').slice(0, 32);
+        if (/^(?:competition|league|tournament|stage)[._-][a-z0-9]{6,}$/i.test(slugified)) return null;
         if (slugified.length >= 3) return slugified;
     }
     return null;
@@ -5164,6 +5170,7 @@ async function syncLiveScoreInPlay() {
                 else if (cLower.includes('singapore')) targetSlug = 'sgp.1';
                 else if (cLower.includes('kenya')) targetSlug = 'ken.1';
                 else if (cLower.includes('ghana')) targetSlug = 'gha.1';
+                else if (cLower.includes('sierra leone')) targetSlug = 'sle.1';
                 else if (cLower.includes('uganda')) targetSlug = 'uga.1';
                 else if (cLower.includes('india')) targetSlug = 'ind.1';
                 else if (cLower.includes('iran')) targetSlug = 'irn.1';

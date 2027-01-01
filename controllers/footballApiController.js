@@ -1940,8 +1940,14 @@ function mapSportScoreFeedMatches(ssRawList = [], leagueMap = new Map()) {
             const countryRaw = String(m.country || 'International').trim();
             const compName = String(m.competition || 'Football Competition').trim();
             const compSlug = String(m.competition_slug || '').trim();
+            // Skip unmapped opaque upstream competition IDs (e.g. SportScore/TheSports "Competition 9dn1m1gh")
+            const isOpaqueCompetition = (
+                /^(?:competition|league|tournament|stage)[\s._-]+[a-z0-9]{6,}$/i.test(compName) ||
+                /^(?:competition|league|tournament|stage)[._-][a-z0-9]{6,}$/i.test(compSlug)
+            );
+            if (isOpaqueCompetition) continue;
             let slug = resolveLeagueSlug(compName, countryRaw, compSlug);
-            if (!slug || slug === 'usa.ncaa') continue;
+            if (!slug || slug === 'usa.ncaa' || /^(?:competition|league|tournament|stage)[._-][a-z0-9]{6,}$/i.test(slug)) continue;
             try { slug = enforceCountryOnSlug(slug, countryRaw, compName) || slug; } catch (_) {}
             if (!slug || slug === 'usa.ncaa') continue;
             if (typeof demoteIfNotTopFlight === 'function') {
