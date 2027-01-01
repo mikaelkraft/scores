@@ -8469,10 +8469,12 @@
                                 : (m.away?.displayName || m.away?.name || 'Away');
                             const toastText = `⚽ GOAL! ${scoringTeam} (${curH} - ${curA})`;
                             showToast(toastText);
+                            const resolvedLeagueSlug = m.league?.slug || m.league_slug || '';
+                            const resolvedLeagueName = resolveGoalPopupLeagueName(mid, resolvedLeagueSlug, m.league?.name || m.leagueName || m.competition?.name || m.note || '');
                             showGoalFlashPopup({
                                 eventId: mid,
-                                leagueSlug: m.league?.slug || m.league_slug || '',
-                                leagueName: m.league?.name || m.note || 'Live Match',
+                                leagueSlug: resolvedLeagueSlug,
+                                leagueName: resolvedLeagueName,
                                 clock: m.status?.clock || m.status?.detail || 'Live',
                                 homeName: m.home?.displayName || m.home?.name || 'Home',
                                 awayName: m.away?.displayName || m.away?.name || 'Away',
@@ -8542,6 +8544,44 @@
         }, 4000);
     }
 
+    function resolveGoalPopupLeagueName(matchId, leagueSlug = '', candidateName = '', matchRow = null) {
+        const clean = (val) => {
+            const s = String(val || '').trim();
+            if (!s || /^(live match|live|match|soccer|football)$/i.test(s)) return '';
+            return s;
+        };
+        const direct = clean(candidateName);
+        if (direct) return direct;
+
+        const row = matchRow || (matchId ? document.querySelector(`.fs-match-row[data-event-id="${matchId}"]`) : null);
+        if (row) {
+            const section = row.closest('.fs-league-section');
+            const headerName = clean(section?.querySelector('.fs-league-title strong')?.textContent);
+            const headerCountry = String(section?.querySelector('.fs-league-country')?.textContent || '').trim();
+            if (headerName) {
+                if (headerCountry && !headerName.toLowerCase().includes(headerCountry.toLowerCase())) {
+                    return `${headerCountry} · ${headerName}`;
+                }
+                return headerName;
+            }
+        }
+
+        if (matchId && Array.isArray(state.liveMatchesCache)) {
+            const cached = state.liveMatchesCache.find(m => String(m.id || m.eventId || '') === String(matchId));
+            const cachedName = clean(cached?.league?.name || cached?.leagueName || cached?.competition?.name || cached?.note);
+            if (cachedName) return cachedName;
+        }
+
+        const slug = String(leagueSlug || row?.dataset?.leagueSlug || '').trim();
+        if (slug && Array.isArray(state.leagues)) {
+            const found = state.leagues.find(l => l && l.slug === slug);
+            const foundName = clean(found?.name);
+            if (foundName) return foundName;
+        }
+
+        return clean(candidateName) || 'Live Match';
+    }
+
     const _recentGoalFlashes = new Map();
     function showGoalFlashPopup(info) {
         if (!state.goalAlertsEnabled || !info || !info.eventId) return;
@@ -8554,6 +8594,7 @@
         const existing = document.getElementById('goal-flash-popup');
         if (existing) existing.remove();
 
+        const leagueLabel = resolveGoalPopupLeagueName(info.eventId, info.leagueSlug, info.leagueName);
         const popup = document.createElement('div');
         popup.id = 'goal-flash-popup';
         popup.className = 'goal-flash-popup';
@@ -8561,9 +8602,9 @@
         popup.innerHTML = `
             <div class="goal-flash-head">
                 <span class="goal-flash-badge">⚽ GOAL · ${escapeHtml(info.clock || 'Live')}</span>
-                <span class="goal-flash-meta">${escapeHtml(info.leagueName || 'Live Match')}</span>
                 <button type="button" class="goal-flash-close" aria-label="Dismiss">&times;</button>
             </div>
+            <div class="goal-flash-league" title="${escapeHtml(leagueLabel)}">${escapeHtml(leagueLabel)}</div>
             <div class="goal-flash-body">
                 <div class="goal-flash-team ${info.scoringSide === 'home' ? 'is-scorer' : ''}">
                     ${info.homeLogo ? `<img src="${escapeHtml(info.homeLogo)}" alt="" onerror="this.style.display='none'">` : ''}
@@ -8908,10 +8949,17 @@
                 const toastText = `⚽ GOAL! ${homeName} ${newHomeScore} - ${newAwayScore} ${awayName}`;
                 showToast(toastText);
                 const sseScoringSide = (prevHomeScore !== null && Number(newHomeScore) > Number(prevHomeScore)) ? 'home' : ((prevAwayScore !== null && Number(newAwayScore) > Number(prevAwayScore)) ? 'away' : '');
+                const sseLeagueSlug = update.league?.slug || update.league_slug || matchRow.dataset?.leagueSlug || '';
+                const sseLeagueName = resolveGoalPopupLeagueName(
+                    matchId,
+                    sseLeagueSlug,
+                    update.league?.name || update.leagueName || update.competition?.name || update.competition || '',
+                    matchRow
+                );
                 showGoalFlashPopup({
                     eventId: matchId,
-                    leagueSlug: update.league?.slug || update.league_slug || '',
-                    leagueName: update.league?.name || 'Live Match',
+                    leagueSlug: sseLeagueSlug,
+                    leagueName: sseLeagueName,
                     clock: update.clock || update.status?.displayClock || 'Live',
                     homeName,
                     awayName,
