@@ -338,7 +338,6 @@ const LIVESCORE_STAGE_TABLE_MAP = {
     'tza.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/tanzania/premier-league/1',
     'rwa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/rwanda/premier-league/1',
     'uga.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/uganda/premier-league/1',
-    'sle.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/sierra-leone/premier-league/1',
     'egy.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/egypt/premier-league/1',
     'rsa.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/south-africa/premier-league/1',
     'mar.1': 'https://prod-public-api.livescore.com/v1/api/app/stage/soccer/morocco/botola-pro/1',
@@ -1621,7 +1620,7 @@ const COUNTRY_SLUG_PREFIX = {
     mexico: 'mex', brazil: 'bra', argentina: 'arg', colombia: 'col', chile: 'chi',
     australia: 'aus', japan: 'jpn', 'south korea': 'kor', korea: 'kor', 'republic of korea': 'kor',
     china: 'chn', india: 'ind', indonesia: 'idn', malaysia: 'mys', thailand: 'tha',
-    nigeria: 'nga', 'south africa': 'rsa', egypt: 'egy', morocco: 'mar', ghana: 'gha',
+    nigeria: 'nga', 'south africa': 'rsa', egypt: 'egy', morocco: 'mar', ghana: 'gha', 'sierra leone': 'sle',
     rwanda: 'rwa', tanzania: 'tza', uganda: 'uga', ethiopia: 'eth', kenya: 'ken', malawi: 'mwi',
     algeria: 'dza', tunisia: 'tun', myanmar: 'mmr',
     romania: 'rou', greece: 'gre', poland: 'pol', ukraine: 'ukr', russia: 'rus',
@@ -1675,7 +1674,7 @@ function enforceCountryOnSlug(slug, countryName = '', leagueName = '') {
     const actual = slug ? String(slug).split('.')[0] : '';
     if (slug && actual === expected) {
         if (slug.endsWith('.1')) {
-            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|pro league|professional league|roshn|npfl|epl|super\s*lig|super\s*league|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership/i.test(leagueName);
+            const isTopFlightKeyword = /primera divisi|la\s*liga|laliga|bundesliga|serie a|ligue 1|premier league|premier football league|professional football league|pro league|professional league|roshn|npfl|epl|super\s*lig|super\s*league|eredivisie|primeira liga|botola|betway premiership|premier soccer league|girabola|linafoot|superliga|eliteserien|allsvenskan|veikkausliiga|ekstraklasa|ligapro|liga pro|brasileir|premiership|cymru\s*premier/i.test(leagueName);
             if (!isTopFlightKeyword && leagueName && !/division 1|1st division|top division|first division/i.test(leagueName)) {
                 return `${expected}.lower`;
             }
@@ -3264,7 +3263,8 @@ function resolveLeagueSlug(altGameNote = '', compDesc = '', uid = '') {
     if (country.includes('northern ireland') || text.includes('nir.1') || text.includes('nir.2') || text.includes('nifl')) {
         return /\b(championship|nifl\s*2|nir\.2)\b/i.test(text) ? 'nir.2' : 'nir.1';
     }
-    if (country.includes('wales') || text.includes('wal.1')) return 'wal.1';
+    if (/\bgdcl\b|guangdong\s+(?:football\s+)?champions/i.test(text)) return 'chn.lower';
+    if (country.includes('wales') || text.includes('wal.1') || /\bcymru\s*premier\b/i.test(text)) return 'wal.1';
     if (country.includes('ireland') || text.includes('irl.1')) return 'irl.1';
     if (country.includes('iceland') || text.includes('isl.1') || text.includes('besta deild')) return 'isl.1';
     if (country.includes('malta') || text.includes('mlt.1')) return 'mlt.1';

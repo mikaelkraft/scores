@@ -1937,15 +1937,21 @@ function mapSportScoreFeedMatches(ssRawList = [], leagueMap = new Map()) {
     for (const m of ssRawList) {
         try {
             if (!m || !m.home || !m.away) continue;
-            const countryRaw = String(m.country || 'International').trim();
-            const compName = String(m.competition || 'Football Competition').trim();
-            const compSlug = String(m.competition_slug || '').trim();
+            let countryRaw = String(m.country || 'International').trim();
+            let compName = String(m.competition || 'Football Competition').trim();
+            let compSlug = String(m.competition_slug || '').trim();
             // Skip unmapped opaque upstream competition IDs (e.g. SportScore/TheSports "Competition 9dn1m1gh")
             const isOpaqueCompetition = (
                 /^(?:competition|league|tournament|stage)[\s._-]+[a-z0-9]{6,}$/i.test(compName) ||
                 /^(?:competition|league|tournament|stage)[._-][a-z0-9]{6,}$/i.test(compSlug)
             );
             if (isOpaqueCompetition) continue;
+            // Normalize GDCL (Guangdong Football Champions League) to China
+            if (/\bgdcl\b|guangdong\s+(?:football\s+)?champions/i.test(`${compName} ${compSlug}`)) {
+                countryRaw = 'China';
+                compName = 'Guangdong Football Champions League';
+                compSlug = 'chn.lower';
+            }
             let slug = resolveLeagueSlug(compName, countryRaw, compSlug);
             if (!slug || slug === 'usa.ncaa' || /^(?:competition|league|tournament|stage)[._-][a-z0-9]{6,}$/i.test(slug)) continue;
             try { slug = enforceCountryOnSlug(slug, countryRaw, compName) || slug; } catch (_) {}
@@ -3888,6 +3894,22 @@ router.get('/fixtures', optionalApiKeyAuth, async (req, res) => {
                         m.league.country = 'Indonesia';
                     }
                     m.league_slug = 'idn.1';
+                } else if (slug === 'gdcl' || /\bgdcl\b|guangdong\s+(?:football\s+)?champions/i.test(`${slug} ${lgNameLower}`)) {
+                    slug = 'chn.lower';
+                    if (m.league) {
+                        m.league.slug = 'chn.lower';
+                        m.league.name = 'Guangdong Football Champions League';
+                        m.league.country = 'China';
+                    }
+                    m.league_slug = 'chn.lower';
+                } else if ((slug === 'wal.1' || slug === 'wal.lower' || !slug || lgCountryLower === 'wales') && /\b(?:jd\s+)?cymru\s+premier\b|welsh\s+premier/i.test(lgNameLower)) {
+                    slug = 'wal.1';
+                    if (m.league) {
+                        m.league.slug = 'wal.1';
+                        m.league.name = 'JD Cymru Premier';
+                        m.league.country = 'Wales';
+                    }
+                    m.league_slug = 'wal.1';
                 }
                 // Demote mis-tagged lower-division clubs off top-flight boards (e.g. Turkish 1. Lig / 2. Lig out of tur.1)
                 const originalSlug = slug;
