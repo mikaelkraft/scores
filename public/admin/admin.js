@@ -527,17 +527,70 @@ function renderPartnersEditor(items) {
                 </div>
                 <div class="form-group"><label>Click URL</label><input class="partner-link" placeholder="https://..." value="${esc(p.linkUrl)}"></div>
                 <div class="form-group"><label>Hover Title / aria-label</label><input class="partner-title" placeholder="e.g. Powered by..." value="${esc(p.linkTitle)}"></div>
-                <div class="form-group"><label>Logo Image URL</label><input class="partner-image" placeholder="https://... logo.png/svg" value="${esc(p.imageUrl)}"></div>
+                <div class="form-group" style="grid-column: span 2;">
+                    <label>Thumbnail / Logo URL (shown alongside name in footer)</label>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <img class="partner-thumb-preview" src="${esc(p.imageUrl)}" alt="" style="width:28px;height:28px;object-fit:contain;border-radius:6px;border:1px solid var(--border-subtle);background:var(--bg-surface);flex-shrink:0;${p.imageUrl ? '' : 'display:none;'}" onerror="this.style.display='none'">
+                        <input class="partner-image" placeholder="https://... or upload a thumbnail" value="${esc(p.imageUrl)}" oninput="updatePartnerThumbPreview(this)" style="flex:1;min-width:0;">
+                        <label class="btn-secondary" style="margin:0;cursor:pointer;white-space:nowrap;padding:7px 11px;font-size:12px;">
+                            Upload
+                            <input type="file" accept="image/*" style="display:none;" onchange="uploadPartnerThumbnail(this)">
+                        </label>
+                    </div>
+                </div>
                 <div class="form-group"><label>Width (px)</label><input class="partner-width" type="number" min="12" max="250" value="${Number(p.width) || 28}"></div>
                 <div class="form-group"><label>Height (px)</label><input class="partner-height" type="number" min="12" max="150" value="${Number(p.height) || 28}"></div>
                 <div class="form-group"><label>rel attribute</label><input class="partner-rel" placeholder="dofollow or nofollow sponsored" value="${esc(p.rel || 'dofollow')}"></div>
                 <div class="form-group"><label class="toggle-switch"><input type="checkbox" class="partner-newtab" ${p.openInNewTab !== false ? 'checked' : ''}><span>Open in new tab</span></label></div>
             </div>
-            <div class="form-group" style="margin-top:8px;"><label>Custom HTML (optional, overrides image e.g. for SVG / SS badge)</label>
+            <div class="form-group" style="margin-top:8px;"><label>Custom HTML (optional, overrides thumbnail &amp; name e.g. for SVG / SS badge)</label>
                 <textarea class="partner-html" rows="2">${esc(p.html)}</textarea>
             </div>
         </div>`;
     }).join('');
+}
+
+function updatePartnerThumbPreview(inputEl) {
+    const row = inputEl?.closest('.partner-row');
+    const preview = row?.querySelector('.partner-thumb-preview');
+    if (!preview) return;
+    const url = String(inputEl.value || '').trim();
+    if (url) {
+        preview.src = url;
+        preview.style.display = 'block';
+    } else {
+        preview.removeAttribute('src');
+        preview.style.display = 'none';
+    }
+}
+
+async function uploadPartnerThumbnail(fileInput) {
+    const file = fileInput?.files?.[0];
+    if (!file) return;
+    const row = fileInput.closest('.partner-row');
+    const urlInput = row?.querySelector('.partner-image');
+    const formData = new FormData();
+    formData.append('image', file);
+    try {
+        const res = await fetch('/api/admin/upload-partner-image', {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${adminToken}` },
+            body: formData
+        });
+        const data = await res.json();
+        if (res.ok && data.url) {
+            if (urlInput) {
+                urlInput.value = data.url;
+                updatePartnerThumbPreview(urlInput);
+            }
+        } else {
+            alert(data.error || 'Failed to upload thumbnail.');
+        }
+    } catch (err) {
+        alert('Thumbnail upload failed: ' + (err.message || err));
+    } finally {
+        fileInput.value = '';
+    }
 }
 
 function addPartnerRow() {

@@ -3723,6 +3723,29 @@ html:not([data-theme="light"]) body:not(.theme-light) .fs-league-section[data-le
     max-width: 100%;
     height: auto;
 }
+.footer-partner-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 11px 4px 6px;
+    border-radius: 999px;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-main);
+    text-decoration: none;
+    font: 700 0.78rem system-ui, sans-serif;
+    line-height: 1.1;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.footer-partner-badge:hover {
+    border-color: var(--color-primary);
+    transform: translateY(-1px);
+}
+.footer-partner-badge img {
+    flex-shrink: 0;
+    border-radius: 4px;
+}
 
 /* Compact 16px crest badges on match list rows */
 .fs-team-line .team-crest,

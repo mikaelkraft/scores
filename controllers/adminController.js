@@ -393,6 +393,27 @@ router.post('/api/admin/upload-logo', requireAdmin, upload.single('logo'), async
 });
 
 /**
+ * POST /api/admin/upload-partner-image
+ * Uploads a thumbnail/logo image for a footer sponsor/featured/partner entry.
+ */
+router.post('/api/admin/upload-partner-image', requireAdmin, upload.single('image'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ error: 'No image file uploaded.' });
+        }
+        const fileUrl = `/uploads/branding/${req.file.filename}`;
+        return res.json({
+            status: 'success',
+            message: 'Partner thumbnail uploaded!',
+            url: fileUrl
+        });
+    } catch (err) {
+        console.error('Partner image upload error:', err.message);
+        return res.status(500).json({ error: err.message || 'Failed to upload thumbnail image.' });
+    }
+});
+
+/**
  * GET /api/admin/users
  */
 router.get('/api/admin/users', requireAdmin, async (req, res) => {

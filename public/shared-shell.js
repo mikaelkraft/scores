@@ -312,14 +312,22 @@
                             if (p.html && String(p.html).trim()) {
                                 return '<span class="footer-partner-item">' + p.html + '</span>';
                             }
-                            var safeName = String(p.label || p.name || p.linkTitle || 'Partner').replace(/[<>&"]/g, '');
+                            var rawLabel = String(p.label || p.name || '').trim();
+                            var safeName = String(rawLabel || p.linkTitle || 'Partner').replace(/[<>&"]/g, '');
+                            var safeLabel = rawLabel.replace(/[<>&"]/g, '');
                             var safeUrl = String(p.linkUrl || p.url || '#').replace(/"/g, '%22');
                             var safeLogo = String(p.imageUrl || p.logoUrl || '').replace(/"/g, '%22');
                             var relAttr = String(p.rel || 'dofollow').replace(/"/g, '');
+                            var targetAttr = p.openInNewTab === false ? '' : ' target="_blank"';
+                            var thumbH = Math.min(Math.max(Number(p.height) || 20, 16), 36);
+                            var thumbW = Math.min(Math.max(Number(p.width) || 28, 16), 48);
                             if (safeLogo) {
-                                return '<span class="footer-partner-item"><a href="' + safeUrl + '" rel="' + relAttr + '" target="_blank" title="' + safeName + '" aria-label="' + safeName + '" style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:14px;background:var(--bg-surface-elevated);border:1px solid var(--border-subtle);text-decoration:none;font:700 .76rem system-ui,sans-serif;color:var(--text-main);"><img src="' + safeLogo + '" alt="' + safeName + '" style="height:18px;width:auto;object-fit:contain;border-radius:3px;"><span>' + safeName + '</span></a></span>';
+                                if (safeLabel) {
+                                    return '<span class="footer-partner-item"><a class="footer-partner-badge" href="' + safeUrl + '" rel="' + relAttr + '"' + targetAttr + ' title="' + safeName + '" aria-label="' + safeName + '"><img src="' + safeLogo + '" alt="' + safeLabel + '" style="height:' + thumbH + 'px;width:auto;max-width:' + thumbW + 'px;object-fit:contain;border-radius:4px;"><span>' + safeLabel + '</span></a></span>';
+                                }
+                                return '<span class="footer-partner-item"><a href="' + safeUrl + '" rel="' + relAttr + '"' + targetAttr + ' title="' + safeName + '" aria-label="' + safeName + '"><img src="' + safeLogo + '" alt="' + safeName + '" style="height:' + thumbH + 'px;width:auto;max-width:' + (Number(p.width) || 80) + 'px;object-fit:contain;border-radius:4px;"></a></span>';
                             }
-                            return '<span class="footer-partner-item"><a href="' + safeUrl + '" rel="' + relAttr + '" target="_blank" title="' + safeName + '" aria-label="' + safeName + '" style="display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:28px;line-height:28px;padding:0 12px;background:#1e40af;color:#fff;border-radius:14px;text-decoration:none;font:700 .78rem system-ui,sans-serif;white-space:nowrap;">' + safeName + '</a></span>';
+                            return '<span class="footer-partner-item"><a href="' + safeUrl + '" rel="' + relAttr + '"' + targetAttr + ' title="' + safeName + '" aria-label="' + safeName + '" style="display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:28px;line-height:28px;padding:0 12px;background:#1e40af;color:#fff;border-radius:14px;text-decoration:none;font:700 .78rem system-ui,sans-serif;white-space:nowrap;">' + safeName + '</a></span>';
                         }).join('');
                     }
                     partnersEl.hidden = false;

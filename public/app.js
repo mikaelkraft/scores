@@ -7911,11 +7911,16 @@
                 }
                 return `<span class="footer-partner-item">${htmlContent}</span>`;
             }
+            const labelText = String(p.label || '').trim();
             if (p.imageUrl) {
                 const href = p.linkUrl || '#';
+                if (labelText) {
+                    const thumbH = Math.min(Math.max(h, 16), 36);
+                    const thumbW = Math.min(Math.max(w, 16), 48);
+                    return `<span class="footer-partner-item"><a class="footer-partner-badge" href="${escapeHtml(href)}" rel="${rel}" title="${title}" aria-label="${title}"${target}><img src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(labelText)}" width="${thumbW}" height="${thumbH}" style="width:auto;height:${thumbH}px;max-width:${thumbW}px;object-fit:contain;border-radius:4px;" loading="lazy" decoding="async"><span>${escapeHtml(labelText)}</span></a></span>`;
+                }
                 return `<span class="footer-partner-item"><a href="${escapeHtml(href)}" rel="${rel}" title="${title}" aria-label="${title}"${target}><img src="${escapeHtml(p.imageUrl)}" alt="${title}" width="${w}" height="${h}" style="width:${w}px;height:${h}px;object-fit:contain;" loading="lazy" decoding="async"></a></span>`;
             }
-            const labelText = String(p.label || 'Partner').trim();
             if (labelText) {
                 const isShort = labelText.length <= 3;
                 const pillStyle = isShort
