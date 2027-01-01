@@ -697,13 +697,31 @@ function patchMatchInBoards(matchUpdate, { authoritative = false } = {}) {
                     detail: matchUpdate.status?.detail || 'FT'
                 }
                 : (shouldApplyLiveStatus
-                    ? {
-                        ...(existing.status || {}),
-                        ...(matchUpdate.status || {}),
-                        state: 'in',
-                        completed: false,
-                        isLive: true
-                    }
+                    ? (() => {
+                        const liveClockStr = String(matchUpdate.status?.clock || matchUpdate.status?.detail || existing.status?.clock || '').trim();
+                        const liveDescStr = String(matchUpdate.status?.description || existing.status?.description || '').trim();
+                        const liveShortRaw = String(matchUpdate.status?.shortDetail || '').trim();
+                        const liveShort = (liveShortRaw && !/^scheduled$/i.test(liveShortRaw))
+                            ? liveShortRaw
+                            : (liveClockStr || 'Live');
+                        const clkMatch = /^(\d{1,3})/.exec(liveClockStr);
+                        const clkMin = clkMatch ? Number(clkMatch[1]) : NaN;
+                        let fixedPeriod = Number(matchUpdate.status?.period ?? existing.status?.period);
+                        if (/1st\s*half|first\s*half/i.test(liveDescStr) || (Number.isFinite(clkMin) && clkMin >= 1 && clkMin <= 45 && !/\+/.test(liveClockStr))) {
+                            fixedPeriod = 1;
+                        } else if (!Number.isFinite(fixedPeriod) || fixedPeriod < 1) {
+                            fixedPeriod = (Number.isFinite(clkMin) && clkMin >= 46) ? 2 : 1;
+                        }
+                        return {
+                            ...(existing.status || {}),
+                            ...(matchUpdate.status || {}),
+                            state: 'in',
+                            completed: false,
+                            isLive: true,
+                            shortDetail: liveShort,
+                            period: fixedPeriod
+                        };
+                    })()
                     : existing.status);
 
             entry.matches[idx] = {

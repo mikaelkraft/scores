@@ -7281,7 +7281,7 @@
                             </div>
                             <div style="background:var(--bg-canvas); padding:10px 14px; border-radius:6px; border:1px solid var(--border-subtle);">
                                 <span style="color:var(--text-muted); display:block; font-size:11px; margin-bottom:2px;">Both Teams To Score (BTTS)</span>
-                                <strong style="font-size:15px; color:${predHints.bttsRecommendation === 'Yes' ? '#10b981' : '#f59e0b'};">${predHints.bttsRecommendation === 'Yes' ? 'Yes (Both Score)' : 'No (Clean Sheet Risk)'}</strong>
+                                <strong style="font-size:15px; color:${predHints.bttsRecommendation === 'Yes' ? '#10b981' : '#f59e0b'};">${predHints.bttsRecommendation === 'Yes' ? 'Yes (GG · Both Score)' : 'No (NG · Clean Sheet Risk)'}</strong>
                                 <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Likelihood: ${predHints.bttsProbability ?? (predHints.bttsRecommendation === 'Yes' ? 64 : 38)}%</div>
                             </div>
                             <div style="background:var(--bg-canvas); padding:10px 14px; border-radius:6px; border:1px solid var(--border-subtle);">

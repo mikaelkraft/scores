@@ -4401,8 +4401,19 @@ function computeEnrichedPredictionModel({
         ? Number((liveGoalsTotal + preMatchXg * remainingFraction).toFixed(2))
         : preMatchXg;
 
+    // Poisson helper shared across exact-score, Over/Under, and BTTS markets for coherent AI predictions
+    const poissonP = (lambda, k) => {
+        if (lambda <= 0) return k === 0 ? 1 : 0;
+        let fact = 1;
+        for (let i = 2; i <= k; i++) fact *= i;
+        return Math.exp(-lambda) * Math.pow(lambda, k) / fact;
+    };
+
     const bttsAlreadyHit = isLive && liveScore && Number(liveScore.home) > 0 && Number(liveScore.away) > 0;
     let bttsProbability;
+    const pHomeScoresPre = 1 - Math.exp(-preMatchHomeXg);
+    const pAwayScoresPre = 1 - Math.exp(-preMatchAwayXg);
+    const pBttsPre = pHomeScoresPre * pAwayScoresPre;
     if (bttsAlreadyHit) {
         bttsProbability = 99;
     } else if (isLive && liveScore && Number.isFinite(Number(liveScore.home)) && Number.isFinite(Number(liveScore.away))) {
@@ -4416,10 +4427,22 @@ function computeEnrichedPredictionModel({
         else pBtts = pHomeScores * pAwayScores;
         bttsProbability = Math.min(88, Math.max(2, Math.round(pBtts * 100)));
     } else {
-        const hBttsComponent = (Number(homeAnalytics.bttsRate) || 0) > 0 ? (Number(homeAnalytics.bttsRate) * 0.35) : ((Number(homeAnalytics.goalsScoredAvg) || 0) > 0.95 ? 28 : 16);
-        const aBttsComponent = (Number(awayAnalytics.bttsRate) || 0) > 0 ? (Number(awayAnalytics.bttsRate) * 0.35) : ((Number(awayAnalytics.goalsScoredAvg) || 0) > 0.85 ? 28 : 16);
-        const h2hBttsComponent = totalH2h > 0 ? ((Number(h2h.bttsPercentage) || 0) * 0.3) : 18;
-        bttsProbability = Math.min(88, Math.max(18, Math.round(hBttsComponent + aBttsComponent + h2hBttsComponent)));
+        // Blend Poisson BTTS with empirical team/H2H BTTS rates only when samples actually exist
+        let weightedSum = pBttsPre * 100 * 0.55;
+        let weightTotal = 0.55;
+        if ((Number(homeAnalytics.bttsRate) || 0) > 0 && hMatches > 0) {
+            weightedSum += Number(homeAnalytics.bttsRate) * 0.2;
+            weightTotal += 0.2;
+        }
+        if ((Number(awayAnalytics.bttsRate) || 0) > 0 && aMatches > 0) {
+            weightedSum += Number(awayAnalytics.bttsRate) * 0.2;
+            weightTotal += 0.2;
+        }
+        if (totalH2h > 0 && (Number(h2h.bttsPercentage) || 0) > 0) {
+            weightedSum += Number(h2h.bttsPercentage) * 0.15;
+            weightTotal += 0.15;
+        }
+        bttsProbability = Math.min(88, Math.max(18, Math.round(weightedSum / weightTotal)));
     }
 
     const over25AlreadyHit = isLive && liveGoalsTotal >= 3;
@@ -4434,7 +4457,18 @@ function computeEnrichedPredictionModel({
         else pOver25 = 1 - Math.exp(-remTotalXg) * (1 + remTotalXg + (remTotalXg * remTotalXg) / 2);
         over25Probability = Math.min(92, Math.max(2, Math.round(pOver25 * 100)));
     } else {
-        over25Probability = Math.min(92, Math.max(12, Math.round(expectedGoals * 24)));
+        const pOver25Pre = 1 - (poissonP(preMatchXg, 0) + poissonP(preMatchXg, 1) + poissonP(preMatchXg, 2));
+        let weightedSum = pOver25Pre * 100 * 0.65;
+        let weightTotal = 0.65;
+        if ((Number(homeAnalytics.over25Rate) || 0) > 0 && hMatches > 0) {
+            weightedSum += Number(homeAnalytics.over25Rate) * 0.175;
+            weightTotal += 0.175;
+        }
+        if ((Number(awayAnalytics.over25Rate) || 0) > 0 && aMatches > 0) {
+            weightedSum += Number(awayAnalytics.over25Rate) * 0.175;
+            weightTotal += 0.175;
+        }
+        over25Probability = Math.min(92, Math.max(12, Math.round(weightedSum / weightTotal)));
     }
 
     // Telemetry quality & signal richness score (0-100) for Norra AI model gating
@@ -4466,12 +4500,6 @@ function computeEnrichedPredictionModel({
         : (maxProb > 60 && (qualityScore >= 55 || isLiveAdjusted) ? 'High' : (maxProb > 44 ? 'Moderate' : 'Balanced'));
 
     // Poisson scoring markets (Over 1.5, Over 3.5, and most-likely exact scoreline — matching Forebet depth)
-    const poissonP = (lambda, k) => {
-        if (lambda <= 0) return k === 0 ? 1 : 0;
-        let fact = 1;
-        for (let i = 2; i <= k; i++) fact *= i;
-        return Math.exp(-lambda) * Math.pow(lambda, k) / fact;
-    };
     const over15Probability = (isLive && liveGoalsTotal >= 2)
         ? 99
         : Math.min(95, Math.max(18, Math.round((1 - (
@@ -4501,6 +4529,17 @@ function computeEnrichedPredictionModel({
         }
     }
     const predictedScore = `${bestScoreH}-${bestScoreA}`;
+
+    // Consistency guard: never emit a contradictory NG/No BTTS alongside Over 2.5 when both sides are projected to score
+    if (!isLive && !bttsAlreadyHit && (over25Probability >= 50 || expectedGoals >= 2.5)) {
+        const bothProjectedToScore = bestScoreH > 0 && bestScoreA > 0;
+        const bothThreaten = preMatchHomeXg >= 0.85 && preMatchAwayXg >= 0.75;
+        if (bothProjectedToScore && bothThreaten && bttsProbability < 52) {
+            bttsProbability = Math.max(52, Math.round(pBttsPre * 100));
+        } else if (bothThreaten && pBttsPre >= 0.48 && bttsProbability < Math.round(pBttsPre * 100)) {
+            bttsProbability = Math.round(pBttsPre * 100);
+        }
+    }
 
     return {
         norraAiPredictionHints: {
