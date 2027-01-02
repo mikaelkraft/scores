@@ -81,7 +81,7 @@ class ProxyManager {
     }
 
     isAntiBotDomain(targetUrl) {
-        return /\b(sportscore|sofascore|besoccer|forebet|flashscore)\b/i.test(String(targetUrl || ''));
+        return /\b(sportscore|sofascore|besoccer|forebet|flashscore|transfermarkt)\b/i.test(String(targetUrl || ''));
     }
 
     _getTargetHost(targetUrl) {
@@ -835,6 +835,109 @@ class ProxyManager {
         }
 
         throw directErr || new Error(`Failed fetching ${targetUrl}`);
+    }
+
+    /**
+     * Fetch raw text/HTML/XML/RSS using configured rotating proxy (static SCRAPER_PROXIES or IPcraze REST API),
+     * automatically falling back between direct HTTPS and proxy on any blockade (403/429/5xx/timeout).
+     */
+    async fetchText(targetUrl, { headers = {}, timeoutMs = 6000, useProxy = true, sessionId, country, preferProxy } = {}) {
+        const textHeaders = {
+            'Accept': 'application/rss+xml, application/xml, text/xml, text/html, text/plain, */*',
+            ...headers
+        };
+        const isProxyOkStatus = (code) => code >= 200 && code < 300;
+        const looksBlocked = (body) => /just a moment|cf-browser-verification|captcha|access denied/i.test(String(body || '').slice(0, 1200));
+
+        const proxy = (useProxy && this.hasProxies()) ? this.getNextProxy() : null;
+        if (proxy) {
+            try {
+                const res = this.isRelayTemplate(proxy)
+                    ? await this._directGet(this.buildRelayUrl(proxy, targetUrl), { headers: textHeaders, timeoutMs })
+                    : await this._connectProxyGet(proxy, targetUrl, { headers: textHeaders, timeoutMs });
+                if (isProxyOkStatus(res.statusCode) && !looksBlocked(res.body)) {
+                    this.recordSuccess(proxy);
+                    return String(res.body || '');
+                }
+                this.recordFailure(proxy);
+            } catch {
+                this.recordFailure(proxy);
+            }
+        }
+
+        const ipcrazeReady = useProxy && this.isIPcrazeAvailable() && !this._isDomainBackedOff(targetUrl);
+        const ipcrazeFirst = ipcrazeReady && (
+            preferProxy === true ||
+            this.ipcrazeMode === 'always' ||
+            this.ipcrazeMode === 'relay' ||
+            this.isAntiBotDomain(targetUrl)
+        );
+
+        const tryIPcrazeText = async () => {
+            try {
+                if (this.ipcrazeMode === 'lease') {
+                    const lease = await this._leaseIPcrazeProxy({ sessionId, country });
+                    if (lease?.proxyUrl) {
+                        try {
+                            const r = await this._connectProxyGet(lease.proxyUrl, targetUrl, { headers: textHeaders, timeoutMs });
+                            if (isProxyOkStatus(r.statusCode) && !looksBlocked(r.body)) return String(r.body || '');
+                            if (r.statusCode === 403 || r.statusCode === 429) {
+                                this._recordDomainFailure(targetUrl, r.statusCode);
+                                this._evictIPcrazeProxy(lease.proxyId).catch(() => {});
+                            }
+                        } catch {
+                            this._evictIPcrazeProxy(lease.proxyId).catch(() => {});
+                        }
+                    }
+                }
+                const relayUrl = `${this.ipcrazeBaseUrl}/relay`;
+                const relayRes = await this._directPost(relayUrl, {
+                    url: targetUrl,
+                    method: 'GET',
+                    headers: textHeaders,
+                    retry_on_status: [403, 429, 502, 503],
+                    max_attempts: 4
+                }, {
+                    headers: this._getIPcrazeAuthHeaders(),
+                    timeoutMs: Math.max(timeoutMs, 7500)
+                });
+                if (relayRes.statusCode === 200) {
+                    const envelope = JSON.parse(relayRes.body);
+                    const upCode = Number(envelope?.status_code ?? envelope?.status ?? 200);
+                    const upBody = typeof envelope?.body === 'string' ? envelope.body : (typeof envelope?.data === 'string' ? envelope.data : '');
+                    if (isProxyOkStatus(upCode) && upBody && !looksBlocked(upBody)) {
+                        return upBody;
+                    }
+                    if (upCode === 403 || upCode === 429) {
+                        this._recordDomainFailure(targetUrl, upCode);
+                    }
+                }
+            } catch (_) {}
+            return null;
+        };
+
+        if (ipcrazeFirst) {
+            const viaProxy = await tryIPcrazeText();
+            if (viaProxy !== null) return viaProxy;
+        }
+
+        let directErr = null;
+        try {
+            const directRes = await this._directGet(targetUrl, { headers: textHeaders, timeoutMs });
+            if (isProxyOkStatus(directRes.statusCode) && !looksBlocked(directRes.body)) {
+                return String(directRes.body || '');
+            }
+            directErr = new Error(`HTTP ${directRes.statusCode} fetching ${targetUrl}`);
+        } catch (err) {
+            directErr = err;
+        }
+
+        if (ipcrazeReady && !ipcrazeFirst) {
+            const viaProxy = await tryIPcrazeText();
+            if (viaProxy !== null) return viaProxy;
+        }
+
+        throw directErr || new Error(`Failed fetching text from ${targetUrl}`);
     }
 
     /**

@@ -6725,6 +6725,8 @@
             const telemetryQuality = predictions?.telemetryQuality || null;
             const homePredAnalytics = predictions?.teams?.home?.analytics || null;
             const awayPredAnalytics = predictions?.teams?.away?.analytics || null;
+            const homeIntel = predictions?.teams?.home?.intelligence || null;
+            const awayIntel = predictions?.teams?.away?.intelligence || null;
 
             const hasRealStats = (homeStats.length + awayStats.length) > 0 && [hPoss, aPoss, hShotsOn, aShotsOn, hShots, aShots, hCorners, aCorners, hXg, aXg]
                 .some(v => Number(v) > 0);
@@ -7336,6 +7338,46 @@
                                     <strong style="color:#3b82f6; text-align:right;">${awayPredAnalytics?.awayVenueSplit?.matches > 0 ? `${awayPredAnalytics.awayVenueSplit.wins}W-${awayPredAnalytics.awayVenueSplit.draws}D-${awayPredAnalytics.awayVenueSplit.losses}L` : '—'}</strong>
                                 ` : ''}
                             </div>
+                        </div>
+                        ` : ''}
+
+                        ${(homeIntel || awayIntel) && (homeIntel?.squadHealth || awayIntel?.squadHealth || (homeIntel?.teamNews?.length || 0) > 0 || (awayIntel?.teamNews?.length || 0) > 0) ? `
+                        <div style="margin-top:14px; background:var(--bg-canvas); border:1px solid var(--border-subtle); border-radius:8px; padding:12px;">
+                            <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:var(--text-muted); margin-bottom:10px; letter-spacing:0.5px;">Club Intelligence &amp; Market Signals</div>
+                            ${(homeIntel?.squadHealth && awayIntel?.squadHealth) ? `
+                            <div style="display:grid; grid-template-columns:1fr auto 1fr; gap:8px 12px; align-items:center; font-size:12px;">
+                                <strong style="color:#10b981; text-align:left;">${homeIntel.squadHealth.score}/100 · ${escapeHtml(homeIntel.squadHealth.status)}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Squad Health</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayIntel.squadHealth.score}/100 · ${escapeHtml(awayIntel.squadHealth.status)}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homeIntel.boardMood?.score ?? '—'}/100 · ${escapeHtml(homeIntel.boardMood?.label || '—')}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Board Mood</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayIntel.boardMood?.score ?? '—'}/100 · ${escapeHtml(awayIntel.boardMood?.label || '—')}</strong>
+
+                                <strong style="color:#10b981; text-align:left;">${homeIntel.teamMotivation?.score ?? '—'}/100 · ${escapeHtml(homeIntel.teamMotivation?.label || '—')}</strong>
+                                <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Motivation</span>
+                                <strong style="color:#3b82f6; text-align:right;">${awayIntel.teamMotivation?.score ?? '—'}/100 · ${escapeHtml(awayIntel.teamMotivation?.label || '—')}</strong>
+
+                                ${(homeIntel.marketValue?.total || awayIntel.marketValue?.total) ? `
+                                    <strong style="color:#10b981; text-align:left;">${escapeHtml(homeIntel.marketValue?.total || '—')}</strong>
+                                    <span style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); text-align:center;">Squad Value</span>
+                                    <strong style="color:#3b82f6; text-align:right;">${escapeHtml(awayIntel.marketValue?.total || '—')}</strong>
+                                ` : ''}
+                            </div>
+                            ` : ''}
+                            ${((homeIntel?.teamNews?.length || 0) + (awayIntel?.teamNews?.length || 0)) > 0 ? `
+                            <div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border-subtle);">
+                                <div style="font-size:10.5px; text-transform:uppercase; color:var(--text-muted); font-weight:700; margin-bottom:6px;">Latest Team News</div>
+                                <div style="display:flex; flex-direction:column; gap:5px; font-size:11.5px;">
+                                    ${[...(homeIntel?.teamNews || []).slice(0, 2), ...(awayIntel?.teamNews || []).slice(0, 2)].map(item => `
+                                        <a href="${escapeHtml(item.url || '#')}" target="_blank" rel="noopener noreferrer" style="color:var(--text-main); text-decoration:none; display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+                                            <span style="flex:1; min-width:0;">${escapeHtml(item.title)}</span>
+                                            <span style="font-size:10px; color:var(--text-muted); white-space:nowrap;">${escapeHtml(item.source || '')}</span>
+                                        </a>
+                                    `).join('')}
+                                </div>
+                            </div>
+                            ` : ''}
                         </div>
                         ` : ''}
 

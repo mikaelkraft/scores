@@ -23,6 +23,7 @@ const {
 
 const { optionalApiKeyAuth, assertLeagueAccess, getAllowedLeaguesForKey, PLAN_LIMITS, hasFeature, requireFeature, getPlanConfig, isWebClientRequest } = require('../middleware/apiKeyAuth');
 const dailyBoardCache = require('../services/dailyBoardCache');
+const { getClubIntelligence, fetchClubTeamNews } = require('../services/clubIntelligenceService');
 const { normalizeCountryName: normalizeCountryNameFn } = require('../services/soccerSyncService');
 const normalizeCountryName = normalizeCountryNameFn || ((x) => x);
 
@@ -4288,7 +4289,9 @@ function computeEnrichedPredictionModel({
     homeName = 'Home',
     awayName = 'Away',
     odds = [],
-    providersUsed = []
+    providersUsed = [],
+    homeIntelligence = null,
+    awayIntelligence = null
 } = {}) {
     const hMatches = Number(homeAnalytics.matchesAnalyzed) || 0;
     const aMatches = Number(awayAnalytics.matchesAnalyzed) || 0;
@@ -4319,6 +4322,52 @@ function computeEnrichedPredictionModel({
     let homeStrength = Math.max(8, hFormScore + hRankScore + hH2hBonus + 5.5); // Modest home advantage
     let awayStrength = Math.max(8, aFormScore + aRankScore + aH2hBonus);
     let drawFactor = 26;
+
+    // Incorporate Transfermarkt squad value + news-derived Squad Health, Board Mood & Team Motivation
+    const intelligenceAdjustments = {
+        applied: false,
+        squadHealthSwing: 0,
+        boardMoodSwing: 0,
+        motivationSwing: 0,
+        marketValueSwing: 0
+    };
+    if (homeIntelligence && awayIntelligence) {
+        const hHealth = Number(homeIntelligence.squadHealth?.score);
+        const aHealth = Number(awayIntelligence.squadHealth?.score);
+        if (Number.isFinite(hHealth) && Number.isFinite(aHealth)) {
+            intelligenceAdjustments.squadHealthSwing = Number(((hHealth - aHealth) * 0.14).toFixed(2));
+        }
+        const hBoard = Number(homeIntelligence.boardMood?.score);
+        const aBoard = Number(awayIntelligence.boardMood?.score);
+        if (Number.isFinite(hBoard) && Number.isFinite(aBoard)) {
+            intelligenceAdjustments.boardMoodSwing = Number(((hBoard - aBoard) * 0.06).toFixed(2));
+        }
+        const hMot = Number(homeIntelligence.teamMotivation?.score);
+        const aMot = Number(awayIntelligence.teamMotivation?.score);
+        if (Number.isFinite(hMot) && Number.isFinite(aMot)) {
+            intelligenceAdjustments.motivationSwing = Number(((hMot - aMot) * 0.09).toFixed(2));
+        }
+        const hMv = Number(homeIntelligence.marketValue?.totalEur);
+        const aMv = Number(awayIntelligence.marketValue?.totalEur);
+        if (Number.isFinite(hMv) && hMv > 0 && Number.isFinite(aMv) && aMv > 0) {
+            const mvLog = Math.log(hMv / aMv);
+            intelligenceAdjustments.marketValueSwing = Number(Math.max(-6, Math.min(6, mvLog * 3.2)).toFixed(2));
+        }
+        const totalSwing = intelligenceAdjustments.squadHealthSwing +
+            intelligenceAdjustments.boardMoodSwing +
+            intelligenceAdjustments.motivationSwing +
+            intelligenceAdjustments.marketValueSwing;
+        if (Math.abs(totalSwing) > 0.05) {
+            intelligenceAdjustments.applied = true;
+            if (totalSwing > 0) {
+                homeStrength = Math.max(8, homeStrength + totalSwing);
+                awayStrength = Math.max(8, awayStrength - totalSwing * 0.35);
+            } else {
+                awayStrength = Math.max(8, awayStrength + Math.abs(totalSwing));
+                homeStrength = Math.max(8, homeStrength - Math.abs(totalSwing) * 0.35);
+            }
+        }
+    }
 
     // Live in-play adjustment when match is currently live (prevents recommending 1X when home team is 0-2 down late!)
     const isLive = matchStatus?.state === 'in' || Boolean(matchStatus?.isLive);
@@ -4565,7 +4614,8 @@ function computeEnrichedPredictionModel({
                 ? homeName
                 : ((awayWinProb >= homeWinProb + 12) ? awayName : 'Balanced'),
             confidenceRating: confidenceRating,
-            isLiveAdjusted: isLiveAdjusted
+            isLiveAdjusted: isLiveAdjusted,
+            intelligenceAdjustments
         },
         telemetryQuality: {
             score: qualityScore,
@@ -5996,6 +6046,31 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             over25Percentage: totalLifetimeMeetings > 0 ? Number(((over25Count / totalLifetimeMeetings) * 100).toFixed(1)) : 0
         };
 
+        const homeDisplayName = match.home?.display_name || match.home?.name || 'Home';
+        const awayDisplayName = match.away?.display_name || match.away?.name || 'Away';
+        const keyDocForIntel = req.apiKey || null;
+        const allowFullIntel = isWebClientRequest(req) || keyDocForIntel?.plan === 'admin' || keyDocForIntel?.plan === 'internal' || hasFeature(keyDocForIntel, 'clubIntelligence');
+        const allowNewsOnly = allowFullIntel || hasFeature(keyDocForIntel, 'teamNews');
+        const allowMarketValues = isWebClientRequest(req) || keyDocForIntel?.plan === 'admin' || keyDocForIntel?.plan === 'internal' || hasFeature(keyDocForIntel, 'marketValues');
+
+        let homeIntelligence = null;
+        let awayIntelligence = null;
+        if (allowFullIntel) {
+            const [hiRes, aiRes] = await Promise.allSettled([
+                getClubIntelligence(homeDisplayName, { standing: homeStanding, analytics: homeAnalytics, maxNews: 6, includePlayers: allowMarketValues, timeoutMs: 3800 }),
+                getClubIntelligence(awayDisplayName, { standing: awayStanding, analytics: awayAnalytics, maxNews: 6, includePlayers: allowMarketValues, timeoutMs: 3800 })
+            ]);
+            homeIntelligence = hiRes.status === 'fulfilled' ? hiRes.value : null;
+            awayIntelligence = aiRes.status === 'fulfilled' ? aiRes.value : null;
+        } else if (allowNewsOnly) {
+            const [hnRes, anRes] = await Promise.allSettled([
+                fetchClubTeamNews(homeDisplayName, { maxItems: 5, timeoutMs: 3500 }),
+                fetchClubTeamNews(awayDisplayName, { maxItems: 5, timeoutMs: 3500 })
+            ]);
+            homeIntelligence = { teamName: homeDisplayName, teamNews: hnRes.status === 'fulfilled' ? hnRes.value : [] };
+            awayIntelligence = { teamName: awayDisplayName, teamNews: anRes.status === 'fulfilled' ? anRes.value : [] };
+        }
+
         const { norraAiPredictionHints, telemetryQuality } = computeEnrichedPredictionModel({
             homeAnalytics,
             awayAnalytics,
@@ -6005,10 +6080,12 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
             matchStatus: match.status || {},
             liveScore: isLiveOrPost ? { home: match.home?.score, away: match.away?.score } : null,
             liveStats: { home: hydratedHomeStats, away: hydratedAwayStats },
-            homeName: match.home?.display_name || match.home?.name || 'Home',
-            awayName: match.away?.display_name || match.away?.name || 'Away',
+            homeName: homeDisplayName,
+            awayName: awayDisplayName,
             odds: match.odds || [],
-            providersUsed
+            providersUsed,
+            homeIntelligence: allowFullIntel ? homeIntelligence : null,
+            awayIntelligence: allowFullIntel ? awayIntelligence : null
         });
 
         const inPlayTelemetryObj = isLiveOrPost ? {
@@ -6052,7 +6129,8 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     abbreviation: match.home?.abbreviation,
                     logo: match.home?.logo,
                     standing: homeStanding,
-                    analytics: homeAnalytics
+                    analytics: homeAnalytics,
+                    intelligence: homeIntelligence
                 },
                 away: {
                     id: awayId,
@@ -6060,7 +6138,8 @@ router.get('/predictions-context/:eventId', optionalApiKeyAuth, async (req, res)
                     abbreviation: match.away?.abbreviation,
                     logo: match.away?.logo,
                     standing: awayStanding,
-                    analytics: awayAnalytics
+                    analytics: awayAnalytics,
+                    intelligence: awayIntelligence
                 }
             },
             h2h: {
@@ -8337,6 +8416,94 @@ router.post('/webhooks/test', optionalApiKeyAuth, async (req, res) => {
             deliveredAt: new Date().toISOString(),
             samplePayload
         });
+    }
+});
+
+/**
+ * GET /api/v1/football/clubs/:teamName/news
+ * Aggregated online team news (Starter+ / Web / Admin).
+ * Automatically uses IPcraze proxy failover on upstream blockades.
+ */
+router.get('/clubs/:teamName/news', optionalApiKeyAuth, async (req, res) => {
+    const keyDoc = req.apiKey || null;
+    const allowed = isWebClientRequest(req) || keyDoc?.plan === 'admin' || keyDoc?.plan === 'internal' || hasFeature(keyDoc, 'teamNews');
+    if (!allowed) {
+        return res.status(403).json({
+            status: 'error',
+            error: 'Aggregated club team news requires Starter plan ($10/mo) or higher.',
+            tier: keyDoc?.plan || 'free',
+            upgradeUrl: '/pricing'
+        });
+    }
+    const teamName = String(req.params.teamName || '').trim();
+    if (!teamName || teamName.length < 2) {
+        return res.status(400).json({ status: 'error', error: 'Invalid team name.' });
+    }
+    const maxItems = Math.min(20, Math.max(1, Number(req.query.limit) || 10));
+    try {
+        const news = await fetchClubTeamNews(teamName, { maxItems, timeoutMs: 4800 });
+        return res.json({
+            status: 'success',
+            teamName,
+            count: news.length,
+            teamNews: news,
+            fetchedAt: new Date().toISOString()
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', error: 'Failed to aggregate club news: ' + (err.message || err) });
+    }
+});
+
+/**
+ * GET /api/v1/football/clubs/:teamName/intelligence
+ * Full Transfermarkt squad/players/market value + Squad Health + Board Mood + Team Motivation + Team News.
+ * Pro+ / Enterprise / Web / Admin (Starter gets team news preview + upgrade notice).
+ */
+router.get('/clubs/:teamName/intelligence', optionalApiKeyAuth, async (req, res) => {
+    const keyDoc = req.apiKey || null;
+    const isPrivileged = isWebClientRequest(req) || keyDoc?.plan === 'admin' || keyDoc?.plan === 'internal';
+    const allowFullIntel = isPrivileged || hasFeature(keyDoc, 'clubIntelligence');
+    const allowMarketValues = isPrivileged || hasFeature(keyDoc, 'marketValues');
+    const allowNews = isPrivileged || hasFeature(keyDoc, 'teamNews');
+
+    const teamName = String(req.params.teamName || '').trim();
+    if (!teamName || teamName.length < 2) {
+        return res.status(400).json({ status: 'error', error: 'Invalid team name.' });
+    }
+    if (!allowFullIntel) {
+        if (allowNews) {
+            const news = await fetchClubTeamNews(teamName, { maxItems: 5, timeoutMs: 4200 }).catch(() => []);
+            return res.status(200).json({
+                status: 'partial',
+                tier: keyDoc?.plan || 'starter',
+                notice: 'Starter plan includes aggregated team news. Upgrade to Pro ($29/mo) for Transfermarkt squad values, players, Squad Health, Board Mood, and Team Motivation.',
+                upgradeUrl: '/pricing',
+                teamName,
+                teamNews: news
+            });
+        }
+        return res.status(403).json({
+            status: 'error',
+            error: 'Club Intelligence (Squad Health, Board Mood, Motivation, Transfermarkt players & market value) requires Pro plan ($29/mo) or higher.',
+            tier: keyDoc?.plan || 'free',
+            upgradeUrl: '/pricing'
+        });
+    }
+
+    const maxNews = Math.min(20, Math.max(1, Number(req.query.newsLimit) || 8));
+    try {
+        const intel = await getClubIntelligence(teamName, {
+            maxNews,
+            includePlayers: allowMarketValues,
+            timeoutMs: 5200
+        });
+        return res.json({
+            status: 'success',
+            tier: keyDoc?.plan || (isPrivileged ? 'internal' : 'pro'),
+            ...intel
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', error: 'Failed to fetch club intelligence: ' + (err.message || err) });
     }
 });
 

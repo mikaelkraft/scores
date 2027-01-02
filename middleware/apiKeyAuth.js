@@ -15,6 +15,9 @@ const PLAN_LIMITS = {
             playByPlay: false,
             h2h: false,
             predictions: false,
+            teamNews: false,
+            clubIntelligence: false,
+            marketValues: false,
             bookingCodes: false,
             trainingData: false,
             lineups: false,
@@ -37,6 +40,9 @@ const PLAN_LIMITS = {
             playByPlay: true,
             h2h: false,
             predictions: false,
+            teamNews: true,
+            clubIntelligence: false,
+            marketValues: false,
             bookingCodes: true,
             trainingData: false,
             lineups: true,
@@ -59,6 +65,9 @@ const PLAN_LIMITS = {
             playByPlay: true,
             h2h: true,
             predictions: true,
+            teamNews: true,
+            clubIntelligence: true,
+            marketValues: true,
             bookingCodes: true,
             trainingData: true,
             lineups: true,
@@ -81,6 +90,9 @@ const PLAN_LIMITS = {
             playByPlay: true,
             h2h: true,
             predictions: true,
+            teamNews: true,
+            clubIntelligence: true,
+            marketValues: true,
             bookingCodes: true,
             trainingData: true,
             lineups: true,
@@ -103,6 +115,9 @@ const PLAN_LIMITS = {
             playByPlay: true,
             h2h: true,
             predictions: true,
+            teamNews: true,
+            clubIntelligence: true,
+            marketValues: true,
             bookingCodes: true,
             trainingData: true,
             lineups: true,
@@ -120,6 +135,7 @@ const PLAN_LIMITS = {
         features: {
             liveScores: true, fixtures: true, standings: true, matchSummary: true,
             playByPlay: true, h2h: true, predictions: true, bookingCodes: true,
+            teamNews: true, clubIntelligence: true, marketValues: true,
             trainingData: true, lineups: true, stats: true,
             historicalDays: 36500, crestProxy: true, customDomain: true, webhooks: true
         }
@@ -131,6 +147,7 @@ const PLAN_LIMITS = {
         features: {
             liveScores: true, fixtures: true, standings: true, matchSummary: true,
             playByPlay: true, h2h: true, predictions: true, bookingCodes: true,
+            teamNews: true, clubIntelligence: true, marketValues: true,
             trainingData: true, lineups: true, stats: true,
             historicalDays: 36500, crestProxy: true, customDomain: true, webhooks: true
         }
